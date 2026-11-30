@@ -50,7 +50,7 @@ Eight workflows live under `.github/workflows/`. They run independently, on diff
 
 Triggered on push to `main`, `dev`, and `test`, and on pull request targeting `main` or `dev`. Feature branches use the pull-request trigger, so the same commit does not pay for a second push run. Five jobs run in parallel on `ubuntu-latest`:
 
-- `test`, path-filter gated on source, scripts, tests, data contracts, documentation, dependency, and workflow paths (via `dorny/paths-filter@v4`). When triggered: `uv sync --all-extras --frozen` (Python 3.12), a collected-count floor check, then `uv run pytest -v -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src --cov-report=term-missing`. The fast gate leaves model-backed measurements and external contracts to scheduled workflows.
+- `test`, path-filter gated on source, scripts, tests, data contracts, documentation, dependency, and workflow paths (via `dorny/paths-filter@v4`). When triggered: `uv sync --all-extras --frozen` (Python 3.11 and 3.12 matrix; the root minimum is 3.11.5), a collected-count floor check, then `uv run pytest -v -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src --cov-report=term-missing`. The fast gate leaves model-backed measurements and external contracts to scheduled workflows.
 - `lint`, always runs, no `uv sync` needed. `uvx ruff@$RUFF_VERSION check .` and `uvx ruff@$RUFF_VERSION format --check .` as ephemeral tools, so it skips installing the whole ML/torch stack just to lint style. The version comes from the `RUFF_VERSION` variable at the top of the workflow, pinned because an unpinned `uvx ruff` resolves the newest release at run time and can turn every branch red without a commit.
 - `typecheck`, same path-filter gate as `test`. `uv sync --extra dev --frozen` then `uv run mypy src/rag/`. Narrow scope: only production-ready typed modules are checked. Caches `.mypy_cache/` keyed on `pyproject.toml` + `src/rag/**`.
 - `pip-audit`, always runs, no path filter. Exports the locked dependency set with `uv export --frozen --no-emit-project --all-extras --no-hashes` and runs the pinned `pip-audit` tool against it for same-day CVE alerts, independent of whether the diff touches `uv.lock`. Advisory (`continue-on-error: true`) while baselining.
@@ -185,7 +185,7 @@ Release cadence is event-driven, not calendar-driven. Releases happen whenever a
 
 The ignore list exists for hard technical reasons:
 
-- `torch` and `torchvision` are routed through CUDA-specific indexes (`[tool.uv.sources]`). Any automatic bump would invalidate the `cu128` wheel routing on Windows/Linux.
+- `torch` and `torchvision` are routed through CUDA-specific indexes (`[tool.uv.sources]`). Any automatic bump would invalidate the `cu130` Windows wheel route or the matched Torch/torchvision pair.
 - `transformers` major bumps are blocked because the production model artefacts under `data/models/nlp/` are saved with tokeniser and config layouts that are not forward-compatible across major versions; bump only alongside re-training the affected notebooks (N17-N24).
 - `numpy`, `pandas`, `scikit-learn`, `lightgbm`, `xgboost` block major bumps only (minor/patch flow through normally): their `2.x`/`3.x` releases have historically removed APIs the project relies on (e.g. `numpy` 2.0 dropped `np.bool_` aliases, `pandas` 3.0 removes several `DataFrame` methods). `tests/infra/test_dep_imports.py` exercises the relied-on surface so silent breakage is caught even on allowed bumps.
 
