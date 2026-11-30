@@ -17,23 +17,18 @@ Two properties are checked here, and they are not the same kind of check:
    produces — seven copies of a 1.3 MB chunk, all but one dead, all of them
    about to ship.
 2. **`pyproject.toml` still asks for the bundle.** This one is a MECHANISM check
-   and is labelled as such rather than dressed up: the effect — building a wheel
-   and reading it back — is a ~40 s subprocess with a build backend and a
-   network-capable isolated env, which does not belong in the unit suite. The
-   effect is verified by hand at release time, and the procedure is in
-   `CONTRIBUTING.md`: `npm run build` FIRST, then `uv build`, then install the
-   wheel into a clean venv and open the windows.
+   and is labelled as such rather than dressed up: building a wheel and reading
+   it back needs a separate build environment, so it does not belong in the
+   unit suite. The Release Please workflow builds the UI, installs the wheel
+   into a clean environment, and checks both pages and their assets through
+   the installed server.
 """
 
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
-
-try:  # 3.11+
-    import tomllib
-except ModuleNotFoundError:  # 3.10, which this project still supports
-    import tomli as tomllib
 
 import pytest
 

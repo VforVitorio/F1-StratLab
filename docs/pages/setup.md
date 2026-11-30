@@ -2,8 +2,8 @@
 
 ## Prerequisites
 
-- Python 3.10-3.12 for the root project. The standalone telemetry submodule
-  requires Python 3.11-3.12.
+- Python `>=3.11.5,<3.13` for the root project. The standalone telemetry
+  submodule has its own Python 3.11-3.12 requirement.
 - Node.js 20.19+ or 22.12+ and npm (for the React and PITWALL builds / dev servers)
 - Docker and Docker Compose (for containerized deployment)
 - LM Studio or OpenAI API key (for LLM-powered agents)

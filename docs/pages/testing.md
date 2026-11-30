@@ -168,11 +168,16 @@ The excluded checks remain explicit:
 ## Dependency cleanup
 
 The parent lock updates `accelerate` to 1.15.0 and `pytorch-lightning` to 2.6.6,
-and removes unused `passlib` and `bcrypt`. Test environments use `httpx2` for
-Starlette's current `TestClient`. The latest local pip-audit run reports 37
-findings in Pillow 11.3.0 and setuptools 81.0.0. Their fixes remain constrained
-by the Arcade and CUDA PyTorch graphs; the exact waivers stay in
-`osv-scanner.toml`.
+uses Torch 2.13.0 with CUDA 13.0 on Windows and CPU wheels elsewhere, and removes
+unused `passlib` and `bcrypt`. Test environments use `httpx2` for Starlette's
+current `TestClient`. Filelock 4.2.7, SoupSieve 4.1.3, Tornado 6.6.1, and
+setuptools 84.2.1 address their locked dependency advisories. Wheel `v2.7.6` is
+the first release to enforce the Python and dependency bounds in its metadata.
+The `v2.7.5` wheel does not carry those bounds. Pillow remains at 11.3.0 because
+stable Arcade 3.3.3 requires `pillow~=11.3.0`; its dated exceptions remain in
+`osv-scanner.toml` pending a compatible stable Arcade release.
+PyArrow stays below 26 while NumPy remains below 2.0. PyArrow 25.0.0 is excluded
+for an AArch64 SVE Parquet bug fixed in [25.0.1](https://arrow.apache.org/release/25.0.1.html).
 
 When a production contract changes, update the matching guide under
 `documents/dev_docs/` and this page in the same pull request. When deleting a

@@ -8,8 +8,8 @@ PITWALL UI before installing the tool.
 
 ## Prerequisites
 
-- Python **3.10, 3.11, or 3.12** (the project pins `>=3.10,<3.13` in
-  `pyproject.toml`; CI runs on 3.12).
+- Python **3.11.5 or later in the 3.11 series, or 3.12** (the project pins
+  `>=3.11.5,<3.13` in `pyproject.toml`; CI tests both minor versions).
 - `OPENAI_API_KEY` in a `.env` at the repo root (or exported in the shell)
   when the resolved provider is OpenAI. `.env.example` ships
   `F1_LLM_PROVIDER=openai`; which surface reads it, and what each one falls
@@ -22,10 +22,12 @@ PITWALL UI before installing the tool.
   also needs the WebKitGTK system dependency.
 - Node.js 20.19+ or 22.12+ and npm to build the PITWALL UI or run the web app
   development server.
-- For CLI / Arcade wheel install: [`uv`](https://docs.astral.sh/uv/)
-  (recommended) or plain `pip`. `uv` resolves the CUDA-specific PyTorch
-  wheel automatically via the `[tool.uv.sources]` table in
-  `pyproject.toml`.
+- For a direct wheel install, use [`uv`](https://docs.astral.sh/uv/) or `pip`.
+  Wheel `v2.7.6` is the first release with the new Python and dependency
+  bounds; the `v2.7.5` wheel does not carry them. No wheel includes
+  `[tool.uv.sources]`. Automatic CUDA index selection on Windows is available
+  from a source checkout with `uv sync`; the source configuration selects the
+  CPU index on Linux and macOS.
 - **First-run budget**: the CLI bootstrap downloads models and reference data
   from Hugging Face (about 7-8 GB over a session; keep ~15-20 GB free). Arcade
   reads model files from that cache and fetches race data and radio assets as
