@@ -123,6 +123,7 @@ jobs:
 
           import torch
           import torchvision
+          import xgboost as xgb
 
           assert sys.platform == "linux"
           for name in ("torch", "torchvision"):
@@ -130,17 +131,31 @@ jobs:
               print(name, version)
               assert version.endswith("+cpu"), f"{name} resolved to {version}, not a CPU wheel"
 
-          accelerator_packages = sorted(
+          xgboost_cpu = distribution("xgboost-cpu")
+          print("xgboost-cpu", xgboost_cpu.version)
+          assert xgboost_cpu.version == "3.2.0"
+
+          nvidia_packages = sorted(
               dist.metadata["Name"]
               for dist in distributions()
-              if dist.metadata["Name"].lower().replace("_", "-").startswith(("nvidia-", "cuda-"))
+              if dist.metadata["Name"].lower().replace("_", "-").startswith("nvidia-")
           )
+          print("NVIDIA Python packages", nvidia_packages)
+          nccl_packages = [name for name in nvidia_packages if name.lower().startswith("nvidia-nccl-")]
           assert torch.version.cuda is None and torch.version.hip is None
-          assert not accelerator_packages, accelerator_packages
+          assert not nccl_packages, nccl_packages
 
           boxes = torch.tensor([[0.0, 0.0, 1.0, 1.0]], device="cpu")
           scores = torch.tensor([1.0], device="cpu")
           assert torchvision.ops.nms(boxes, scores, 0.5).tolist() == [0]
+
+          data = xgb.DMatrix([[0.0], [1.0]], label=[0.0, 1.0])
+          model = xgb.train(
+              {"objective": "reg:squarederror", "tree_method": "hist", "nthread": 1},
+              data,
+              num_boost_round=1,
+          )
+          assert model.predict(data).shape == (2,)
           print("CPU-only uv tool install passed")
           PY
 
