@@ -22,10 +22,12 @@ PITWALL UI before installing the tool.
   also needs the WebKitGTK system dependency.
 - Node.js 20.19+ or 22.12+ and npm to build the PITWALL UI or run the web app
   development server.
-- For CLI / Arcade wheel install: [`uv`](https://docs.astral.sh/uv/)
-  (recommended) or plain `pip`. `uv` resolves the CUDA-specific PyTorch
-  wheel automatically via the `[tool.uv.sources]` table in
-  `pyproject.toml`.
+- For CLI and Arcade tool installs from source, use [`uv`](https://docs.astral.sh/uv/).
+  `uv tool install` reads the platform markers in `pyproject.toml`: Windows
+  selects CUDA 13.0 Torch and standard XGBoost, Linux selects CPU Torch and
+  `xgboost-cpu`, and macOS selects CPU Torch and standard XGBoost, whose wheel
+  has no GPU support. Plain `pip` and prebuilt wheel installs do not read
+  `[tool.uv.sources]`, so they do not select the CPU Torch index automatically.
 - **First-run budget**: the CLI bootstrap downloads models and reference data
   from Hugging Face (about 7-8 GB over a session; keep ~15-20 GB free). Arcade
   reads model files from that cache and fetches race data and radio assets as
