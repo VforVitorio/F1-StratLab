@@ -323,6 +323,19 @@ id = "GHSA-78g4-xqwv-q3g8"
 ignoreUntil = 2026-12-02T00:00:00Z
 reason = "Pillow 13.0.0 fixes this advisory and the project now supports Python >=3.11, but Arcade 3.3.3 pins Pillow <11.4. Recheck after a stable Arcade release permits Pillow 13 and the local image paths are verified; the active app has no image-upload route."
 
+# --- Pillow November 2026 disclosures, same Arcade block ---------------------
+# These two advisories also require Pillow 13.0.0. Keep the existing short
+# review window while stable Arcade 3.3.3 still pins Pillow below 11.4.
+[[IgnoredVulns]]
+id = "CVE-2026-128066"
+ignoreUntil = 2026-12-02T00:00:00Z
+reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The active app has no image-upload route; archived offline image tools read local dataset files. Recheck with the existing Pillow review."
+
+[[IgnoredVulns]]
+id = "CVE-2026-128067"
+ignoreUntil = 2026-12-02T00:00:00Z
+reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The active app has no image-upload route; archived offline image tools read local dataset files. Recheck with the existing Pillow review."
+
 # --- nltk: waiver removed, the dependency is gone -----------------------------
 # GHSA-8mgp-746c-j5xp (CVE-2026-81726) had nothing to bump to: last_affected
 # 3.10.3, no fix event, and 3.10.3 is the newest release. Nothing under src/,

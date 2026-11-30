@@ -8,7 +8,7 @@ version = "2.7.1"
 description = "F1 StratLab — multi-agent race strategy intelligence system"
 authors = [{name = "Victor Vega Sobral", email = "victorvegasobral@gmail.com"}]
 readme = "README.md"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11.5,<3.13"
 dependencies = [
     # ===================
     # CORE DATA
