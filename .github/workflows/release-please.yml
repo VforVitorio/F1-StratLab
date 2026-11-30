@@ -63,17 +63,18 @@ jobs:
         uses: astral-sh/setup-uv@v7
         with:
           version: latest
+          python-version: "3.11.5"
 
       - name: Build wheel and sdist
-        run: uv build
+        run: uv build --python 3.11.5
 
       # Guard the exact failure PK-01 was: a wheel that installs but whose entry
       # points don't resolve. Install (no deps) and assert every console script
       # resolves and its backing module shipped.
       - name: Smoke-test the wheel
         run: |
-          python -m venv /tmp/smoke
-          /tmp/smoke/bin/python -m pip install --no-deps -q dist/*.whl
+          uv venv --python 3.11.5 /tmp/smoke
+          uv pip install --python /tmp/smoke/bin/python --no-deps dist/*.whl
           for s in f1-strat f1-sim f1-arcade f1-webapp f1-eval; do
             test -x /tmp/smoke/bin/$s || { echo "missing console script: $s"; exit 1; }
           done

@@ -36,15 +36,16 @@ from the UI folder and **zero** files of the bundle.
 ```bash
 cd src/pitwall/ui && npm ci && npm run build && cd -
 rm -rf build                     # setuptools reuses build/lib and will re-copy stale files
-uv build --wheel
+uv build --wheel --python 3.11.5
 ```
 
 Then verify it rather than trusting it, in a venv **outside** the repo (inside,
 `import src.pitwall` resolves to the source tree and proves nothing):
 
 ```bash
-uv venv /tmp/wheeltest && VIRTUAL_ENV=/tmp/wheeltest uv pip install dist/*.whl
-cd /tmp && F1_STRAT_DATA_ROOT=<repo>/data /tmp/wheeltest/Scripts/f1-pitwall
+uv venv --python 3.11.5 /tmp/wheeltest
+uv pip install --python /tmp/wheeltest/bin/python dist/*.whl
+cd /tmp && F1_STRAT_DATA_ROOT=/path/to/F1_Strat_Manager/data /tmp/wheeltest/bin/f1-pitwall
 ```
 
 Both windows must open and render real data. `pip install` without an error is
