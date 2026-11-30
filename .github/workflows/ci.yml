@@ -104,6 +104,46 @@ jobs:
         if: steps.changes.outputs.backend == 'true'
         run: uv sync --all-extras --frozen
 
+      - name: Verify CPU-only uv tool install
+        if: steps.changes.outputs.backend == 'true' && matrix.python-version == '3.12'
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          UV_TOOL_DIR: ${{ runner.temp }}/cpu-tool/tools
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/cpu-tool/bin
+        run: |
+          set -euo pipefail
+          uv tool install --python 3.12 --no-python-downloads \
+            "git+https://github.com/${SOURCE_REPOSITORY}.git@${SOURCE_REF}"
+          "${UV_TOOL_BIN_DIR}/f1-strat" --version
+          "${UV_TOOL_BIN_DIR}/f1-sim" --help
+          "${UV_TOOL_DIR}/f1-strat-manager/bin/python" - <<'PY'
+          import sys
+          from importlib.metadata import distribution, distributions
+
+          import torch
+          import torchvision
+
+          assert sys.platform == "linux"
+          for name in ("torch", "torchvision"):
+              version = distribution(name).version
+              print(name, version)
+              assert version.endswith("+cpu"), f"{name} resolved to {version}, not a CPU wheel"
+
+          accelerator_packages = sorted(
+              dist.metadata["Name"]
+              for dist in distributions()
+              if dist.metadata["Name"].lower().replace("_", "-").startswith(("nvidia-", "cuda-"))
+          )
+          assert torch.version.cuda is None and torch.version.hip is None
+          assert not accelerator_packages, accelerator_packages
+
+          boxes = torch.tensor([[0.0, 0.0, 1.0, 1.0]], device="cpu")
+          scores = torch.tensor([1.0], device="cpu")
+          assert torchvision.ops.nms(boxes, scores, 0.5).tolist() == [0]
+          print("CPU-only uv tool install passed")
+          PY
+
       # Guard against a refactor silently dropping the suite to a handful of
       # tests (broken import, accidental mass-skip). Collection counts nodes
       # regardless of skip, so the floor is stable even though most tests are
