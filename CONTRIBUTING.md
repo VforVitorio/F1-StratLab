@@ -23,7 +23,9 @@ everything else; after it, this section goes away.
 
 ## Building a release wheel
 
-**`npm run build` FIRST, then `uv build`. The order is the whole procedure.**
+`release-please.yml` runs `npm ci` and `npm run build` before `uv build`, then
+installs the wheel into a clean environment and checks both PITWALL pages and
+their assets through the installed server. The same steps can be run locally:
 
 PITWALL's two windows ARE the Vite bundle. `src/pitwall/ui/dist/` is gitignored
 build output, so a clean checkout does not have it, and a wheel built in that

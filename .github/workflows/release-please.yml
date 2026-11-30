@@ -44,6 +44,21 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: src/pitwall/ui/package-lock.json
+
+      - name: Install PITWALL UI dependencies
+        working-directory: src/pitwall/ui
+        run: npm ci
+
+      - name: Build PITWALL UI bundle
+        working-directory: src/pitwall/ui
+        run: npm run build
+
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
@@ -73,6 +88,8 @@ jobs:
           assert not missing, f"wheel is missing: {missing}"
           print("wheel smoke OK: 5 entry points present")
           PY
+          cd /tmp
+          /tmp/smoke/bin/python "$GITHUB_WORKSPACE/.github/scripts/smoke_pitwall_wheel.py" "$GITHUB_WORKSPACE"/dist/*.whl "$GITHUB_WORKSPACE/src/pitwall/ui/dist"
 
       - name: Upload artefacts to release
         env:
