@@ -3,6 +3,12 @@ name: release-please
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to rebuild and upload
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -32,8 +38,10 @@ jobs:
 
   publish-wheel:
     needs: release-please
-    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    if: ${{ needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || needs.release-please.outputs.tag_name }}
     steps:
       # `submodules: recursive` bakes src/telemetry (the FastAPI backend) into
       # the wheel (PK-01 lesson). The Streamlit surface is retired (#551);
@@ -63,17 +71,23 @@ jobs:
         uses: astral-sh/setup-uv@v7
         with:
           version: latest
+          python-version: "3.11.5"
+
+      - name: Verify release tag matches the package version
+        run: |
+          VERSION=$(grep -m1 '^version' pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          test "$RELEASE_TAG" = "v$VERSION"
 
       - name: Build wheel and sdist
-        run: uv build
+        run: uv build --python 3.11.5
 
       # Guard the exact failure PK-01 was: a wheel that installs but whose entry
       # points don't resolve. Install (no deps) and assert every console script
       # resolves and its backing module shipped.
       - name: Smoke-test the wheel
         run: |
-          python -m venv /tmp/smoke
-          /tmp/smoke/bin/python -m pip install --no-deps -q dist/*.whl
+          uv venv --python 3.11.5 /tmp/smoke
+          uv pip install --python /tmp/smoke/bin/python --no-deps dist/*.whl
           for s in f1-strat f1-sim f1-arcade f1-webapp f1-eval; do
             test -x /tmp/smoke/bin/$s || { echo "missing console script: $s"; exit 1; }
           done
@@ -95,7 +109,7 @@ jobs:
       - name: Upload artefacts to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload ${{ needs.release-please.outputs.tag_name }} dist/*.whl dist/*.tar.gz --clobber
+        run: gh release upload "$RELEASE_TAG" dist/*.whl dist/*.tar.gz --clobber
 
   # PK-02: release-please bumps pyproject.toml's version but never uv.lock's own
   # root `version` field, so the next `uv sync --frozen` CI run reds on the
