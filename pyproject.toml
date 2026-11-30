@@ -8,7 +8,7 @@ version = "2.7.1"
 description = "F1 StratLab — multi-agent race strategy intelligence system"
 authors = [{name = "Victor Vega Sobral", email = "victorvegasobral@gmail.com"}]
 readme = "README.md"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11.5,<3.13"
 dependencies = [
     # ===================
     # CORE DATA
@@ -16,7 +16,8 @@ dependencies = [
     "fastf1>=3.1.0",
     "pandas>=2.0.0,<3.0.0",
     "numpy>=1.24.0,<2.0.0",
-    "pyarrow>=23.0.1",
+    # PyArrow 26 requires NumPy 2; 25.0.0 has an AArch64 SVE Parquet regression.
+    "pyarrow>=23.0.1,!=25.0.0,<26.0.0",
     # ===================
     # ML / DEEP LEARNING
     # ===================
@@ -41,10 +42,6 @@ dependencies = [
     "sentence-transformers>=2.2.0",
     "spacy>=3.7.0",
     "tiktoken>=0.5.0",
-    # ===================
-    # AGENTS / EXPERT SYSTEM
-    # ===================
-    "experta>=1.9.4",
     "langgraph>=1.0.10rc1",
     "langchain>=1.3.9",
     # ===================
@@ -112,6 +109,8 @@ dependencies = [
     "seqeval>=1.2.2",
     "jiwer>=3.0.0",
     "bs4>=0.0.2",
+    # Beautiful Soup allows old vulnerable parser releases; keep wheel installs fixed.
+    "soupsieve>=4.1.3,<5",
     # pypdf: used by scripts/build_rag_index.py to read the FIA regulation PDFs.
     # Was imported but undeclared, so a fresh env hit ModuleNotFoundError.
     "pypdf>=4.0.0",
@@ -127,6 +126,12 @@ f1-webapp    = "scripts.run_webapp:main"
 f1-eval      = "src.strategy.eval.cli:main"
 f1-pitwall   = "src.pitwall.__main__:main"
 f1-prefetch  = "src.arcade.prefetch:main"
+
+[dependency-groups]
+dev = [
+    # The rule engine is archived; keep Experta only for source notebook work.
+    "experta>=1.9.4",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -148,6 +153,8 @@ dev = [
     "ipykernel>=6.25.0",
     "jupyter>=1.0.0",
     "jupyterlab>=4.5.10",
+    # Jupyter's broad Tornado range includes vulnerable releases.
+    "tornado>=6.6.1,<7",
     "jupytext>=1.16.0",
 ]
 
@@ -161,10 +168,9 @@ include = ["src*", "scripts*"]
 exclude = ["*node_modules*"]
 
 [tool.uv]
-# experta 1.9.4 hard-pins frozendict==1.2, which cannot import on Python 3.10+
-# (it references the removed collections.Mapping). Override to a working release
-# so a fresh `uv sync` no longer ships a broken package; nothing in the codebase
-# relies on frozendict's 1.2 API.
+# Experta remains in the source dev group for archived notebooks, not in wheel
+# metadata. Its PyPI frozendict==1.2 pin is broken on Python 3.10+; this override
+# keeps the source notebook environment importable.
 override-dependencies = ["frozendict>=2.4.0"]
 
 # ── uv: PyTorch wheel routing ─────────────────────────────────────────────
