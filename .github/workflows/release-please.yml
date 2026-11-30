@@ -77,9 +77,11 @@ jobs:
           for s in f1-strat f1-sim f1-arcade f1-webapp f1-eval; do
             test -x /tmp/smoke/bin/$s || { echo "missing console script: $s"; exit 1; }
           done
+          cd /tmp
           /tmp/smoke/bin/python - <<'PY'
-          import importlib.util, pathlib
+          import importlib.util, pathlib, sys
           root = pathlib.Path(importlib.util.find_spec("scripts.run_webapp").origin).resolve().parent.parent
+          assert root.is_relative_to(pathlib.Path(sys.prefix).resolve()), f"entry point imported from outside the wheel venv: {root}"
           need = [
               "scripts/f1_cli.py", "scripts/run_simulation_cli.py", "scripts/run_webapp.py",
               "src/arcade/main.py", "src/strategy/eval/cli.py",
@@ -88,7 +90,6 @@ jobs:
           assert not missing, f"wheel is missing: {missing}"
           print("wheel smoke OK: 5 entry points present")
           PY
-          cd /tmp
           /tmp/smoke/bin/python "$GITHUB_WORKSPACE/.github/scripts/smoke_pitwall_wheel.py" "$GITHUB_WORKSPACE"/dist/*.whl "$GITHUB_WORKSPACE/src/pitwall/ui/dist"
 
       - name: Upload artefacts to release
