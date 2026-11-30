@@ -176,6 +176,8 @@ metadata carries the SoupSieve floor for wheel installs and the Tornado floor in
 the optional `dev` extra. Pillow remains at 11.3.0 because stable Arcade 3.3.3
 requires `pillow~=11.3.0`; its dated exceptions remain in `osv-scanner.toml`
 pending a compatible stable Arcade release.
+PyArrow stays below 26 while NumPy remains below 2.0. PyArrow 25.0.0 is excluded
+for an AArch64 SVE Parquet bug fixed in [25.0.1](https://arrow.apache.org/release/25.0.1.html).
 
 When a production contract changes, update the matching guide under
 `documents/dev_docs/` and this page in the same pull request. When deleting a

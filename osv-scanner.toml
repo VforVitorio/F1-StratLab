@@ -11,7 +11,8 @@
 # Arcade 3.3.3 pins pillow~=11.3.0; current fixes require Pillow 12.x or 13.0.0.
 # The Telemetry webapp accepts image attachments and forwards their data URIs to
 # its configured provider; the inspected chat route does not decode them with
-# root Pillow. Direct root Pillow parsing is in local dataset augmentation at
+# root Pillow. Direct root Pillow parsing is limited to archived local-dataset
+# augmentation in src/data_extraction/legacy/image_augmentation.py and
 # src/shared/data_extraction/data_augmentation.py. Keep those inputs trusted.
 # Recheck when stable Arcade supports Pillow 13 or before local decoding accepts
 # externally supplied image files.
@@ -122,7 +123,8 @@ reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry 
 # --- current compatibility-bound advisories (review by 2026-12-02) -----------
 # The project now supports Python >=3.11, but stable Arcade 3.3.3 still pins
 # Pillow <11.4. Keep these waivers until a stable compatible Arcade release and
-# the local image-processing paths are verified. The app has no upload route.
+# the local image-processing paths are verified. The Telemetry webapp forwards
+# image attachments to its provider without decoding them with root Pillow.
 
 [[IgnoredVulns]]
 id = "GHSA-22hg-r758-rrw9"

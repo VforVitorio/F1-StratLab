@@ -14,7 +14,7 @@ Three ways to get F1 StratLab running locally, from fastest to deepest.
 
 The quickest path. Installs the latest release into the current environment without cloning the repo.
 
-Requires Python `>=3.11.5,<3.13`. The wheel metadata enforces this range and the patched SoupSieve floor. The optional `dev` extra pins Tornado for Jupyter.
+Requires Python `>=3.11.5,<3.13`. The wheel metadata enforces this range and the patched SoupSieve floor. The optional `dev` extra requires Tornado `>=6.6.1,<7` for Jupyter.
 
 ```bash
 uv pip install https://github.com/VforVitorio/F1-StratLab/releases/download/v__DOCS_VERSION__/f1_strat_manager-__DOCS_VERSION__-py3-none-any.whl
@@ -76,6 +76,8 @@ git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
 cd F1-StratLab
 uv sync --all-extras
 ```
+
+The source-only `dev` dependency group retains Experta for archived rule-engine notebooks. The published wheel and its optional `dev` extra omit it because active commands do not import the legacy engine.
 
 `uv sync` reads `pyproject.toml`, resolves the lockfile and pulls the CUDA-routed PyTorch wheel automatically **on Windows**. Everything else, Linux and macOS included, resolves to the CPU wheel: CI runners and CPU-only Linux boxes were downloading about 5 GB of unused CUDA libraries, so the markers were narrowed deliberately (`pyproject.toml`, #251). A Linux GPU box opts back in by editing those markers.
 
