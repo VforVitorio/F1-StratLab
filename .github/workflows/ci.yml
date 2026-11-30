@@ -118,6 +118,7 @@ jobs:
           "${UV_TOOL_BIN_DIR}/f1-strat" --version
           "${UV_TOOL_BIN_DIR}/f1-sim" --help
           "${UV_TOOL_DIR}/f1-strat-manager/bin/python" - <<'PY'
+          import re
           import sys
           from importlib.metadata import distribution, distributions
 
@@ -135,13 +136,33 @@ jobs:
           print("xgboost-cpu", xgboost_cpu.version)
           assert xgboost_cpu.version == "3.2.0"
 
+          def normalize_distribution_name(name):
+              return re.sub(r"[-_.]+", "-", name).lower()
+
+          def is_nccl_package(normalized):
+              return normalized == "nvidia-nccl" or normalized.startswith("nvidia-nccl-")
+
+          assert all(
+              is_nccl_package(normalize_distribution_name(name))
+              for name in (
+                  "nvidia-nccl",
+                  "nvidia-nccl-cu12",
+                  "nvidia_nccl_cu12",
+                  "nvidia-nccl-cu13",
+                  "nvidia_nccl_cu13",
+                  "nvidia.nccl.cu13",
+              )
+          )
+          assert not is_nccl_package(normalize_distribution_name("nvidia-ml-py"))
+
+          normalized_package_names = {
+              normalize_distribution_name(dist.metadata["Name"]) for dist in distributions()
+          }
           nvidia_packages = sorted(
-              dist.metadata["Name"]
-              for dist in distributions()
-              if dist.metadata["Name"].lower().replace("_", "-").startswith("nvidia-")
+              name for name in normalized_package_names if name.startswith("nvidia-")
           )
           print("NVIDIA Python packages", nvidia_packages)
-          nccl_packages = [name for name in nvidia_packages if name.lower().startswith("nvidia-nccl-")]
+          nccl_packages = [name for name in nvidia_packages if is_nccl_package(name)]
           assert torch.version.cuda is None and torch.version.hip is None
           assert not nccl_packages, nccl_packages
 

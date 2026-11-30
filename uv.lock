@@ -1050,7 +1050,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.23.0" },
     { name = "websockets", specifier = ">=11.0.0" },
     { name = "xgboost", marker = "sys_platform != 'linux'", specifier = ">=1.7.0" },
-    { name = "xgboost-cpu", marker = "sys_platform == 'linux'", specifier = ">=3.2.0,<3.3.0" },
+    { name = "xgboost-cpu", marker = "sys_platform == 'linux'", specifier = "==3.2.0" },
 ]
 provides-extras = ["dev"]
 
