@@ -37,14 +37,15 @@ def main() -> None:
         }
         assert wheel_files == source_files, "wheel contents differ from the clean UI build"
         pages = {page: wheel_files[page].decode("utf-8") for page in _PAGES}
-        referenced = {
-            reference for html in pages.values() for reference in _ASSET_REFERENCE.findall(html)
-        }
-        missing_assets = sorted(
-            reference for reference in referenced if reference not in wheel_files
-        )
-        assert referenced, "the PITWALL pages do not reference any built assets"
-        assert not missing_assets, f"wheel is missing PITWALL assets: {missing_assets}"
+        for page, html in pages.items():
+            referenced = set(_ASSET_REFERENCE.findall(html))
+            missing_assets = sorted(
+                reference for reference in referenced if reference not in wheel_files
+            )
+            assert referenced, f"{page} does not reference any built assets"
+            assert not missing_assets, (
+                f"wheel is missing assets referenced by {page}: {missing_assets}"
+            )
         assets = sorted(name for name in wheel_files if name.startswith("assets/"))
         assert assets, "wheel contains no PITWALL asset files"
 
