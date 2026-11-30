@@ -112,6 +112,8 @@ dependencies = [
     "seqeval>=1.2.2",
     "jiwer>=3.0.0",
     "bs4>=0.0.2",
+    # Beautiful Soup allows old vulnerable parser releases; keep wheel installs fixed.
+    "soupsieve>=4.1.3,<5",
     # pypdf: used by scripts/build_rag_index.py to read the FIA regulation PDFs.
     # Was imported but undeclared, so a fresh env hit ModuleNotFoundError.
     "pypdf>=4.0.0",
@@ -148,6 +150,8 @@ dev = [
     "ipykernel>=6.25.0",
     "jupyter>=1.0.0",
     "jupyterlab>=4.5.10",
+    # Jupyter's broad Tornado range includes vulnerable releases.
+    "tornado>=6.6.1,<7",
     "jupytext>=1.16.0",
 ]
 

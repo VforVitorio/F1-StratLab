@@ -939,6 +939,7 @@ dependencies = [
     { name = "seqeval" },
     { name = "setfit" },
     { name = "soundfile" },
+    { name = "soupsieve" },
     { name = "spacy" },
     { name = "tiktoken" },
     { name = "torch", version = "2.13.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
@@ -969,6 +970,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "tornado" },
 ]
 
 [package.metadata]
@@ -1030,12 +1032,14 @@ requires-dist = [
     { name = "seqeval", specifier = ">=1.2.2" },
     { name = "setfit", specifier = ">=1.1.3" },
     { name = "soundfile", specifier = ">=0.12.0" },
+    { name = "soupsieve", specifier = ">=4.1.3,<5" },
     { name = "spacy", specifier = ">=3.7.0" },
     { name = "tiktoken", specifier = ">=0.5.0" },
     { name = "torch", marker = "sys_platform != 'win32'", specifier = ">=2.13.0,<2.14.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'win32'", specifier = ">=2.13.0,<2.14.0", index = "https://download.pytorch.org/whl/cu130" },
     { name = "torchvision", marker = "sys_platform != 'win32'", specifier = ">=0.28.0,<0.29.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torchvision", marker = "sys_platform == 'win32'", specifier = ">=0.28.0,<0.29.0", index = "https://download.pytorch.org/whl/cu130" },
+    { name = "tornado", marker = "extra == 'dev'", specifier = ">=6.6.1,<7" },
     { name = "tqdm", specifier = ">=4.65.0" },
     { name = "transformers", specifier = ">=5.5.0" },
     { name = "ultralytics", specifier = ">=8.0.0" },

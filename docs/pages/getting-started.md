@@ -14,6 +14,8 @@ Three ways to get F1 StratLab running locally, from fastest to deepest.
 
 The quickest path. Installs the latest release into the current environment without cloning the repo.
 
+Requires Python `>=3.11.5,<3.13`. The wheel metadata enforces this range and the patched SoupSieve floor. The optional `dev` extra pins Tornado for Jupyter.
+
 ```bash
 uv pip install https://github.com/VforVitorio/F1-StratLab/releases/download/v__DOCS_VERSION__/f1_strat_manager-__DOCS_VERSION__-py3-none-any.whl
 ```
