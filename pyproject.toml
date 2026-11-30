@@ -104,7 +104,7 @@ dependencies = [
     # and librosa's transitive dependency, which is not a contract.
     "soundfile>=0.12.0",
     "gliner>=0.2.25",
-    "onnxruntime<1.24",
+    "onnxruntime<1.33",
     "setfit>=1.1.3",
     "seqeval>=1.2.2",
     "jiwer>=3.0.0",
