@@ -122,7 +122,7 @@ Ordering rationale: unblock the three documented paths first (words and one comp
 
 **Phase 4 - A supported no-CUDA install path [M]** (DX-04, DX-11)
 - Linux source installs select CPU Torch/Torchvision and `xgboost-cpu` 3.2.0. macOS source installs select CPU Torch and standard XGBoost, which has no GPU support; the lock contains Torch wheels for macOS 14+ Apple Silicon only. Windows retains CUDA 13 Torch and standard XGBoost for the GPU development machine. CPU-only Windows installation is not supported by default.
-- `.github/workflows/ci.yml` verifies `uv tool install` from Git on Ubuntu with Python 3.12. It runs the installed CLI entry points, checks CPU Torch and Torchvision, confirms XGBoost uses its CPU distribution without NCCL, and exercises CPU NMS and XGBoost fitting.
+- `.github/workflows/ci.yml` verifies `uv tool install` from Git on Ubuntu with Python 3.12 and `uv-overrides.txt`. It asserts the installed Pillow and Arcade versions, exercises a Pillow image round trip, runs the installed CLI entry points, checks CPU Torch and Torchvision, confirms XGBoost uses its CPU distribution without NCCL, and exercises CPU NMS and XGBoost fitting.
 - `INSTALL.md` distinguishes source installs from prebuilt wheels. `uv` applies `[tool.uv.sources]` to source installs; plain `pip` and direct wheel installs do not receive those index settings.
 - Acceptance for the tool-install check does not include model or race-data downloads. The full sentinel race remains part of Phase 5's fresh-install smoke.
 

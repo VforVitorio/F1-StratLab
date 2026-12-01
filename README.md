@@ -112,10 +112,12 @@ The other two surfaces:
 
 ## How to run
 
-**CLI**: install the wheel, then launch the interactive wizard (banner + arrow-key pickers):
+**CLI**: install from a source checkout with the Pillow compatibility override, then launch the interactive wizard (banner + arrow-key pickers):
 
 ```bash
-uv tool install "git+https://github.com/VforVitorio/F1-StratLab.git"
+git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
+cd F1-StratLab
+uv tool install --overrides uv-overrides.txt .
 f1-strat
 ```
 

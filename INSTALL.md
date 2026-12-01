@@ -30,6 +30,10 @@ PITWALL UI before installing the tool.
   14+ Apple Silicon; that path has not been run on a Mac. Plain `pip` and
   prebuilt wheel installs do not read `[tool.uv.sources]`, so they do not
   select the CPU Torch index automatically.
+- Pillow is locked at 13.0.0. Arcade 3.3.3 still declares
+  `pillow~=11.3.0`, so pass the checked-in `uv-overrides.txt` file to
+  `uv tool install` for source and wheel installs. Plain `pip` cannot apply
+  the override.
 - **First-run budget**: the CLI bootstrap downloads models and reference data
   from Hugging Face (about 7-8 GB over a session; keep ~15-20 GB free). Arcade
   reads model files from that cache and fetches race data and radio assets as
@@ -82,7 +86,9 @@ configures the web app chat model.
 ## CLI, headless strategy replay with Rich live panels
 
 ```bash
-uv tool install "git+https://github.com/VforVitorio/F1-StratLab.git"
+git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
+cd F1-StratLab
+uv tool install --overrides uv-overrides.txt .
 f1-strat
 ```
 
@@ -117,7 +123,7 @@ cd F1-StratLab
 cd src/pitwall/ui
 npm ci && npm run build
 cd ../../..
-uv tool install .
+uv tool install --overrides uv-overrides.txt .
 # First run: populate the model cache used by Arcade strategy mode.
 f1-sim Suzuka VER "Red Bull Racing" --year 2025 --no-llm --no-real-radios --laps 1-1
 f1-arcade --viewer --year 2025 --round 3 --driver VER --team "Red Bull Racing" --driver2 LEC --strategy
