@@ -324,7 +324,7 @@ def _snapshot_download(
     except ImportError as exc:  # pragma: no cover - import-time failure
         raise RuntimeError(
             "huggingface_hub is not installed. Reinstall the project with "
-            "`uv sync` or `pip install -e .` to pull the declared dependency."
+            "`uv sync` from the repository root to install the declared dependency."
         ) from exc
 
     data_root = get_data_root()

@@ -8,6 +8,9 @@ updates:
       time: "08:00"
       timezone: "Europe/Madrid"
     open-pull-requests-limit: 5
+    groups:
+      python-minor-patch:
+        update-types: ["minor", "patch"]
     labels:
       - "dependencies"
       - "area: deps"
@@ -58,6 +61,9 @@ updates:
       day: "monday"
       time: "08:00"
       timezone: "Europe/Madrid"
+    groups:
+      ui-minor-patch:
+        update-types: ["minor", "patch"]
     labels:
       - "dependencies"
       - "area: deps"
@@ -67,6 +73,9 @@ updates:
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]
     labels:
       - "dependencies"
       - "area: ci-cd"

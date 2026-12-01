@@ -13,7 +13,10 @@ resolution-markers = [
 ]
 
 [manifest]
-overrides = [{ name = "frozendict", specifier = ">=2.4.0" }]
+overrides = [
+    { name = "frozendict", specifier = ">=2.4.0" },
+    { name = "pillow", specifier = ">=13.0.0,<14.0.0" },
+]
 
 [[package]]
 name = "accelerate"
@@ -980,7 +983,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiofiles", specifier = ">=23.0.0" },
-    { name = "arcade", specifier = ">=3.0.0" },
+    { name = "arcade", specifier = "==3.3.3" },
     { name = "black", marker = "extra == 'dev'", specifier = ">=26.3.1" },
     { name = "bs4", specifier = ">=0.0.2" },
     { name = "catboost", specifier = ">=1.2.10" },
@@ -1010,7 +1013,7 @@ requires-dist = [
     { name = "opencv-python", specifier = ">=4.8.0" },
     { name = "optuna", specifier = ">=4.7.0" },
     { name = "pandas", specifier = ">=2.0.0,<3.0.0" },
-    { name = "pillow", specifier = ">=11.3.0" },
+    { name = "pillow", specifier = ">=13.0.0,<14.0.0" },
     { name = "plotly", specifier = ">=5.14.0" },
     { name = "pyarrow", specifier = ">=23.0.1,!=25.0.0,<26.0.0" },
     { name = "pypdf", specifier = ">=4.0.0" },
