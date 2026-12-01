@@ -488,7 +488,7 @@
       <span class="rl-badge done-badge"><span class="sr-only">Status: </span>Shipped</span>
     </div>
     <p class="rl-title">Provider handling, RAG refresh and replay fixes</p>
-    <p class="rl-summary">No-LLM PLAN now distinguishes an absent future stop from an unknown plan. Requests that omit <code>provider</code> keep the configured default. Season-scoped, article-aware FIA retrieval covers the 2026 rules, and replay caches load faster with lower memory use. The deterministic scorer and both five-lap horizons are unchanged after the #715/#724 evidence review. The <a href="https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.0" target="_blank" rel="noopener noreferrer">release notes</a> list the complete changes.</p>
+    <p class="rl-summary">No-LLM PLAN now distinguishes an absent future stop from an unknown plan. Requests that omit <code>provider</code> keep the configured default. Season-scoped, article-aware FIA retrieval covers the 2026 rules, and replay caches load faster with lower memory use. The deterministic scorer and both five-lap horizons are unchanged after the #715/#724 evidence review. The <a href="https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.0" target="_blank" rel="noopener noreferrer">release notes</a> summarize the release.</p>
   </div>
 </li>
 
@@ -501,7 +501,7 @@
       <span class="rl-badge done-badge"><span class="sr-only">Status: </span>Shipped</span>
     </div>
     <p class="rl-title">CPU-only Linux installs</p>
-    <p class="rl-summary">Linux source installs now use CPU Torch, Torchvision and <code>xgboost-cpu</code>. CI installs the Git source with <code>uv tool install</code>, runs the CLI entry points and exercises the CPU inference libraries. The <a href="https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.7" target="_blank" rel="noopener noreferrer">release notes</a> list the complete changes.</p>
+    <p class="rl-summary">Linux source installs now use CPU Torch, Torchvision and <code>xgboost-cpu</code>. CI installs the Git source with <code>uv tool install</code>, runs the CLI entry points and exercises the CPU inference libraries. The <a href="https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.7" target="_blank" rel="noopener noreferrer">release notes</a> summarize the release.</p>
   </div>
 </li>
 
