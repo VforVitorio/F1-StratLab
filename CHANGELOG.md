@@ -11,6 +11,13 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.8](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.7...v2.7.8) (2026-12-01)
+
+
+### Documentation
+
+* **roadmap:** mark v2.7.7 shipped ([6757f97](https://github.com/VforVitorio/F1-StratLab/commit/6757f97040559670e8e3186877ccfbbc52a99a16))
+
 ## [2.7.7](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.6...v2.7.7) (2026-12-01)
 
 
