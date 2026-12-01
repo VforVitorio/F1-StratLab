@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      js: ${{ steps.filter.outputs.js || 'true' }}
+      languages: ${{ steps.filter.outputs.js == 'false' && '["python"]' || '["python", "javascript-typescript"]' }}
     steps:
       - name: Filter changed paths
         if: github.event_name == 'pull_request'
@@ -43,13 +43,12 @@ jobs:
   analyze:
     name: analyze (${{ matrix.language }})
     needs: changes
-    if: matrix.language == 'python' || needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        language: [python, javascript-typescript]
+        language: ${{ fromJSON(needs.changes.outputs.languages) }}
     steps:
       - uses: actions/checkout@v7
 
