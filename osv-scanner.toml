@@ -14,103 +14,103 @@
 # root Pillow. Direct root Pillow parsing is limited to archived local-dataset
 # augmentation in src/data_extraction/legacy/image_augmentation.py and
 # src/shared/data_extraction/data_augmentation.py. Keep those inputs trusted.
-# Recheck when stable Arcade supports Pillow 13 or before local decoding accepts
-# externally supplied image files.
+# Recheck by 2026-12-08, or when stable Arcade supports Pillow 13, whichever
+# happens first. Recheck earlier if local decoding accepts external image files.
 [[IgnoredVulns]]
 id = "GHSA-wjx4-4jcj-g98j"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-5xmw-vc9v-4wf2"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-cfh3-3jmp-rvhc"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-pwv6-vv43-88gr"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-r73j-pqj5-w3x7"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-whj4-6x5x-4v2j"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 # --- Pillow x5 (later disclosures, same arcade block) -------------------------
 # These advisories have fixes in Pillow 12.x and share the same Arcade version
 # constraint and local-only image-processing boundary described above.
 [[IgnoredVulns]]
 id = "PYSEC-2026-2253"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "PYSEC-2026-2254"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "PYSEC-2026-2255"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "PYSEC-2026-2256"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "PYSEC-2026-2257"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 # --- Pillow later disclosures, same Arcade block ------------------------------
 # Active Pillow advisory IDs from later disclosures. The latest scan reported
 # PYSEC-2026-3451 and PYSEC-2026-3453 as unused, so they are omitted here.
 [[IgnoredVulns]]
 id = "GHSA-6r8x-57c9-28j4"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-9hw9-ch79-4vh6"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-62p4-gmf7-7g93"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-fj7v-r99m-22gq"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.3.0 fixes the TGA RLE mode-1 encoder issue, but arcade==3.3.3 pins Pillow<11.4. The offline augmenters convert inputs to RGB and save only JPEG files; no current code saves mode-1 images as TGA RLE. Recheck before adding TGA RLE output or when stable Arcade supports Pillow 12.3.0."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-jjj6-mw9f-p565"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-vjc4-5qp5-m44j"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-xj96-63gp-2gmr"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck when stable Arcade supports Pillow 12.x or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 # --- ecdsa: waiver removed, the dependency is gone ----------------------------
 # GHSA-wj6h-64fc-37mp was waived here on the grounds that ecdsa arrived
@@ -120,224 +120,225 @@ reason = "Pillow 12.x fixes are blocked by arcade==3.3.3 (<11.4). The Telemetry 
 # codebase imported python-jose at all. Dropping it took ecdsa, rsa and pyasn1
 # out of the lock with it, so there is no longer a vulnerability to ignore.
 
-# --- current compatibility-bound advisories (review by 2026-12-02) -----------
-# The project now supports Python >=3.11, but stable Arcade 3.3.3 still pins
-# Pillow <11.4. Keep these waivers until a stable compatible Arcade release and
-# the local image-processing paths are verified. The Telemetry webapp forwards
-# image attachments to its provider without decoding them with root Pillow.
+# --- current compatibility-bound advisories (review by 2026-12-08) -----------
+# Main requires Python >=3.11.5,<3.13. Python 3.10 is not a current constraint.
+# Stable Arcade 3.3.3 still pins pillow~=11.3.0. Keep these waivers until a
+# stable compatible Arcade release and the local image-processing paths are
+# verified. The Telemetry webapp forwards image attachments without decoding
+# them with root Pillow.
 
 [[IgnoredVulns]]
 id = "GHSA-22hg-r758-rrw9"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-254f-3936-288h"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-27h8-gf7j-v5hc"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-332p-7hrc-92wf"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-4558-3h8r-v8xp"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-462x-pgg6-55fp"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-4rr5-89j8-mwwm"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-58r4-6rv3-gfh8"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-5x8w-8jj5-q52h"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-5xm2-6676-qcp9"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-65qm-jvmh-6pqg"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-74r2-7ff9-mjj2"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-7mwm-ghpf-9vrm"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-8g5g-8vmr-9782"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-c6hw-5grf-ff96"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-f2g6-542v-9j58"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-fc9g-5qg7-mf45"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-gg2r-wvfm-q9rx"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-j4m9-6w36-pw47"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-jg86-v3jv-hrpm"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-p4wg-p73j-c528"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-pchr-8j38-3x4p"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-q45j-58j2-45rg"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-rfgq-q3w2-pmv2"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-vx6w-vv9f-6gvg"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-w889-685w-c8fh"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-xgh8-jp6q-p5x8"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-xvh5-g6gv-559v"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-654x-cwwv-5j9c"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-p8hx-v2p6-rp84"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-g842-9rc4-69pw"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-24rc-8hj2-v98c"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-v9pv-5gc8-w2m6"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-mrfp-p49p-3hf2"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-4rm8-3hmm-39fg"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-3j72-p6qg-6xp7"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-g4qv-2jxx-769h"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-9v9v-9qvf-h2hj"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-g7cr-3p24-7wf7"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "GHSA-78g4-xqwv-q3g8"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck after stable Arcade supports Pillow 13 or before local decoding accepts external files."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 # --- Pillow November 2026 disclosures, same Arcade block ---------------------
 # These two advisories also require Pillow 13.0.0. Keep the existing short
 # review window while stable Arcade 3.3.3 still pins Pillow below 11.4.
 [[IgnoredVulns]]
 id = "CVE-2026-128066"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck with the existing Pillow review."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 [[IgnoredVulns]]
 id = "CVE-2026-128067"
-effectiveUntil = 2026-12-02T00:00:00Z
-reason = "Pillow 13.0.0 fixes this advisory, but Arcade 3.3.3 pins Pillow <11.4. The Telemetry webapp accepts image attachments and forwards data URIs; the inspected chat route does not decode them with root Pillow. Direct root Pillow parsing is limited to offline local-dataset augmentation. Do not use that path with untrusted images. Recheck with the existing Pillow review."
+effectiveUntil = 2026-12-09T00:00:00Z
+reason = "As of 2026-12-01, OSV fixes range from Pillow 12.1.1 to 13.0.0; all 42 Dependabot alerts require 13.0.0. Python is not a blocker because main requires >=3.11.5,<3.13. Stable Arcade 3.3.3 requires pillow~=11.3.0, so patched releases conflict with its declared pin. Root Image.open calls are limited to local-dataset augmentation; the Telemetry image attachment route forwards data URIs without decoding them with root Pillow. Keep Dependabot alerts open and review again by 2026-12-08 or when a compatible stable Arcade release ships."
 
 # --- nltk: waiver removed, the dependency is gone -----------------------------
 # GHSA-8mgp-746c-j5xp (CVE-2026-81726) had nothing to bump to: last_affected
