@@ -19,7 +19,7 @@ git submodule update --init --recursive   # src/telemetry/ is a submodule
 uv sync --all-extras
 ```
 
-`uv` is the project's package manager (the lockfile `uv.lock` is committed and CI runs `uv sync --frozen`); a bare `pip install -e .` will not resolve the pinned, CUDA-routed PyTorch wheel the way `uv sync` does.
+`uv` is the project's package manager (the lockfile `uv.lock` is committed and CI runs `uv sync --frozen`); a bare `pip install -e .` will not resolve the pinned, CUDA-routed PyTorch wheel the way `uv sync` does. Tool and wheel installs also need the checked-in `uv-overrides.txt`: stable Arcade 3.3.3 declares Pillow 11.3, while the verified application environment uses Pillow 13.
 
 ### 2. Data
 

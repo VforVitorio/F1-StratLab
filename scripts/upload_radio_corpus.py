@@ -264,7 +264,7 @@ def run(args: argparse.Namespace) -> None:
     except ImportError as exc:
         console.print(
             f"[red3]huggingface_hub is not installed: {exc}. "
-            "Reinstall the project with `uv sync` or `pip install -e .`.[/red3]"
+            "Run `uv sync --all-extras` from the repository root.[/red3]"
         )
         sys.exit(1)
 

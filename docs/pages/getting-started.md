@@ -10,15 +10,24 @@ Three ways to get F1 StratLab running locally, from fastest to deepest.
   <sub>The <code>f1-arcade</code> replay: a 2D race with the strategy dashboard and live telemetry, all from one command.</sub>
 </p>
 
-## 1. Install the latest wheel
+## 1. Install from source
 
-The quickest path. Installs the latest release into the current environment without cloning the repo.
-
-The docs build inserts the current release version into the link below. Wheel `v2.7.6` is the first release that requires Python `>=3.11.5,<3.13` and carries `soupsieve>=4.1.3,<5`, `pyarrow>=23.0.1,!=25.0.0,<26.0.0`, and the optional `tornado>=6.6.1,<7` floor for Jupyter. The `v2.7.5` wheel does not declare those bounds. Each wheel keeps the metadata for its own release.
+Clone the repository and install the command-line tools with `uv`. The override
+is required because Arcade 3.3.3 still declares `pillow~=11.3.0`, while the
+project uses Pillow 13. Plain `pip` cannot apply the override.
 
 ```bash
-uv pip install https://github.com/VforVitorio/F1-StratLab/releases/download/v__DOCS_VERSION__/f1_strat_manager-__DOCS_VERSION__-py3-none-any.whl
+git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
+cd F1-StratLab
+uv tool install --overrides uv-overrides.txt .
 ```
+
+The project requires Python `>=3.11.5,<3.13`. Wheel `v2.7.6` was the first
+release to require that range and carry `soupsieve>=4.1.3,<5`,
+`pyarrow>=23.0.1,!=25.0.0,<26.0.0`, and the optional `tornado>=6.6.1,<7`
+floor for Jupyter. Wheel `v2.7.5` does not carry those bounds; each wheel keeps
+the metadata from its release. See [INSTALL.md](https://github.com/VforVitorio/F1-StratLab/blob/main/INSTALL.md)
+for the override needed with a downloaded wheel.
 
 After install, seven console entry points are available:
 
@@ -67,17 +76,15 @@ global tool install uses `~/.f1-strat/data/`.
   `.env` does not relocate the Compose cache. Compose does not run the bootstrap;
   prepare the dataset and models before starting `f1-webapp`.
 
-## 2. Clone the repo for development
+## 2. Set up development
 
-To edit the code, run the notebooks or contribute back:
+From the source checkout above, install the development dependencies:
 
 ```bash
-git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
-cd F1-StratLab
 uv sync --all-extras
 ```
 
-The source-only `dev` dependency group retains Experta for archived rule-engine notebooks. Wheel `v2.7.6` and its optional `dev` extra omit it because active commands do not import the legacy engine. Earlier wheels still list Experta as a runtime dependency.
+The source-only `dev` dependency group retains Experta for archived rule-engine notebooks. The published wheel and its optional `dev` extra omit it because active commands do not import the legacy engine.
 
 `uv sync` reads `pyproject.toml`, resolves the lockfile and pulls the CUDA-routed PyTorch wheel automatically **on Windows**. Everything else, Linux and macOS included, resolves to the CPU wheel: CI runners and CPU-only Linux boxes were downloading about 5 GB of unused CUDA libraries, so the markers were narrowed deliberately (`pyproject.toml`, #251). A Linux GPU box opts back in by editing those markers.
 
