@@ -11,6 +11,20 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.7](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.6...v2.7.7) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** pin Linux CPU XGBoost build ([c2779c5](https://github.com/VforVitorio/F1-StratLab/commit/c2779c5b6e58b34952de9c6e9512f632a88d65be))
+* **deps:** use CPU-only XGBoost on Linux ([4b32e2d](https://github.com/VforVitorio/F1-StratLab/commit/4b32e2dfa4edc9378d35c4e5f43c2734c7307abe))
+
+
+### Documentation
+
+* **devex:** clarify CPU install routes ([6780589](https://github.com/VforVitorio/F1-StratLab/commit/6780589d8f6104e32b13747117a1166d79d39218))
+* **devex:** describe CPU install support ([21d456c](https://github.com/VforVitorio/F1-StratLab/commit/21d456c0568bdbee2eb0c1059c315679daa27307))
+
 ## [2.7.6](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.5...v2.7.6) (2026-11-30)
 
 
