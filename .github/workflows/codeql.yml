@@ -5,7 +5,7 @@ name: CodeQL
 # parent's Python + the docs/ React SPA only (submodule left unchecked out).
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
   pull_request:
     branches: [main, dev]
   schedule:
@@ -20,9 +20,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # JavaScript/TypeScript lives in docs/ and src/pitwall/ui/. A pull request that touches
+  # neither skips that analysis. Pushes to main and the weekly schedule always run both.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      js: ${{ steps.filter.outputs.js || 'true' }}
+    steps:
+      - name: Filter changed paths
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            js:
+              - 'docs/**'
+              - 'src/pitwall/ui/**'
+              - '.github/workflows/codeql.yml'
+
   analyze:
     name: analyze (${{ matrix.language }})
+    needs: changes
+    if: matrix.language == 'python' || needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

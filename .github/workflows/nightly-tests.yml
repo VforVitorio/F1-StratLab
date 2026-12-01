@@ -19,14 +19,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The scheduled run skips a commit that a nightly run already passed. Without this the
+  # same SHA was tested every weekday while main did not move.
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+    outputs:
+      skip: ${{ steps.seen.outputs.skip }}
+    steps:
+      - name: Look for a passed run of this commit
+        id: seen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          skip=false
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            n=$(gh api "repos/${{ github.repository }}/actions/workflows/nightly-tests.yml/runs?status=success&event=schedule&head_sha=${{ github.sha }}&per_page=1" --jq '.total_count')
+            if [ "$n" -gt 0 ]; then skip=true; fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          echo "skip nightly run: $skip"
+
   full-suite:
     name: full suite
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
-          fetch-depth: 0
+          fetch-depth: 1
 
       - uses: astral-sh/setup-uv@v7
         with:
