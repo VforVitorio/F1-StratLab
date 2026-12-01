@@ -52,11 +52,10 @@ dependencies = [
     # ===================
     "opencv-python>=4.8.0",
     "ultralytics>=8.0.0",
-    # Pillow 13.0.0 requires Python >=3.11, which the project now supports.
-    # Arcade 3.3.3 still pins Pillow to ~=11.3.0, so keep that compatible
-    # resolution until a stable Arcade release supporting Pillow 13 is verified.
-    # Time-bounded scanner waivers and review triggers live in osv-scanner.toml.
-    "pillow>=11.3.0",
+    # Keep the application on the stable Arcade 3.x line while upgrading Pillow.
+    # Arcade 3.3.3 declares pillow~=11.3.0. The uv override below replaces that
+    # transitive bound after verifying the runtime pairing with Pillow 13.
+    "pillow>=13.0.0,<14.0.0",
     # ===================
     # BACKEND / STREAMING
     # ===================
@@ -80,7 +79,7 @@ dependencies = [
     # ===================
     # ARCADE / 2D REPLAY
     # ===================
-    "arcade>=3.0.0",
+    "arcade==3.3.3",
     "scipy>=1.10.0",
     # PITWALL: the two desktop windows are a React build inside an OS webview.
     # Chosen over Electron/Tauri because it is an ordinary pyproject dependency,
@@ -173,8 +172,9 @@ exclude = ["*node_modules*"]
 [tool.uv]
 # Experta remains in the source dev group for archived notebooks, not in wheel
 # metadata. Its PyPI frozendict==1.2 pin is broken on Python 3.10+; this override
-# keeps the source notebook environment importable.
-override-dependencies = ["frozendict>=2.4.0"]
+# keeps the source notebook environment importable. Source and wheel tool installs
+# use uv-overrides.txt because uv tool install does not read this project setting.
+override-dependencies = ["frozendict>=2.4.0", "pillow>=13.0.0,<14.0.0"]
 
 # ── uv: PyTorch wheel routing ─────────────────────────────────────────────
 # `uv sync` reads these blocks and pulls torch / torchvision from the right
@@ -182,8 +182,9 @@ override-dependencies = ["frozendict>=2.4.0"]
 # 5070), CPU everywhere else. Linux/macOS resolve to CPU wheels so CI
 # runners and CPU-only Linux installs stop downloading ~5 GB of unused CUDA
 # libraries (DevEx audit #251); a Linux GPU box can opt back into cu130 by
-# editing the markers. Plain pip ignores these tables, so pip users still need
-# to install torch manually with the matching wheel before `pip install -e .`.
+# editing the markers. Plain pip ignores these tables and cannot override
+# Arcade's stale Pillow bound. Use `uv sync` for source environments or pass
+# `uv-overrides.txt` to `uv tool install`.
 [[tool.uv.index]]
 name     = "pytorch-cu130"
 url      = "https://download.pytorch.org/whl/cu130"

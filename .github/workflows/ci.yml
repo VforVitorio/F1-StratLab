@@ -1,8 +1,10 @@
 name: CI
 
 on:
+  # Push runs only on main. A change reaches dev through a pull request that already ran this
+  # workflow on the merge ref, so a push run on dev repeated it.
   push:
-    branches: [main, dev, test]
+    branches: [main]
   pull_request:
     branches: [main, dev]
 
@@ -50,6 +52,7 @@ jobs:
     if: always()
     needs: test_matrix
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Require successful Python test matrix
         run: test "${{ needs.test_matrix.result }}" = "success"
@@ -57,17 +60,21 @@ jobs:
   test_matrix:
     name: test-suite (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        # Pull requests run 3.12 only. 3.11 runs on push to main, so a 3.11-only regression
+        # is caught right after merge instead of doubling every PR.
+        python-version: ${{ github.event_name == 'pull_request' && fromJSON('["3.12"]') || fromJSON('["3.11", "3.12"]') }}
     steps:
       # checkout MUST run before paths-filter: on `push` events the filter
       # falls back to `git diff` and needs the repo + history (fetch-depth:0).
+      # On pull_request the filter uses the API, so a shallow clone is enough.
       - uses: actions/checkout@v7
         with:
           submodules: true
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
 
       - name: Filter changed paths
         uses: dorny/paths-filter@v4
@@ -84,6 +91,7 @@ jobs:
               - '**/*.md'
               - 'pyproject.toml'
               - 'uv.lock'
+              - 'uv-overrides.txt'
               - '.github/workflows/**'
               - 'src/telemetry'
 
@@ -113,7 +121,7 @@ jobs:
           UV_TOOL_BIN_DIR: ${{ runner.temp }}/cpu-tool/bin
         run: |
           set -euo pipefail
-          uv tool install --python 3.12 --no-python-downloads \
+          uv tool install --python 3.12 --no-python-downloads --overrides uv-overrides.txt \
             "git+https://github.com/${SOURCE_REPOSITORY}.git@${SOURCE_REF}"
           "${UV_TOOL_BIN_DIR}/f1-strat" --version
           "${UV_TOOL_BIN_DIR}/f1-sim" --help
@@ -121,12 +129,27 @@ jobs:
           import re
           import sys
           from importlib.metadata import distribution, distributions
+          from io import BytesIO
 
+          from PIL import Image
           import torch
           import torchvision
           import xgboost as xgb
 
           assert sys.platform == "linux"
+          pillow_version = distribution("pillow").version
+          arcade_version = distribution("arcade").version
+          print("pillow", pillow_version)
+          print("arcade", arcade_version)
+          assert pillow_version.startswith("13."), pillow_version
+          assert arcade_version == "3.3.3", arcade_version
+
+          image_data = BytesIO()
+          Image.new("RGB", (2, 2), (20, 80, 140)).save(image_data, format="PNG")
+          image_data.seek(0)
+          with Image.open(image_data) as decoded:
+              assert decoded.convert("RGB").getpixel((0, 0)) == (20, 80, 140)
+
           for name in ("torch", "torchvision"):
               version = distribution(name).version
               print(name, version)
@@ -181,23 +204,25 @@ jobs:
           PY
 
       # Guard against a refactor silently dropping the suite to a handful of
-      # tests (broken import, accidental mass-skip). Collection counts nodes
-      # regardless of skip, so the floor is stable even though most tests are
-      # data-gated on CI runners (Testing audit T-4).
+      # tests (broken import, accidental mass-skip). The count comes from the
+      # junit report of the real run, so no second collection pass is needed.
+      # Skipped tests are counted, so the floor is stable even though most tests
+      # are data-gated on CI runners (Testing audit T-4).
+      - name: Run tests
+        if: steps.changes.outputs.backend == 'true'
+        run: uv run pytest -v -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src --cov-report=term-missing --junitxml=junit.xml
+
       - name: Collected-count floor
         if: steps.changes.outputs.backend == 'true'
         run: |
-          n=$(uv run pytest --co -q -m "not data and not slow and not network" | grep -c "::" || true)
+          n=$(python3 -c "import xml.etree.ElementTree as E; r=E.parse('junit.xml').getroot(); print(sum(int(t.get('tests', 0)) for t in r.iter('testsuite')))")
           echo "collected $n test nodes"
           test "$n" -ge 40
-
-      - name: Run tests
-        if: steps.changes.outputs.backend == 'true'
-        run: uv run pytest -v -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src --cov-report=term-missing
 
   lint:
     name: lint
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -227,12 +252,13 @@ jobs:
   typecheck:
     name: typecheck
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       # checkout MUST run before paths-filter: on `push` events the filter
       # falls back to `git diff` and needs the repo + history (fetch-depth:0).
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
 
       - name: Filter changed paths
         uses: dorny/paths-filter@v4
@@ -249,6 +275,7 @@ jobs:
               - '**/*.md'
               - 'pyproject.toml'
               - 'uv.lock'
+              - 'uv-overrides.txt'
               - '.github/workflows/**'
               - 'src/telemetry'
 
@@ -297,6 +324,7 @@ jobs:
   pitwall-ui:
     name: pitwall-ui
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     continue-on-error: true
     defaults:
       run:
@@ -306,7 +334,7 @@ jobs:
       # falls back to `git diff` and needs the repo + history (fetch-depth:0).
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
 
       - name: Filter changed paths
         uses: dorny/paths-filter@v4
@@ -342,9 +370,28 @@ jobs:
         if: steps.changes.outputs.ui == 'true'
         run: npm run build
 
-      - name: Install chromium
+      - name: Resolve the Playwright version
         if: steps.changes.outputs.ui == 'true'
-        run: npx playwright install --with-deps chromium
+        id: pw
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the Playwright browser
+        if: steps.changes.outputs.ui == 'true'
+        id: pw-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-shell
+
+      # The smoke launches chromium headless, which uses the headless shell, so the
+      # full browser is not downloaded. System packages are installed either way.
+      - name: Install chromium
+        if: steps.changes.outputs.ui == 'true' && steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: Install chromium system packages
+        if: steps.changes.outputs.ui == 'true' && steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
 
       # Structural, not visual, and BOTH windows: the elements exist, the
       # AGENTS split computes to the 540 px Qt pins, the status bar's 1.5 s
@@ -362,6 +409,7 @@ jobs:
   pip-audit:
     name: pip-audit
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
