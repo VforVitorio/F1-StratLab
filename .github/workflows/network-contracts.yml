@@ -16,6 +16,7 @@ jobs:
   huggingface-cards:
     name: published Hugging Face cards
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
