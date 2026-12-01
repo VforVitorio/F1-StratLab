@@ -23,7 +23,9 @@ everything else; after it, this section goes away.
 
 ## Building a release wheel
 
-**`npm run build` FIRST, then `uv build`. The order is the whole procedure.**
+**`npm run build` first, then `uv build`.** The release workflow syncs the
+locked dependencies, installs the wheel over the source package, and checks
+both PITWALL pages and their assets through the installed server.
 
 PITWALL's two windows ARE the Vite bundle. `src/pitwall/ui/dist/` is gitignored
 build output, so a clean checkout does not have it, and a wheel built in that
@@ -34,15 +36,16 @@ from the UI folder and **zero** files of the bundle.
 ```bash
 cd src/pitwall/ui && npm ci && npm run build && cd -
 rm -rf build                     # setuptools reuses build/lib and will re-copy stale files
-uv build --wheel
+uv build --wheel --python 3.11.5
 ```
 
-Then verify it rather than trusting it, in a venv **outside** the repo (inside,
-`import src.pitwall` resolves to the source tree and proves nothing):
+Then install the wheel into the full locked environment. Run the server from
+outside the repo so imports resolve to the installed wheel:
 
 ```bash
-uv venv /tmp/wheeltest && VIRTUAL_ENV=/tmp/wheeltest uv pip install dist/*.whl
-cd /tmp && F1_STRAT_DATA_ROOT=<repo>/data /tmp/wheeltest/Scripts/f1-pitwall
+uv sync --all-extras --frozen
+uv pip install --python .venv/bin/python --no-deps --force-reinstall dist/*.whl
+cd /tmp && F1_STRAT_DATA_ROOT=/path/to/F1_Strat_Manager/data /path/to/F1_Strat_Manager/.venv/bin/f1-pitwall
 ```
 
 Both windows must open and render real data. `pip install` without an error is

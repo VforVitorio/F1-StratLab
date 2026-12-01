@@ -35,7 +35,7 @@ jobs:
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       # `submodules: recursive` bakes src/telemetry (the FastAPI backend) into
       # the wheel (PK-01 lesson). The Streamlit surface is retired (#551);
@@ -46,27 +46,69 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: src/pitwall/ui/package-lock.json
+
+      - name: Build PITWALL bundle
+        working-directory: src/pitwall/ui
+        run: npm ci && npm run build
+
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
           version: latest
+          python-version: "3.11.5"
 
       - name: Build wheel and sdist
-        run: uv build
+        run: uv build --python 3.11.5
 
-      # Guard the exact failure PK-01 was: a wheel that installs but whose entry
-      # points don't resolve. Install (no deps) and assert every console script
-      # resolves and its backing module shipped.
+      - name: Install locked runtime dependencies
+        run: uv sync --all-extras --frozen
+
+      # Replace the source package with the release wheel in a complete locked
+      # environment. This checks its entry points and bundled PITWALL pages.
       - name: Smoke-test the wheel
         run: |
-          python -m venv /tmp/smoke
-          /tmp/smoke/bin/python -m pip install --no-deps -q dist/*.whl
+          uv pip install --python .venv/bin/python --no-deps --force-reinstall dist/*.whl
           for s in f1-strat f1-sim f1-arcade f1-webapp f1-eval; do
-            test -x /tmp/smoke/bin/$s || { echo "missing console script: $s"; exit 1; }
+            test -x .venv/bin/$s || { echo "missing console script: $s"; exit 1; }
           done
-          /tmp/smoke/bin/python - <<'PY'
-          import importlib.util, pathlib
+          .venv/bin/f1-strat --version
+          .venv/bin/f1-sim --help
+          cd /tmp
+          "$GITHUB_WORKSPACE/.venv/bin/python" - <<'PY'
+          import importlib.util, pathlib, sys
+          import re
+          from importlib.metadata import distribution
+          from io import BytesIO
+
+          from PIL import Image
+
+          requirements = [
+              re.sub(r"\s+", "", requirement.split(";", 1)[0]).lower()
+              for requirement in distribution("f1-strat-manager").requires or []
+          ]
+          assert "arcade==3.3.3" in requirements, requirements
+          assert any(
+              requirement.startswith("pillow")
+              and ">=13.0.0" in requirement
+              and "<14.0.0" in requirement
+              for requirement in requirements
+          ), requirements
+          assert distribution("pillow").version == "13.0.0"
+          assert distribution("arcade").version == "3.3.3"
+          image_data = BytesIO()
+          Image.new("RGB", (2, 2), (20, 80, 140)).save(image_data, format="PNG")
+          image_data.seek(0)
+          with Image.open(image_data) as decoded:
+              assert decoded.convert("RGB").getpixel((0, 0)) == (20, 80, 140)
+
           root = pathlib.Path(importlib.util.find_spec("scripts.run_webapp").origin).resolve().parent.parent
+          assert root.is_relative_to(pathlib.Path(sys.prefix).resolve()), f"entry point imported from outside the wheel venv: {root}"
           need = [
               "scripts/f1_cli.py", "scripts/run_simulation_cli.py", "scripts/run_webapp.py",
               "src/arcade/main.py", "src/strategy/eval/cli.py",
@@ -75,6 +117,7 @@ jobs:
           assert not missing, f"wheel is missing: {missing}"
           print("wheel smoke OK: 5 entry points present")
           PY
+          "$GITHUB_WORKSPACE/.venv/bin/python" "$GITHUB_WORKSPACE/.github/scripts/smoke_pitwall_wheel.py" "$GITHUB_WORKSPACE"/dist/*.whl "$GITHUB_WORKSPACE/src/pitwall/ui/dist"
 
       - name: Upload artefacts to release
         env:

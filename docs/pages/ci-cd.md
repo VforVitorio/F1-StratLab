@@ -167,10 +167,13 @@ sequenceDiagram
     Rel-->>Dev: release page with artefacts attached
 ```
 
-End users can then install directly from the release URL:
+End users can install the release wheel with `uv`, using the compatibility
+override shipped in the source checkout:
 
 ```bash
-uv pip install \
+git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
+cd F1-StratLab
+uv tool install --overrides uv-overrides.txt \
   https://github.com/VforVitorio/F1-StratLab/releases/download/vX.Y.Z/f1_strat_manager-X.Y.Z-py3-none-any.whl
 ```
 

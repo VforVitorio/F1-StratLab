@@ -10,15 +10,23 @@ Three ways to get F1 StratLab running locally, from fastest to deepest.
   <sub>The <code>f1-arcade</code> replay: a 2D race with the strategy dashboard and live telemetry, all from one command.</sub>
 </p>
 
-## 1. Install the latest wheel
+## 1. Install from source
 
-The quickest path. Installs the latest release into the current environment without cloning the repo.
-
-Requires Python `>=3.11.5,<3.13`. The wheel metadata enforces this range and the patched SoupSieve floor. The optional `dev` extra requires Tornado `>=6.6.1,<7` for Jupyter.
+Clone the repository and install the command-line tools with `uv`. The override
+is required because Arcade 3.3.3 still declares `pillow~=11.3.0`, while the
+project uses Pillow 13. Plain `pip` cannot apply the override.
 
 ```bash
-uv pip install https://github.com/VforVitorio/F1-StratLab/releases/download/v__DOCS_VERSION__/f1_strat_manager-__DOCS_VERSION__-py3-none-any.whl
+git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
+cd F1-StratLab
+uv tool install --overrides uv-overrides.txt .
 ```
+
+The project requires Python `>=3.11.5,<3.13`. Wheel `v2.7.6` was the first
+release to declare that range, the patched SoupSieve floor, and the optional
+Tornado `>=6.6.1,<7` floor for Jupyter. Wheel `v2.7.5` does not carry those
+bounds. See [INSTALL.md](https://github.com/VforVitorio/F1-StratLab/blob/main/INSTALL.md)
+for the override needed with a downloaded wheel.
 
 After install, seven console entry points are available:
 
@@ -67,13 +75,11 @@ global tool install uses `~/.f1-strat/data/`.
   `.env` does not relocate the Compose cache. Compose does not run the bootstrap;
   prepare the dataset and models before starting `f1-webapp`.
 
-## 2. Clone the repo for development
+## 2. Set up development
 
-To edit the code, run the notebooks or contribute back:
+From the source checkout above, install the development dependencies:
 
 ```bash
-git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
-cd F1-StratLab
 uv sync --all-extras
 ```
 

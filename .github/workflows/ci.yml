@@ -91,6 +91,7 @@ jobs:
               - '**/*.md'
               - 'pyproject.toml'
               - 'uv.lock'
+              - 'uv-overrides.txt'
               - '.github/workflows/**'
               - 'src/telemetry'
 
@@ -120,7 +121,7 @@ jobs:
           UV_TOOL_BIN_DIR: ${{ runner.temp }}/cpu-tool/bin
         run: |
           set -euo pipefail
-          uv tool install --python 3.12 --no-python-downloads \
+          uv tool install --python 3.12 --no-python-downloads --overrides uv-overrides.txt \
             "git+https://github.com/${SOURCE_REPOSITORY}.git@${SOURCE_REF}"
           "${UV_TOOL_BIN_DIR}/f1-strat" --version
           "${UV_TOOL_BIN_DIR}/f1-sim" --help
@@ -128,12 +129,27 @@ jobs:
           import re
           import sys
           from importlib.metadata import distribution, distributions
+          from io import BytesIO
 
+          from PIL import Image
           import torch
           import torchvision
           import xgboost as xgb
 
           assert sys.platform == "linux"
+          pillow_version = distribution("pillow").version
+          arcade_version = distribution("arcade").version
+          print("pillow", pillow_version)
+          print("arcade", arcade_version)
+          assert pillow_version.startswith("13."), pillow_version
+          assert arcade_version == "3.3.3", arcade_version
+
+          image_data = BytesIO()
+          Image.new("RGB", (2, 2), (20, 80, 140)).save(image_data, format="PNG")
+          image_data.seek(0)
+          with Image.open(image_data) as decoded:
+              assert decoded.convert("RGB").getpixel((0, 0)) == (20, 80, 140)
+
           for name in ("torch", "torchvision"):
               version = distribution(name).version
               print(name, version)
@@ -259,6 +275,7 @@ jobs:
               - '**/*.md'
               - 'pyproject.toml'
               - 'uv.lock'
+              - 'uv-overrides.txt'
               - '.github/workflows/**'
               - 'src/telemetry'
 
