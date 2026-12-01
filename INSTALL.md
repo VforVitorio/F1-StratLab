@@ -25,9 +25,16 @@ PITWALL UI before installing the tool.
 - For a direct wheel install, use [`uv`](https://docs.astral.sh/uv/) or `pip`.
   Wheel `v2.7.6` is the first release with the new Python and dependency
   bounds; the `v2.7.5` wheel does not carry them. No wheel includes
-  `[tool.uv.sources]`. Automatic CUDA index selection on Windows is available
-  from a source checkout with `uv sync`; the source configuration selects the
-  CPU index on Linux and macOS.
+  `[tool.uv.sources]`, so a direct wheel install does not select the CPU Torch
+  index automatically. Use a source install for platform-specific wheel
+  routing.
+- For CLI and Arcade tool installs from source, use [`uv`](https://docs.astral.sh/uv/).
+  `uv tool install` reads the platform markers in `pyproject.toml`: Windows
+  selects CUDA 13.0 Torch and standard XGBoost; Linux selects CPU Torch and
+  `xgboost-cpu==3.2.0`; macOS selects CPU Torch and standard XGBoost, whose
+  wheel has no GPU support. The current lock includes Torch wheels for macOS
+  14+ Apple Silicon; that path has not been run on a Mac. Plain `pip` ignores
+  `[tool.uv.sources]`.
 - **First-run budget**: the CLI bootstrap downloads models and reference data
   from Hugging Face (about 7-8 GB over a session; keep ~15-20 GB free). Arcade
   reads model files from that cache and fetches race data and radio assets as

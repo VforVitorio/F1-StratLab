@@ -21,7 +21,10 @@ dependencies = [
     # ===================
     # ML / DEEP LEARNING
     # ===================
-    "xgboost>=1.7.0",
+    # XGBoost's default Linux wheel includes GPU support and pulls NCCL even
+    # when Torch uses CPU wheels. Keep Linux on the matching CPU-only release.
+    "xgboost>=1.7.0; sys_platform != 'linux'",
+    "xgboost-cpu==3.2.0; sys_platform == 'linux'",
     "scikit-learn>=1.3.0,<1.8.0",
     # Keep this Torch/torchvision pair aligned while validating the CUDA 13.0
     # route and existing model artifacts.
