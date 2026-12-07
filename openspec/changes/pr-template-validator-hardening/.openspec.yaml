@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-07
+goal: Require real visible evidence and fail closed on malformed renderer responses
+skip_specs: true
