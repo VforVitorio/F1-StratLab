@@ -77,6 +77,7 @@ _HIDDEN_TAGS = frozenset({"head", "noscript", "rp", "script", "style", "template
 _PLACEHOLDER_MARKERS = frozenset(
     {
         "fillin",
+        "na",
         "none",
         "notrun",
         "notstarted",
@@ -91,18 +92,6 @@ _PLACEHOLDER_CONTEXT = frozenset({"evidence", "verification"})
 _PLACEHOLDER_CONNECTORS = frozenset({"and", "or"})
 _PLACEHOLDER_TERMS = _PLACEHOLDER_MARKERS | _PLACEHOLDER_CONTEXT | _PLACEHOLDER_CONNECTORS
 _PLACEHOLDER_TERMS_BY_LENGTH = tuple(sorted(_PLACEHOLDER_TERMS, key=len, reverse=True))
-_PLACEHOLDER_PHRASES = frozenset(
-    {
-        ("fill", "in"),
-        ("no", "tests", "run"),
-        ("n", "a"),
-        ("not", "run"),
-        ("not", "started"),
-        ("t", "b", "d"),
-        ("t", "o", "d", "o"),
-        ("to", "do"),
-    }
-)
 
 
 class _RenderedSectionParser(HTMLParser):
@@ -200,16 +189,14 @@ class _RenderedSectionParser(HTMLParser):
 
 
 def _has_reviewable_visible_text(parts: list[str]) -> bool:
-    text = _normalized_visible_text(parts, "")
+    text = _normalized_visible_text(parts)
     if not text or not any(character.isalnum() for character in text):
         return False
-    return not (
-        _is_placeholder_only(text) or _is_placeholder_only(_normalized_visible_text(parts, " "))
-    )
+    return not _is_placeholder_only(text)
 
 
-def _normalized_visible_text(parts: list[str], separator: str) -> str:
-    normalized_text = unicodedata.normalize("NFKD", separator.join(parts))
+def _normalized_visible_text(parts: list[str]) -> str:
+    normalized_text = unicodedata.normalize("NFKD", "".join(parts))
     visible_text = "".join(
         character
         for character in normalized_text
@@ -219,51 +206,27 @@ def _normalized_visible_text(parts: list[str], separator: str) -> str:
 
 
 def _is_placeholder_only(text: str) -> bool:
-    words = re.findall(r"[^\W_]+", text.casefold())
+    if any(character.isdigit() for character in text):
+        return False
+    compact_text = "".join(character for character in text.casefold() if character.isalnum())
+    if not compact_text:
+        return False
     position = 0
     found_placeholder = False
-    while position < len(words):
-        word = words[position]
-        if word in _PLACEHOLDER_CONTEXT or word in _PLACEHOLDER_CONNECTORS:
-            position += 1
-            continue
-        phrase_length = _placeholder_phrase_length(words, position)
-        if phrase_length:
-            found_placeholder = True
-            position += phrase_length
-            continue
-        is_placeholder_word, contains_marker = _placeholder_word_flags(words[position])
-        if not is_placeholder_word:
-            return False
-        found_placeholder |= contains_marker
-        position += 1
-    return found_placeholder
-
-
-def _placeholder_phrase_length(words: list[str], start: int) -> int:
-    for phrase in _PLACEHOLDER_PHRASES:
-        if tuple(words[start : start + len(phrase)]) == phrase:
-            return len(phrase)
-    return int(words[start] in _PLACEHOLDER_MARKERS)
-
-
-def _placeholder_word_flags(word: str) -> tuple[bool, bool]:
-    position = 0
-    contains_marker = False
-    while position < len(word):
+    while position < len(compact_text):
         term = next(
             (
                 candidate
                 for candidate in _PLACEHOLDER_TERMS_BY_LENGTH
-                if word.startswith(candidate, position)
+                if compact_text.startswith(candidate, position)
             ),
             None,
         )
         if term is None:
-            return False, False
-        contains_marker |= term in _PLACEHOLDER_MARKERS
+            return False
+        found_placeholder |= term in _PLACEHOLDER_MARKERS
         position += len(term)
-    return True, contains_marker
+    return found_placeholder
 
 
 def _is_reviewable_character(character: str) -> bool:
