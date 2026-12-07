@@ -311,6 +311,12 @@ def _run_check_only(args: argparse.Namespace) -> int:
     if not args.base or not args.body_file:
         print("--check-only requires --base and --body-file", file=sys.stderr)
         return 2
+    if not getattr(args, "render_with_github", False):
+        print(
+            "--check-only requires --render-with-github to send the body file to GitHub.",
+            file=sys.stderr,
+        )
+        return 2
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GH_TOKEN", "")
     if not repository or not token:
@@ -512,7 +518,14 @@ def main() -> int:
     parser.add_argument(
         "--check-pr-number", type=int, help="Read-only check of a current PR and same-head siblings"
     )
-    parser.add_argument("--check-only", action="store_true", help="Validate a local template body")
+    parser.add_argument(
+        "--check-only", action="store_true", help="Render and validate a local template body"
+    )
+    parser.add_argument(
+        "--render-with-github",
+        action="store_true",
+        help="Explicitly send the body file to GitHub's GFM renderer",
+    )
     parser.add_argument(
         "--base", choices=tuple(REQUIRED_SECTIONS), help="Base branch for --check-only"
     )

@@ -132,6 +132,22 @@ def test_renderer_requests_github_gfm_with_repository_context(monkeypatch) -> No
     }
 
 
+def test_check_only_requires_explicit_opt_in_before_uploading_a_local_body(
+    monkeypatch, capsys
+) -> None:
+    def reject_unexpected_render(*args, **kwargs):
+        raise AssertionError("local content was sent without explicit opt-in")
+
+    monkeypatch.setattr(policy, "_render_gfm", reject_unexpected_render)
+
+    result = policy._run_check_only(
+        Namespace(base="dev", body_file="private-draft.md", render_with_github=False)
+    )
+
+    assert result == 2
+    assert "--render-with-github" in capsys.readouterr().err
+
+
 def test_same_head_status_validates_every_sibling_with_github_rendering() -> None:
     current = {
         "number": 10,
