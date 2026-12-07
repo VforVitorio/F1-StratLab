@@ -322,8 +322,8 @@ def _run_check_only(args: argparse.Namespace) -> int:
     try:
         body = Path(args.body_file).read_text(encoding="utf-8")
         rendered_html = _render_gfm(body, repository, token)
-    except (OSError, ValueError, RuntimeError) as error:
-        print(str(error), file=sys.stderr)
+    except (OSError, ValueError, RuntimeError):
+        print("GitHub Markdown rendering failed.", file=sys.stderr)
         return 2
     errors = validate_rendered_body(args.base, rendered_html)
     if errors:
@@ -371,8 +371,8 @@ def _run_read_only_api_check(args: argparse.Namespace) -> int:
             return 1
         print(_body_fingerprint(final_snapshot))
         return 0
-    except (OSError, ValueError, RuntimeError) as error:
-        print(str(error), file=sys.stderr)
+    except (OSError, ValueError, RuntimeError):
+        print("Read-only pull request validation failed.", file=sys.stderr)
         return 2
 
 
@@ -494,8 +494,8 @@ def _run_api_check(args: argparse.Namespace) -> int:
         _publish_status(repository, pull, token, context, state, description, target_url)
         print(f"{context}: {state}. {description}")
         return 0 if state == "success" else 1
-    except (OSError, ValueError, RuntimeError) as error:
-        print(str(error), file=sys.stderr)
+    except (OSError, ValueError, RuntimeError):
+        print("Pull request template validation failed.", file=sys.stderr)
         return 2
 
 

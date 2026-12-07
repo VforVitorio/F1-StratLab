@@ -302,3 +302,45 @@ def test_dispatched_validation_rejects_a_stale_base_before_publishing(monkeypatc
 
     assert result == 1
     assert len(requests) == 1
+
+
+def test_api_error_does_not_log_the_response_body(monkeypatch, capsys) -> None:
+    pull = {
+        "number": 10,
+        "state": "open",
+        "body": "Original body",
+        "user": {"login": "human", "id": 1},
+        "base": {"ref": "dev", "sha": "base-head"},
+        "head": {
+            "sha": "pr-head",
+            "ref": "feature",
+            "repo": {"full_name": "VforVitorio/F1-StratLab", "id": 5},
+        },
+    }
+
+    def fake_request(url, token, method="GET", payload=None):
+        if method == "POST":
+            return {}
+        if "/pulls?" in url:
+            return [pull]
+        return pull
+
+    def fail_with_sensitive_response(*args, **kwargs):
+        raise RuntimeError("Bearer secret-response-body")
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "VforVitorio/F1-StratLab")
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setattr(policy, "_github_request", fake_request)
+    monkeypatch.setattr(policy, "_render_gfm", fail_with_sensitive_response)
+
+    result = policy._run_api_check(
+        Namespace(
+            pr_number=10,
+            event_file=None,
+            expected_base_ref="dev",
+            expected_head_sha="pr-head",
+        )
+    )
+
+    assert result == 2
+    assert "secret-response-body" not in capsys.readouterr().err
