@@ -8,10 +8,11 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from collections.abc import Callable
 from html.parser import HTMLParser
+from http.client import HTTPException
 from pathlib import Path
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -60,8 +61,13 @@ class _RenderedSectionParser(HTMLParser):
         if tag == "h2":
             self.heading_parts = []
         elif tag == "img" and self.current_heading:
-            alt_text = dict(attrs).get("alt") or ""
-            if alt_text.strip():
+            image_attrs = dict(attrs)
+            alt_text = image_attrs.get("alt") or ""
+            dimensions = (image_attrs.get("width"), image_attrs.get("height"))
+            has_zero_dimension = any(
+                _is_zero_dimension(dimension) for dimension in dimensions if dimension is not None
+            )
+            if alt_text.strip() and not has_zero_dimension:
                 self.sections[self.current_heading].append(alt_text)
 
     def handle_endtag(self, tag: str) -> None:
@@ -69,7 +75,8 @@ class _RenderedSectionParser(HTMLParser):
             self.pre_depth = max(0, self.pre_depth - 1)
             return
         if tag == "h2" and self.heading_parts is not None:
-            heading = re.sub(r"\s+", " ", " ".join(self.heading_parts)).strip().casefold()
+            heading_text = unicodedata.normalize("NFKC", "".join(self.heading_parts))
+            heading = re.sub(r"\s+", " ", heading_text).strip().casefold()
             self.current_heading = heading or None
             if self.current_heading:
                 self.sections.setdefault(self.current_heading, [])
@@ -85,7 +92,13 @@ class _RenderedSectionParser(HTMLParser):
 
 
 def _has_reviewable_visible_text(parts: list[str]) -> bool:
-    text = re.sub(r"\s+", " ", " ".join(parts)).strip()
+    normalized_text = unicodedata.normalize("NFKC", "".join(parts))
+    visible_text = "".join(
+        character
+        for character in normalized_text
+        if character.isspace() or _is_reviewable_character(character)
+    )
+    text = re.sub(r"\s+", " ", visible_text).strip()
     if not text or not any(character.isalnum() for character in text):
         return False
     if text.casefold() in {"-", "*", "...", "tbd", "todo", "n/a", "none", "pending"}:
@@ -98,6 +111,29 @@ def _has_reviewable_visible_text(parts: list[str]) -> bool:
         )
         is None
     )
+
+
+def _is_reviewable_character(character: str) -> bool:
+    category = unicodedata.category(character)
+    if category.startswith("C"):
+        return False
+    name = unicodedata.name(character, "")
+    return not any(
+        marker in name
+        for marker in (
+            "FILLER",
+            "VARIATION SELECTOR",
+            "COMBINING GRAPHEME JOINER",
+            "BRAILLE PATTERN BLANK",
+        )
+    )
+
+
+def _is_zero_dimension(value: str) -> bool:
+    try:
+        return float(value.removesuffix("px").strip()) <= 0
+    except ValueError:
+        return False
 
 
 def validate_rendered_body(base: str, rendered_html: str) -> list[str]:
@@ -169,9 +205,13 @@ def _github_request(
     try:
         with urlopen(request, timeout=15) as response:
             result = response.read().decode("utf-8")
-            return result if response_format == "html" else json.loads(result)
-    except (HTTPError, URLError, TimeoutError) as error:
-        raise RuntimeError(f"GitHub API request failed: {error}") from error
+            if response_format == "html":
+                if response.headers.get_content_type() != "text/html":
+                    raise RuntimeError("GitHub Markdown API returned an unexpected content type.")
+                return result
+            return json.loads(result)
+    except (HTTPException, OSError):
+        raise RuntimeError("GitHub API request failed.") from None
 
 
 def _render_gfm(body: str, repository: str, token: str) -> str:

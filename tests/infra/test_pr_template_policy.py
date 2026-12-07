@@ -2,6 +2,11 @@
 
 from argparse import Namespace
 from collections.abc import Callable
+from http.client import BadStatusLine
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
 
 import scripts.pr_template_policy as policy
 from scripts.pr_template_policy import (
@@ -64,6 +69,7 @@ def test_visible_markdown_links_references_and_autolinks_count_as_content() -> N
         '<p><a href="https://example.test">Evidence</a></p>',
         '<p><a href="https://example.test">https://example.test</a></p>',
         "<p>Evidence from the rendered section.</p>",
+        '<p><img width="12" height="8" alt="Screenshot evidence"></p>',
     ):
         assert validate_rendered_body("dev", _rendered_body("dev", section_html)) == []
 
@@ -79,6 +85,51 @@ def test_rendered_placeholders_and_unchecked_lists_do_not_count() -> None:
         errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
         assert len(errors) == 1
         assert "Summary" in errors[0]
+
+
+def test_inline_markup_preserves_heading_and_placeholder_text() -> None:
+    body = _rendered_body("dev").replace("Summary</h2>", "Sum<strong>ma</strong>ry</h2>")
+    assert validate_rendered_body("dev", body) == []
+
+    errors = validate_rendered_body("dev", _rendered_body("dev", "<p>TO<strong>DO</strong></p>"))
+    assert len(errors) == 1
+    assert "Summary" in errors[0]
+
+
+def test_invisible_fillers_and_zero_sized_images_do_not_count() -> None:
+    for section_html in (
+        "<p>\u3164</p>",
+        "<p>&#x3164;</p>",
+        "<p>TO\u3164DO</p>",
+        '<p><img width="0" height="0" alt="Recorded evidence"></p>',
+    ):
+        errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
+        assert len(errors) == 1
+        assert "Summary" in errors[0]
+
+
+def test_github_renderer_rejects_non_html_content_type(monkeypatch) -> None:
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.headers = SimpleNamespace(get_content_type=lambda: "application/json")
+    response.read.return_value = b'{"message":"<h2>Summary</h2>evidence"}'
+    monkeypatch.setattr(policy, "urlopen", lambda *args, **kwargs: response)
+
+    with pytest.raises(RuntimeError, match="unexpected content type"):
+        policy._github_request("https://api.github.test/markdown", "token", response_format="html")
+
+
+def test_bad_http_status_line_is_wrapped_without_response_text(monkeypatch) -> None:
+    def malformed_response(*args, **kwargs):
+        raise BadStatusLine("synthetic-secret-response")
+
+    monkeypatch.setattr(policy, "urlopen", malformed_response)
+
+    with pytest.raises(RuntimeError, match="GitHub API request failed") as error:
+        policy._github_request("https://api.github.test/markdown", "token")
+
+    assert "synthetic-secret-response" not in str(error.value)
+    assert error.value.__suppress_context__
 
 
 def test_headings_inside_code_and_pre_blocks_do_not_create_sections() -> None:
