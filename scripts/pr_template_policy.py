@@ -74,9 +74,23 @@ _BLOCK_TAGS = frozenset(
 )
 _OTHER_HEADING_TAGS = frozenset({"h1", "h3", "h4", "h5", "h6"})
 _HIDDEN_TAGS = frozenset({"head", "noscript", "rp", "script", "style", "template"})
-_PLACEHOLDER_MARKERS = frozenset({"none", "pending", "placeholder", "tbd", "todo"})
+_PLACEHOLDER_MARKERS = frozenset(
+    {
+        "fillin",
+        "none",
+        "notrun",
+        "notstarted",
+        "notestsrun",
+        "pending",
+        "placeholder",
+        "tbd",
+        "todo",
+    }
+)
 _PLACEHOLDER_CONTEXT = frozenset({"evidence", "verification"})
 _PLACEHOLDER_CONNECTORS = frozenset({"and", "or"})
+_PLACEHOLDER_TERMS = _PLACEHOLDER_MARKERS | _PLACEHOLDER_CONTEXT | _PLACEHOLDER_CONNECTORS
+_PLACEHOLDER_TERMS_BY_LENGTH = tuple(sorted(_PLACEHOLDER_TERMS, key=len, reverse=True))
 _PLACEHOLDER_PHRASES = frozenset(
     {
         ("fill", "in"),
@@ -214,10 +228,15 @@ def _is_placeholder_only(text: str) -> bool:
             position += 1
             continue
         phrase_length = _placeholder_phrase_length(words, position)
-        if not phrase_length:
+        if phrase_length:
+            found_placeholder = True
+            position += phrase_length
+            continue
+        is_placeholder_word, contains_marker = _placeholder_word_flags(words[position])
+        if not is_placeholder_word:
             return False
-        found_placeholder = True
-        position += phrase_length
+        found_placeholder |= contains_marker
+        position += 1
     return found_placeholder
 
 
@@ -226,6 +245,25 @@ def _placeholder_phrase_length(words: list[str], start: int) -> int:
         if tuple(words[start : start + len(phrase)]) == phrase:
             return len(phrase)
     return int(words[start] in _PLACEHOLDER_MARKERS)
+
+
+def _placeholder_word_flags(word: str) -> tuple[bool, bool]:
+    position = 0
+    contains_marker = False
+    while position < len(word):
+        term = next(
+            (
+                candidate
+                for candidate in _PLACEHOLDER_TERMS_BY_LENGTH
+                if word.startswith(candidate, position)
+            ),
+            None,
+        )
+        if term is None:
+            return False, False
+        contains_marker |= term in _PLACEHOLDER_MARKERS
+        position += len(term)
+    return True, contains_marker
 
 
 def _is_reviewable_character(character: str) -> bool:

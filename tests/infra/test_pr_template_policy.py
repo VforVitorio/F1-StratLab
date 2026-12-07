@@ -102,6 +102,8 @@ def test_rendered_placeholders_and_unchecked_lists_do_not_count() -> None:
         "<p>T.O.D.O.</p>",
         "<p><kbd>TODO</kbd><kbd>TBD</kbd></p>",
         "<p><span>TODO</span><span>TODO</span></p>",
+        "<p><kbd>T</kbd><kbd>ODO</kbd><kbd>TBD</kbd></p>",
+        "<p><span>T</span><span>ODO</span><span>TODO</span></p>",
         "<ul><li>TODO</li></ul>",
         "<ul><li>TODO</li><li>TODO</li></ul>",
         "<ul><li>TODO.</li><li>TODO.</li></ul>",
