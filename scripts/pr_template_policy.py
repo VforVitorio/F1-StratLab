@@ -73,35 +73,16 @@ _BLOCK_TAGS = frozenset(
     }
 )
 _HIDDEN_TAGS = frozenset({"head", "noscript", "rp", "script", "style", "template"})
-_PLACEHOLDER_MARKERS = frozenset(
+_PLACEHOLDER_MARKERS = frozenset({"a", "n", "none", "pending", "placeholder", "tbd", "todo"})
+_PLACEHOLDER_CONTEXT = frozenset({"evidence", "verification"})
+_PLACEHOLDER_CONNECTORS = frozenset({"and", "or"})
+_PLACEHOLDER_PHRASES = frozenset(
     {
-        "fill",
-        "n/a",
-        "none",
-        "no",
-        "not",
-        "placeholder",
-        "pending",
-        "run",
-        "started",
-        "tbd",
-        "tests",
-        "todo",
-    }
-)
-_PLACEHOLDER_CONNECTORS = frozenset(
-    {
-        "a",
-        "and",
-        "do",
-        "evidence",
-        "in",
-        "n",
-        "or",
-        "to",
-        "verification",
-        "were",
-        "yet",
+        ("fill", "in"),
+        ("no", "tests", "run"),
+        ("not", "run"),
+        ("not", "started"),
+        ("to", "do"),
     }
 )
 
@@ -194,18 +175,23 @@ def _has_reviewable_visible_text(parts: list[str]) -> bool:
         if character.isspace() or _is_reviewable_character(character)
     )
     text = re.sub(r"\s+", " ", visible_text).strip()
-    if not text or not any(character.isalpha() for character in text):
+    if not text or not any(character.isalnum() for character in text):
         return False
-    words = re.findall(r"[\w/]+", text.casefold())
-    is_placeholder_only = (
-        words
-        and any(word in _PLACEHOLDER_MARKERS for word in words)
-        and all(
-            word in _PLACEHOLDER_MARKERS or word in _PLACEHOLDER_CONNECTORS or word.isnumeric()
-            for word in words
-        )
+    return not _is_placeholder_only(text)
+
+
+def _is_placeholder_only(text: str) -> bool:
+    words = re.findall(r"[^\W_]+", text.casefold())
+    if words and words[0] in _PLACEHOLDER_CONTEXT:
+        words = words[1:]
+    if not words:
+        return False
+    if tuple(words) in _PLACEHOLDER_PHRASES:
+        return True
+    return any(word in _PLACEHOLDER_MARKERS for word in words) and all(
+        word in _PLACEHOLDER_MARKERS or word in _PLACEHOLDER_CONNECTORS or word.isnumeric()
+        for word in words
     )
-    return not is_placeholder_only
 
 
 def _is_reviewable_character(character: str) -> bool:
