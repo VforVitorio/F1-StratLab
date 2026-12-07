@@ -1,67 +1,118 @@
 name: auto-update-prs
 
-# Triggers whenever main or dev advances. Walks all open PRs labelled
-# area:deps or area:ci-cd (and not labelled do-not-rebase) and calls
-# the PR update-branch endpoint on each. The endpoint merges the new
-# base commit into the PR head, which triggers a fresh CI run.
-#
-# Without this workflow, Dependabot PRs (and any PR that piles up
-# behind a busy week) sit with the "This branch is out-of-date with
-# the base branch" notice and require a manual "Update branch" click.
-# The branch-protection rule on main is `strict: true`, so out-of-date
-# PRs block merge until someone clicks that button.
-#
-# Implementation note: we call the GitHub API directly via `gh api`
-# rather than depending on a third-party action like
-# chinthakagodawita/autoupdate, because pinning to a major tag (@v1)
-# proved unreliable and pinning to an exact SHA adds maintenance.
+# Update same-repository Dependabot PRs and refresh template checks for open PRs.
+# Human branches are never updated by this workflow.
 
 on:
   push:
     branches: [main, dev]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+
+concurrency:
+  group: auto-update-prs-${{ github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
-  autoupdate:
+  update:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
     steps:
-      - name: Update labelled PRs
+      - name: Update Dependabot pull requests and refresh template checks
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           BASE_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          # Collect PR numbers from both labels, dedupe so a PR tagged
-          # with both labels is only touched once. Restrict to PRs that
-          # actually target the branch we just pushed to; pushing to
-          # main should not rebase PRs targeting dev (a separate push
-          # event will handle those).
-          {
-            gh pr list --state open --base "$BASE_REF" \
-              --search 'label:"area: deps" -label:"do-not-rebase"' \
-              --json number --jq '.[].number'
-            gh pr list --state open --base "$BASE_REF" \
-              --search 'label:"area: ci-cd" -label:"do-not-rebase"' \
-              --json number --jq '.[].number'
-          } | sort -u > prs.txt
+          prs=$(gh pr list --state open --base "$BASE_REF" --limit 1000 \
+            --json number,headRepository \
+            --jq ".[] | select(.headRepository.nameWithOwner == \"$GH_REPO\") | .number") || {
+              echo "Could not list same-repository PRs for $BASE_REF." >&2
+              exit 1
+            }
 
-          if [ ! -s prs.txt ]; then
-            echo "No labelled PRs targeting $BASE_REF need updating."
-            exit 0
-          fi
-
-          # update-branch returns 422 when the PR is already up to date
-          # or when there is a merge conflict. We tolerate both so one
-          # stuck PR never blocks the rest of the queue.
+          failed=0
           while read -r pr; do
-            echo "::group::Updating PR #$pr"
-            gh api -X PUT "repos/${GH_REPO}/pulls/${pr}/update-branch" \
-              --silent && echo "  ok" \
-                       || echo "  skipped (already up to date or conflict)"
-            echo "::endgroup::"
-          done < prs.txt
+            [ -n "$pr" ] || continue
+            details=$(gh api "repos/${GH_REPO}/pulls/${pr}" \
+              --jq '{base:.base.ref,head_sha:.head.sha,head_repository:.head.repo.full_name,author:.user.login,author_id:.user.id,head_ref:.head.ref,labels:[.labels[].name]}')
+            base=$(jq -r '.base' <<< "$details")
+            head_repository=$(jq -r '.head_repository // empty' <<< "$details")
+            head_sha=$(jq -r '.head_sha' <<< "$details")
+
+            if [ "$base" != "$BASE_REF" ] || [ "$head_repository" != "$GH_REPO" ]; then
+              echo "Skipping PR #$pr because its base or head repository changed."
+              continue
+            fi
+
+            update_allowed=$(jq -r '
+              .author == "dependabot[bot]" and
+              .author_id == 49699333 and
+              (.head_ref | startswith("dependabot/")) and
+              any(.labels[]?; . == "area: deps" or . == "area: ci-cd") and
+              ("do-not-rebase" as $blocked | (.labels | index($blocked)) == null)
+            ' <<< "$details")
+
+            if [ "$update_allowed" = true ]; then
+              echo "Updating Dependabot PR #$pr at $head_sha"
+              update_requested=false
+              update_response=""
+              if update_response=$(gh api -X PUT "repos/${GH_REPO}/pulls/${pr}/update-branch" \
+                -f expected_head_sha="$head_sha" 2>&1); then
+                update_requested=true
+              else
+                case "$update_response" in
+                  *"HTTP 422"*)
+                    echo "Update skipped because the branch is current or has conflicts."
+                    ;;
+                  *)
+                    echo "Could not update Dependabot PR #$pr: $update_response" >&2
+                    failed=1
+                    ;;
+                esac
+              fi
+
+              if [ "$update_requested" = true ]; then
+                updated=false
+                for attempt in $(seq 1 30); do
+                  current_sha=$(gh api "repos/${GH_REPO}/pulls/${pr}" --jq '.head.sha')
+                  if [ "$current_sha" != "$head_sha" ]; then
+                    updated=true
+                    break
+                  fi
+                  sleep 2
+                done
+                if [ "$updated" != true ]; then
+                  echo "Dependabot PR #$pr update is still pending; skip template refresh."
+                  failed=1
+                  continue
+                fi
+              fi
+            else
+              echo "Leaving non-Dependabot or excluded PR #$pr unchanged."
+            fi
+
+            latest=$(gh api "repos/${GH_REPO}/pulls/${pr}" \
+              --jq '{base:.base.ref,head_repository:.head.repo.full_name,head_sha:.head.sha}')
+            if [ "$(jq -r '.base' <<< "$latest")" != "$BASE_REF" ] || \
+              [ "$(jq -r '.head_repository // empty' <<< "$latest")" != "$GH_REPO" ]; then
+              echo "Skipping PR #$pr template refresh because its base or head repository changed."
+              continue
+            fi
+            head_sha=$(jq -r '.head_sha' <<< "$latest")
+
+            if ! gh workflow run pr-template.yml --repo "$GH_REPO" --ref "$BASE_REF" \
+              -f pull_request_number="$pr" -f head_sha="$head_sha"; then
+              echo "Could not queue template validation for PR #$pr." >&2
+              failed=1
+            fi
+          done <<< "$prs"
+
+          echo "Template statuses are published only by the PR template workflow. GitHub may require approval before workflows triggered by GITHUB_TOKEN run."
+          exit "$failed"

@@ -1,63 +1,58 @@
 name: Epic
-description: Group a set of related tasks under a common goal
-title: "[Epic]: "
-labels: ["epic"]
+description: Track a scheduled group of related work with a shared outcome
+title: "Epic: "
+labels: [epic]
 body:
   - type: markdown
     attributes:
       value: |
-        Epics group related issues under a common goal. Use this template to plan large blocks of work (e.g. an ecosystem repo or a multi-notebook initiative).
+        Use an epic only when several actionable issues share an outcome. Keep unscheduled ecosystem ideas in the public roadmap until there is an agreed deliverable.
 
   - type: textarea
     id: objective
     attributes:
       label: Objective
-      description: What do you want to achieve with this epic?
-      placeholder: "Build the radiogate F1 team-radio NLP corpus with auto-labelling and deception detection..."
+      description: State the outcome that closes this epic.
     validations:
       required: true
 
   - type: textarea
-    id: context
+    id: scope
     attributes:
-      label: Context and motivation
-      description: Why does it matter? What high-level problem does it solve?
+      label: Scope
+      description: List included outcomes and explicit exclusions.
     validations:
       required: true
 
   - type: textarea
-    id: tasks
+    id: acceptance
     attributes:
-      label: Tasks / included issues
-      description: List of tasks or issues that make up this epic.
-      placeholder: |
-        - [ ] #12 — Auto-labelling pipeline
-        - [ ] #13 — Deception/bluffing classifier
-        - [ ] #14 — Publish dataset to Hugging Face
+      label: Epic acceptance criteria
+      description: State how the combined result will be verified.
     validations:
       required: true
 
   - type: textarea
-    id: done
+    id: dependencies
     attributes:
-      label: Done criteria
-      description: How will we know this epic is complete?
-      placeholder: "All listed issues closed, tests pass, dataset published."
-    validations:
-      required: true
+      label: Dependencies and risks
+      description: Link prerequisites, external systems, data, and security considerations.
 
-  - type: dropdown
-    id: phase
+  - type: textarea
+    id: child_issues
     attributes:
-      label: Roadmap phase
-      description: See ROADMAP.md / FUTURE.md for the phase map.
-      options:
-        - "Core / maintenance (this repo)"
-        - "Fase 0 — extract training to src/strategy/training/"
-        - "Fase 1 — data/NLP corpora (radiogate, f1-domain-corpus)"
-        - "Fase 2 — models (gridmind LoRA, sentiment)"
-        - "Fase 3 — pitlab MLOps studio"
-        - "Fase 4 — 2026 regulation adaptation"
-        - "Fase 5 — live (WebSocket + box-bot)"
-    validations:
-      required: true
+      label: Child issues
+      description: After creating the epic, create and link actionable issues using GitHub's native sub-issue feature. Do not maintain a checkbox copy of their status here.
+      placeholder: "Link child issues here after creating the native sub-issue relationships."
+
+  - type: input
+    id: openspec
+    attributes:
+      label: OpenSpec change
+      description: Link the approved OpenSpec change when this work changes behavior or a contract. Otherwise record why no spec applies.
+
+  - type: input
+    id: milestone
+    attributes:
+      label: GitHub milestone
+      description: Use a milestone only when the work has an agreed release or delivery horizon.

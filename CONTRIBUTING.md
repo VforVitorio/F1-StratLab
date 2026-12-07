@@ -13,9 +13,9 @@ plane is being rewired, and the sprints run against a sequenced plan where each
 one depends on the shape the previous one left. An incoming pull request, however
 good, lands in the middle of that and reorders it.
 
-Therefore, **pull requests are not being accepted for now**. Issues are welcome and
-useful. A well-described bug is worth more here than a patch, because
-it can be scheduled into the sprint that owns that code.
+Therefore, **external contributions are not being accepted for now**. Issues are welcome and
+useful. Project-maintained work continues through reviewed pull requests to `dev` and
+promotions from `dev` to `main`.
 
 **Once v3.0.0 is operational, contributions open up.** That is the milestone
 where live inference lands and the architecture stops moving underneath
@@ -57,14 +57,77 @@ Three long-lived branches, in increasing order of stability:
 
 | Branch | Meaning |
 |---|---|
-| `test` | Active development, day-to-day work lands here first. |
-| `dev`  | Good but not-yet-stable, the integration / promotion target. |
+| `test` | Personal sandbox for experiments and local validation. |
+| `dev`  | Integration branch for reviewed short-lived work and promotion target. |
 | `main` | Ultra-stable, release-only, release-please tags from here. |
 
-**For any change: branch off (`feat/…`, `fix/…`, `docs/…`) and open a pull
-request against `dev`.** Never commit straight to `main`, it is
-release-only. Promotion flows `feature → dev → main`. Delete the branch
-after merge.
+**For a change, branch from `dev` (`feat/…`, `fix/…`, `docs/…`) and open a pull
+request against `dev`.** Promotion flows `short-lived branch → dev → main`.
+Promote reviewed `dev` through a separate pull request to `main`. Do not merge
+short-lived branches directly into `main`. Delete a source branch after merge.
+
+## Pull request templates
+
+The default `.github/pull_request_template.md` is for short-lived branches targeting
+`dev`. For a `dev` to `main` promotion, select
+`.github/PULL_REQUEST_TEMPLATE/promotion.md` with GitHub's `template` query parameter.
+The promotion form opens directly at
+[the `dev` to `main` comparison](https://github.com/VforVitorio/F1-StratLab/compare/main...dev?quick_pull=1&template=.github%2FPULL_REQUEST_TEMPLATE%2Fpromotion.md).
+The `pr-template-dev` or `pr-template-main` status validates the body against its
+target branch. Normal CI supplies test, lint, and typecheck results under
+`test-dev`/`lint-dev`/`typecheck-dev` or `test-main`/`lint-main`/`typecheck-main`.
+The setup script will configure these contexts as required only after it verifies
+current successful runs on both bases. Dependabot and Release Please use narrowly
+scoped exceptions for template prose only. GitHub may require an owner to approve
+workflows triggered by a `GITHUB_TOKEN`-created or updated PR.
+
+A PR that first adds the base-only template workflow cannot run it from a base
+branch that does not contain that workflow yet. Do not create a substitute status
+or claim enforcement is active. Require the available normal CI checks, document
+the bootstrap limitation, then enable template requirements only after both base
+branches report current successful contexts.
+
+Only `.github/workflows/pr-template.yml` publishes the template status. The
+auto-update and Release Please workflows request a validation run through
+`workflow_dispatch`; they do not publish statuses themselves. Auto-update may
+update same-repository Dependabot PRs with the expected labels, but it never
+updates a human-authored branch.
+
+Template content is checked after rendering it with GitHub's GFM endpoint, so
+empty links, reference definitions, HTML comments, and code examples do not
+count as visible section content.
+
+Run `scripts/setup-github.sh` in preflight mode before changing branch protection.
+It requires recent successful base-specific checks for every open same-repository PR
+to both branches. Pass `--apply` only after reviewing the preflight; existing protection
+settings are preserved. Until those checks exist on both branches and the script is
+applied, treat template enforcement as prepared but not active.
+
+After editing a PR body, wait for the newest template-policy run to finish before
+merging. GitHub schedules body validation asynchronously, so the prior commit status
+can remain visible briefly. Closing a PR also reruns validation for any open PR that
+shares its head commit. If a sibling changes its head and your shared status stays red,
+make the required body edit on your PR and wait for its new check.
+
+The development template records the change, related issue, OpenSpec applicability,
+real-path verification, and known risks. The promotion template records included PRs,
+issue outcomes, verification on the integrated result, release follow-up, and remaining
+limitations. An issue may close only after the change reaches `main` with required CI
+green or after an evidence-backed `not planned` decision.
+
+## OpenSpec
+
+OpenSpec uses the `spec-driven` schema. Write artifacts in English. Use an OpenSpec
+change for behavior, security, public or data contracts, migrations, and changes that
+span multiple surfaces. Record why a spec does not apply to a routine dependency bump,
+documentation-only change, or tracker-only cleanup. An implementation agent must use
+the approved change and stop if implementation reveals a behavior decision that is not
+in the spec.
+
+Before starting the Rival Agent TFM, clear the open core bug, security, correctness,
+and audit work. Close a finding only with main-branch verification or an evidence-backed
+decision that the proposed code change is not planned. Keep deferred features and
+ecosystem proposals in the roadmap rather than treating them as current maintenance.
 
 ## Development setup
 
@@ -269,14 +332,15 @@ non-existent labels.
 ### Auto-update of dependency PRs
 
 `.github/workflows/auto-update-prs.yml` watches every push to `main` and
-`dev` and rebases any open PR labelled `area: deps` or `area: ci-cd` on
-top of the new base commit. Combined with the branch-protection setting
+`dev`. It updates only same-repository Dependabot PRs labelled `area: deps`
+or `area: ci-cd`, unless `do-not-rebase` is set. It requests a fresh template
+check for every open same-repository PR targeting the updated base. Combined
+with the branch-protection setting
 `required_status_checks.strict: true`, this removes the manual "Update
 branch" click a stale Dependabot PR would otherwise need.
 
-Human-authored PRs are deliberately excluded from the filter so the
-author keeps control of the merge order. Add the `do-not-rebase` label
-on any PR the workflow should skip.
+Human-authored PRs are never updated by this workflow. Add the `do-not-rebase`
+label to a Dependabot PR the workflow should skip.
 
 ### Dependency-bump safety net
 
@@ -319,11 +383,24 @@ coverage, tracked separately):
   un-waived CVE fails the build). Known unfixable CVEs (Pillow, torch,
   ecdsa) are waived with documented reasons in `osv-scanner.toml`.
 
-## Issue templates
+## Issue templates and labels
 
-File an issue via the GitHub UI. Four templates are available under
-[.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE): bug report, feature
-request, data issue, epic.
+File an issue through the GitHub UI. Templates cover bug reports, data issues,
+feature requests, audit findings, and epics. Bug and data forms ask for evidence
+and a reproducible result. Feature and audit forms ask for observable acceptance
+criteria. The data form uses the existing `area: data` label.
+
+Use `bug`, `enhancement`, `security`, `performance`, and `documentation` to
+describe work type. `audit` records that a finding came from an audit and can
+overlap the work type. `area: …` labels describe the surface, and one `priority:`
+label records urgency. `epic` is reserved for parent issues with native GitHub
+sub-issues. Use GitHub's close reason for duplicate, invalid, or not-planned work
+instead of adding a second status label.
+
+Do not copy child checkboxes into epic descriptions. Link child issues through
+GitHub's native sub-issue feature. Close or consolidate a source issue only after
+its remaining acceptance criteria and dependencies are linked from the surviving
+issue or public roadmap.
 
 ## Related reading
 

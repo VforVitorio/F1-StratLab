@@ -1,39 +1,44 @@
 ---
 name: Bug report
-about: Something is broken — a panel crashes, a model returns wrong numbers, an endpoint 500s.
+about: Report reproducible behavior that differs from the intended result.
 title: "[BUG] "
 labels: bug
 ---
 
-## Bug report
+## Affected component
 
-**Affected component:** <!-- e.g. CLI / Streamlit app / Arcade replay / Dashboard / N26 Tire agent -->
+<!-- CLI, Arcade/PITWALL, web app, agent, RAG, data pipeline, or other component. -->
 
-### Problem description
-<!-- e.g. "The `Run Strategy Analysis for all Drivers` button produces a different CSV than notebook N31". -->
+## Reproduction
 
-### Steps to reproduce
-1.
-2.
-3.
+1. <!-- First reproduction step -->
+2. <!-- Next step -->
+3. <!-- Final step -->
 
-### Expected vs actual behaviour
+## Expected and observed behavior
+
 **Expected:**
-**Actual:**
 
-### Related files
-<!-- Paths relative to the repo root. -->
-- `...`
+**Observed:**
 
-### Logs / screenshots
-<!-- Paste error logs inside a code fence; drag-and-drop screenshots. -->
+## Impact and scope
 
-```
-```
+<!-- State which user flow, race/session, data source, or platform is affected. -->
 
-### Environment
-- OS:
-- Python:
-- Streamlit / FastAPI / Arcade version (if relevant):
+## Evidence
 
-**Priority:** <!-- Critical / High / Medium / Low -->
+<!-- Include safe logs, screenshots, and file or line references. Remove credentials, tokens, private data, and sensitive vulnerability details. -->
+
+## Environment
+
+- OS and version:
+- Python version:
+- Application surface and version:
+
+## Acceptance criteria
+
+<!-- State what observable result will prove this issue is fixed. -->
+
+## Related work
+
+<!-- Link related issues or state that none are known. -->
