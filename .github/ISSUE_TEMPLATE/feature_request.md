@@ -1,28 +1,34 @@
 ---
 name: Feature request
-about: Propose a new capability for the CLI, Arcade, Streamlit, or multi-agent system.
+about: Propose a capability with a clear user outcome.
 title: "[FEATURE] "
 labels: enhancement
 ---
 
-## Feature request
+## User outcome
 
-**Component:** <!-- CLI / Arcade replay / Strategy dashboard / Telemetry window / FastAPI / Agents -->
+<!-- What should a user be able to do after this change? -->
 
-### Feature description
-<!-- What should the new functionality do, in one paragraph. -->
+## Use case
 
-### Use case
-<!-- Why does this matter. Who benefits. What race or analysis scenario exercises it. -->
+<!-- Describe the scenario and who needs it. -->
 
-### Example interaction
-```
-User: <what they do>
-System: <what it produces>
-```
+## Acceptance criteria
 
-### Implementation ideas
-- [ ] Option 1:
-- [ ] Option 2:
+- [ ] <!-- Observable acceptance criterion and how it will be verified -->
 
-**Estimated complexity:** <!-- Simple / Medium / Complex -->
+For each criterion, give a scenario, measurement, or check that can prove it is met.
+
+## Scope
+
+**Included:**
+
+**Excluded:**
+
+## Dependencies and risks
+
+<!-- Link dependencies and note data, compatibility, security, or migration risks. -->
+
+## OpenSpec change
+
+<!-- Link the approved change when behavior or a contract changes. Otherwise state why it does not apply. -->

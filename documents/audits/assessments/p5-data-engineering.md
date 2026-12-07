@@ -4,6 +4,10 @@
 **Scope:** the data layer of the CORE repo: the extraction/ingestion pipeline (`src/data_extraction/`, `src/shared/data_extraction/`, the N01-N04 notebook pipeline as-built), the `data/` on-disk layout and its hygiene, data quality/validation, the `lap_state` contract as a data product, the download + preparation flow AND its interface/UX across the three surfaces (`src/f1_strat_manager/data_cache.py` first-run HF download, Arcade, backend/SPA), the HF Hub dataset layout and its migration to the `f1stratlab` org, and NEW additive data features (telemetry-derived signals, rival data for the future Rival Agent) with sourcing feasibility.
 **Hard constraints honored in every remedy:** plan only, no code; backend stays FastAPI; LLM = OpenAI / LM Studio, never Anthropic; UNTOUCHABLE (duplicate before modifying / additive entry points only): `scripts/run_simulation_cli.py`, `src/agents/` internals, `notebooks/**`, `legacy/**`. Data/models are NOT in git; they come from HF Hub.
 
+## Current status amendment, 2026-12-05
+
+The original F-05 assessment below is a 2026-07-05 snapshot and no longer describes both files accurately. `PitAgentCFG` now reads `pitstops.parquet` in `src/agents/pit_strategy_agent.py`, so it is a runtime input. `intervals.parquet` still has no runtime reader; Arcade derives replay gaps from lap crossings in `src/arcade/gaps.py`. Issue [#247](https://github.com/VforVitorio/F1-StratLab/issues/247) records the current consumer status and remaining Rival Agent data work.
+
 ---
 
 ## 1. Framing: the boundary with the 2026-regulation audit (read first)

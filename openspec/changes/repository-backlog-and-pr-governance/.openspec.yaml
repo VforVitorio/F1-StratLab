@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-05
+goal: Reduce duplicate and stale active issues, keep deferred proposals in the
+  roadmap, and require reviewable evidence for development and promotion PRs.
