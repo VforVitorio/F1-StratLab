@@ -196,13 +196,20 @@ def _has_reviewable_visible_text(parts: list[str]) -> bool:
 
 
 def _normalized_visible_text(parts: list[str]) -> str:
-    normalized_text = unicodedata.normalize("NFKD", "".join(parts))
-    visible_text = "".join(
-        character
-        for character in normalized_text
-        if character.isspace() or _is_reviewable_character(character)
-    )
-    return re.sub(r"\s+", " ", visible_text).strip()
+    visible_characters = []
+    for character in "".join(parts):
+        if character.isspace():
+            visible_characters.append(character)
+            continue
+        if not _is_reviewable_character(character):
+            continue
+        normalized_character = unicodedata.normalize("NFKC", character)
+        visible_characters.extend(
+            item
+            for item in normalized_character
+            if item.isspace() or _is_reviewable_character(item)
+        )
+    return re.sub(r"\s+", " ", "".join(visible_characters)).strip()
 
 
 def _is_placeholder_only(text: str) -> bool:

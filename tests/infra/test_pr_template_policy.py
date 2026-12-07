@@ -208,6 +208,13 @@ def test_repeated_placeholder_text_does_not_trigger_backtracking() -> None:
             body.append(f"<h2>{heading}</h2><p>{content}</p>")
         assert not validate_rendered_body("dev", "".join(body))
         assert _has_renderable_dimension("1" + (" " * 60000) + "!")
+        marks = chr(0x0315) * 30000 + chr(0x0300) * 30000
+        body = []
+        for heading in REQUIRED_SECTIONS["dev"]:
+            content = "TO" + marks + "DO" if heading == "Summary" else "Recorded evidence."
+            body.append(f"<h2>{heading}</h2><p>{content}</p>")
+        errors = validate_rendered_body("dev", "".join(body))
+        assert errors and "Summary" in errors[0]
         """
     )
     result = subprocess.run(
