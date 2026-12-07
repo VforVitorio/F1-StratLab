@@ -203,7 +203,7 @@ def _normalized_visible_text(parts: list[str]) -> str:
             continue
         if not _is_reviewable_character(character):
             continue
-        normalized_character = unicodedata.normalize("NFKC", character)
+        normalized_character = unicodedata.normalize("NFKD", character)
         visible_characters.extend(
             item
             for item in normalized_character

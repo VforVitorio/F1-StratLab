@@ -134,6 +134,7 @@ def test_invisible_fillers_and_zero_sized_images_do_not_count() -> None:
         "<p>TO\u17b4DO</p>",
         "<p>TO\u17b5DO</p>",
         "<p>TO\u0301DO</p>",
+        "<p>TÓDO</p>",
         '<p><img width="0" height="0" alt="Recorded evidence"></p>',
         '<p><img width="0%" height="0%" alt="Recorded evidence"></p>',
         '<p><img width="0PX" height="0PX" alt="Recorded evidence"></p>',
