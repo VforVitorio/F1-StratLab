@@ -304,6 +304,51 @@ def test_dispatched_validation_rejects_a_stale_base_before_publishing(monkeypatc
     assert len(requests) == 1
 
 
+def test_success_log_does_not_include_the_body_fingerprint(monkeypatch, capsys) -> None:
+    pull = {
+        "number": 10,
+        "state": "open",
+        "body": "private body marker",
+        "user": {"login": "human", "id": 1},
+        "base": {"ref": "dev", "sha": "base-head"},
+        "head": {
+            "sha": "pr-head",
+            "ref": "feature",
+            "repo": {"full_name": "VforVitorio/F1-StratLab", "id": 5},
+        },
+    }
+    published = []
+
+    def fake_request(url, token, method="GET", payload=None):
+        if "/pulls?" in url:
+            return [pull]
+        return pull
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "VforVitorio/F1-StratLab")
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setattr(policy, "_github_request", fake_request)
+    monkeypatch.setattr(
+        policy, "_render_gfm", lambda body, repository, token: _rendered_body("dev")
+    )
+    monkeypatch.setattr(policy, "_publish_status", lambda *args: published.append(args))
+
+    result = policy._run_api_check(
+        Namespace(
+            pr_number=10,
+            event_file=None,
+            expected_base_ref="dev",
+            expected_head_sha="pr-head",
+        )
+    )
+
+    assert result == 0
+    assert published[-1][5].startswith("body:")
+    output = capsys.readouterr().out
+    assert "body:" not in output
+    assert "private body marker" not in output
+
+
 def test_api_error_does_not_log_the_response_body(monkeypatch, capsys) -> None:
     pull = {
         "number": 10,

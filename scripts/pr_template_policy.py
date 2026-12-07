@@ -492,7 +492,7 @@ def _run_api_check(args: argparse.Namespace) -> int:
         server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
         target_url = f"{server}/{repository}/actions/runs/{run_id}" if run_id else ""
         _publish_status(repository, pull, token, context, state, description, target_url)
-        print(f"{context}: {state}. {description}")
+        print(f"{context}: {state}.")
         return 0 if state == "success" else 1
     except (OSError, ValueError, RuntimeError):
         print("Pull request template validation failed.", file=sys.stderr)
