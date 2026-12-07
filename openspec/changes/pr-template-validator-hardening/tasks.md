@@ -2,7 +2,7 @@
 
 ## 1. Validator hardening
 
-- [x] 1.1 Add regressions for invisible Unicode marks, inline-fragment headings and placeholders, block-separated placeholders, hidden ruby fallback, repeated placeholder lists, punctuation-separated placeholders, heading-contained images, subpixel dimensions, numeric PR links, and positive verification statements; ensure placeholder matching remains bounded and verify focused parser tests pass.
+- [x] 1.1 Add regressions for invisible Unicode marks, inline-fragment headings and placeholders, block-separated placeholders, hidden ruby fallback, combined placeholder phrases, punctuation-separated placeholders, heading-contained images, subpixel dimensions, numeric PR links, and positive verification statements; ensure placeholder matching remains bounded and verify focused parser tests pass.
 - [x] 1.2 Require the expected renderer content type and safely handle malformed HTTP responses; verify focused HTTP tests and a local real-socket malformed-response probe.
 
 ## 2. Integration verification

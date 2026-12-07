@@ -73,15 +73,17 @@ _BLOCK_TAGS = frozenset(
     }
 )
 _HIDDEN_TAGS = frozenset({"head", "noscript", "rp", "script", "style", "template"})
-_PLACEHOLDER_MARKERS = frozenset({"a", "n", "none", "pending", "placeholder", "tbd", "todo"})
+_PLACEHOLDER_MARKERS = frozenset({"none", "pending", "placeholder", "tbd", "todo"})
 _PLACEHOLDER_CONTEXT = frozenset({"evidence", "verification"})
 _PLACEHOLDER_CONNECTORS = frozenset({"and", "or"})
 _PLACEHOLDER_PHRASES = frozenset(
     {
         ("fill", "in"),
         ("no", "tests", "run"),
+        ("n", "a"),
         ("not", "run"),
         ("not", "started"),
+        ("t", "b", "d"),
         ("to", "do"),
     }
 )
@@ -182,16 +184,26 @@ def _has_reviewable_visible_text(parts: list[str]) -> bool:
 
 def _is_placeholder_only(text: str) -> bool:
     words = re.findall(r"[^\W_]+", text.casefold())
-    if words and words[0] in _PLACEHOLDER_CONTEXT:
-        words = words[1:]
-    if not words:
-        return False
-    if tuple(words) in _PLACEHOLDER_PHRASES:
-        return True
-    return any(word in _PLACEHOLDER_MARKERS for word in words) and all(
-        word in _PLACEHOLDER_MARKERS or word in _PLACEHOLDER_CONNECTORS or word.isnumeric()
-        for word in words
-    )
+    position = 0
+    found_placeholder = False
+    while position < len(words):
+        word = words[position]
+        if word in _PLACEHOLDER_CONTEXT or word in _PLACEHOLDER_CONNECTORS:
+            position += 1
+            continue
+        phrase_length = _placeholder_phrase_length(words, position)
+        if not phrase_length:
+            return False
+        found_placeholder = True
+        position += phrase_length
+    return found_placeholder
+
+
+def _placeholder_phrase_length(words: list[str], start: int) -> int:
+    for phrase in _PLACEHOLDER_PHRASES:
+        if tuple(words[start : start + len(phrase)]) == phrase:
+            return len(phrase)
+    return int(words[start] in _PLACEHOLDER_MARKERS)
 
 
 def _is_reviewable_character(character: str) -> bool:

@@ -71,9 +71,11 @@ def test_visible_markdown_links_references_and_autolinks_count_as_content() -> N
         '<p><a href="https://example.test">Evidence</a></p>',
         '<p><a href="https://example.test">https://example.test</a></p>',
         '<p><a href="https://github.com/VforVitorio/F1-StratLab/pull/1413">#1413</a></p>',
+        '<p>Pending <a href="https://github.com/VforVitorio/F1-StratLab/pull/1413">#1413</a></p>',
         "<p>Evidence from the rendered section.</p>",
         "<p>50 tests were run.</p>",
         "<p>Verification: 50 tests run.</p>",
+        "<p>Verification: 0 pending</p>",
         '<p><img width="12" height="8" alt="Screenshot evidence"></p>',
     ):
         assert validate_rendered_body("dev", _rendered_body("dev", section_html)) == []
@@ -92,6 +94,10 @@ def test_rendered_placeholders_and_unchecked_lists_do_not_count() -> None:
         "<p>TODO / TODO</p>",
         "<p>Evidence/TODO</p>",
         "<p>TODO_</p>",
+        "<p>not run / not run</p>",
+        "<ul><li>Evidence: TODO</li><li>Verification: TBD</li></ul>",
+        "<ul><li>fill in</li><li>fill in</li></ul>",
+        "<p>T.B.D.</p>",
         "<ul><li>TODO</li></ul>",
         "<ul><li>TODO</li><li>TODO</li></ul>",
         "<ul><li>TODO.</li><li>TODO.</li></ul>",
