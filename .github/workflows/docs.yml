@@ -7,6 +7,8 @@ on:
       - "docs/**"
       - "scripts/prerender_docs.mjs"
       - ".github/workflows/docs.yml"
+      - ".release-please-manifest.json"
+      - "pyproject.toml"
   workflow_dispatch:
 
 permissions:

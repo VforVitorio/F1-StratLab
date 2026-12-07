@@ -11,6 +11,89 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.7](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.6...v2.7.7) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** pin Linux CPU XGBoost build ([c2779c5](https://github.com/VforVitorio/F1-StratLab/commit/c2779c5b6e58b34952de9c6e9512f632a88d65be))
+* **deps:** use CPU-only XGBoost on Linux ([4b32e2d](https://github.com/VforVitorio/F1-StratLab/commit/4b32e2dfa4edc9378d35c4e5f43c2734c7307abe))
+
+
+### Documentation
+
+* **devex:** clarify CPU install routes ([6780589](https://github.com/VforVitorio/F1-StratLab/commit/6780589d8f6104e32b13747117a1166d79d39218))
+* **devex:** describe CPU install support ([21d456c](https://github.com/VforVitorio/F1-StratLab/commit/21d456c0568bdbee2eb0c1059c315679daa27307))
+
+## [2.7.6](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.5...v2.7.6) (2026-11-30)
+
+
+### Bug Fixes
+
+* **deps:** constrain wheel dependencies ([b6085ab](https://github.com/VforVitorio/F1-StratLab/commit/b6085ab58d8dad97ec66db6dfcb203c5d76954ea))
+* **deps:** enforce security floors in wheel metadata ([7150508](https://github.com/VforVitorio/F1-StratLab/commit/71505088b17bdc8d300c6a601305d432b45efc95))
+* **deps:** update SoupSieve and Tornado security patches ([6b21cb9](https://github.com/VforVitorio/F1-StratLab/commit/6b21cb90008384c383671f341b5cd29af3e0605c))
+* **deps:** upgrade filelock to 4.2.7 ([ec7a988](https://github.com/VforVitorio/F1-StratLab/commit/ec7a9888f874bc411be982efefbaba9b8288156f))
+* **deps:** upgrade Torch and setuptools security fixes ([58e5438](https://github.com/VforVitorio/F1-StratLab/commit/58e5438cec4be85aeae2d8a20fc14deaa4f7e4fd))
+* **deps:** upgrade Tornado to 6.6 ([02c4a17](https://github.com/VforVitorio/F1-StratLab/commit/02c4a170cae4081f5e652ea053962533a1688cd1))
+* promote telemetry exception guard ([a6ec9d4](https://github.com/VforVitorio/F1-StratLab/commit/a6ec9d4c8eeac56c4b25a92a19f537d615f652af))
+* **release:** bundle PITWALL assets in published wheel ([8fd9fd5](https://github.com/VforVitorio/F1-StratLab/commit/8fd9fd517fa71267904d83fe7771649862d444b5))
+* **security:** harden FIA sources and untrusted data boundaries ([9ff9c9e](https://github.com/VforVitorio/F1-StratLab/commit/9ff9c9eb18fd89286f27b072f905ed707efc9522))
+* **security:** include bounded telemetry parquet import ([3d476b3](https://github.com/VforVitorio/F1-StratLab/commit/3d476b31a1bd3ce1968d678e56ab405cd4a2017d))
+* **security:** stop swallowing interrupts in data extraction ([790bba6](https://github.com/VforVitorio/F1-StratLab/commit/790bba6f58478cb2b78556ba65b087e0980f452c))
+* **security:** update compatible dependency locks ([dc44ebb](https://github.com/VforVitorio/F1-StratLab/commit/dc44ebb2cd06dc0e2ef6d9964d39e56525408552))
+* sync telemetry exception guard to dev ([258d532](https://github.com/VforVitorio/F1-StratLab/commit/258d532da38f5ad342525f851e45cb44df26b78d))
+
+
+### Documentation
+
+* **security:** record scan and promotion outcomes ([f48ab8a](https://github.com/VforVitorio/F1-StratLab/commit/f48ab8ad90c6f75655ae7ce1c25e57c8e570ea8c))
+
+## [2.7.5](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.4...v2.7.5) (2026-10-13)
+
+
+### Bug Fixes
+
+* **backend:** reject per-request provider switching ([a8bfec9](https://github.com/VforVitorio/F1-StratLab/commit/a8bfec9fb561f947166aec1f03484e77bfb53f00))
+* **pitwall:** use action colour for PIT NOW badge ([d16e769](https://github.com/VforVitorio/F1-StratLab/commit/d16e76998533a7179854962afe33b779404db905))
+* **rag:** serialize OpenAI retrieval tool calls ([2e7cd15](https://github.com/VforVitorio/F1-StratLab/commit/2e7cd154d792a0a75529c743d30bd5d870ad5264))
+* **sc:** reject invalid circuit rate years ([f7ac55d](https://github.com/VforVitorio/F1-StratLab/commit/f7ac55d84199ef4d98ca0fa929f8fa80110c6825))
+* **sc:** scope circuit rate lookup by race year ([9bd68cd](https://github.com/VforVitorio/F1-StratLab/commit/9bd68cd2dfa67d6039ba4e6f8a136341033873ed))
+* **strategy:** supply rich RAG season from session metadata ([cd07615](https://github.com/VforVitorio/F1-StratLab/commit/cd0761514cda8f861d50629db8413973d11bd7bb))
+
+
+### Documentation
+
+* **rag:** record verified Safety Car retrieval ([26b5fe7](https://github.com/VforVitorio/F1-StratLab/commit/26b5fe71553b21e962104ca05b20b2c5c03b0daf))
+
+## [2.7.4](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.3...v2.7.4) (2026-10-10)
+
+
+### Documentation
+
+* correct audit closeout evidence ([d9b561a](https://github.com/VforVitorio/F1-StratLab/commit/d9b561aa92489e4818afa31d6dd251a52804fbc8))
+* reconcile install and runtime audit findings ([098aff4](https://github.com/VforVitorio/F1-StratLab/commit/098aff4be8bd43609fb1f0030289a5a9ddabdbad))
+
+## [2.7.3](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.2...v2.7.3) (2026-10-10)
+
+
+### Bug Fixes
+
+* **ci:** map dependency PRs to area labels ([08b21cb](https://github.com/VforVitorio/F1-StratLab/commit/08b21cb0fb814aa02c667df6facb613e1b72cb2f))
+
+
+### Documentation
+
+* update roadmap for current web app ([e02ef29](https://github.com/VforVitorio/F1-StratLab/commit/e02ef2957a288513b51a4e5f35975c1dc129ba09))
+
+## [2.7.2](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.1...v2.7.2) (2026-10-10)
+
+
+### Bug Fixes
+
+* **deps:** remediate OSV findings ([f61aa18](https://github.com/VforVitorio/F1-StratLab/commit/f61aa186e885b937f03328e1e666dd39d2e0a8e2))
+* **security:** clarify Pillow TGA waiver ([b9da0df](https://github.com/VforVitorio/F1-StratLab/commit/b9da0dfec7f9553ebbdb5324e4bd5e9a0cd803ad))
+
 ## [2.7.1](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.0...v2.7.1) (2026-10-09)
 
 
