@@ -1,0 +1,304 @@
+"""Validate the GFM HTML used by the required pull-request status."""
+
+from argparse import Namespace
+from collections.abc import Callable
+
+import scripts.pr_template_policy as policy
+from scripts.pr_template_policy import (
+    REQUIRED_SECTIONS,
+    STATUS_CONTEXTS,
+    _active_template_target,
+    _body_fingerprint,
+    trusted_bot_reason,
+    validate_rendered_body,
+    validate_same_head_pr_bodies,
+)
+
+
+def _rendered_body(base: str, section_html: str = "<p>Recorded evidence.</p>") -> str:
+    return "\n".join(
+        f'<h2 dir="auto">{heading}</h2>{section_html}' for heading in REQUIRED_SECTIONS[base]
+    )
+
+
+def test_rendered_sections_are_base_specific() -> None:
+    development = _rendered_body("dev")
+    promotion = _rendered_body("main")
+
+    assert validate_rendered_body("dev", development) == []
+    assert validate_rendered_body("main", promotion) == []
+    assert validate_rendered_body("main", development)
+
+
+def test_missing_heading_is_reported() -> None:
+    body = _rendered_body("dev").replace('<h2 dir="auto">Summary</h2>', "")
+
+    errors = validate_rendered_body("dev", body)
+
+    assert len(errors) == 1
+    assert "Summary" in errors[0]
+
+
+def test_empty_links_reference_definitions_and_anchors_have_no_visible_content() -> None:
+    for section_html in (
+        '<p><a href="https://example.test"></a></p>',
+        '<p><a href="https://example.test"> </a></p>',
+        '<p><a href="https://example.test"></a><span></span></p>',
+    ):
+        errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
+        assert len(errors) == 1
+        assert "Summary" in errors[0]
+
+
+def test_empty_reference_definitions_are_not_visible_content() -> None:
+    body = _rendered_body("dev", "<p></p>")
+
+    errors = validate_rendered_body("dev", body)
+
+    assert len(errors) == 1
+    assert "Summary" in errors[0]
+
+
+def test_visible_markdown_links_references_and_autolinks_count_as_content() -> None:
+    for section_html in (
+        '<p><a href="https://example.test">Evidence</a></p>',
+        '<p><a href="https://example.test">https://example.test</a></p>',
+        "<p>Evidence from the rendered section.</p>",
+    ):
+        assert validate_rendered_body("dev", _rendered_body("dev", section_html)) == []
+
+
+def test_rendered_placeholders_and_unchecked_lists_do_not_count() -> None:
+    for section_html in (
+        "<p>TODO</p>",
+        "<p>Verification pending</p>",
+        "<ul><li>TODO</li></ul>",
+        "<ol><li>TODO</li></ol>",
+        '<ol><li><input type="checkbox" disabled=""></li></ol>',
+    ):
+        errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
+        assert len(errors) == 1
+        assert "Summary" in errors[0]
+
+
+def test_headings_inside_code_and_pre_blocks_do_not_create_sections() -> None:
+    body = (
+        "<pre><code>"
+        + "\n".join(f"## {heading}\nEvidence." for heading in REQUIRED_SECTIONS["dev"])
+        + "</code></pre>"
+    )
+
+    assert validate_rendered_body("dev", body)
+
+
+def test_preformatted_examples_do_not_count_as_section_evidence() -> None:
+    body = "".join(
+        f"<h2>{heading}</h2><pre><code>Evidence.</code></pre>"
+        for heading in REQUIRED_SECTIONS["dev"]
+    )
+
+    assert validate_rendered_body("dev", body)
+
+
+def test_renderer_requests_github_gfm_with_repository_context(monkeypatch) -> None:
+    captured = {}
+    expected_html = _rendered_body("dev")
+
+    def fake_request(url, token, method="GET", payload=None, response_format="json"):
+        captured.update(
+            url=url,
+            token=token,
+            method=method,
+            payload=payload,
+            response_format=response_format,
+        )
+        return expected_html
+
+    monkeypatch.setattr(policy, "_github_request", fake_request)
+
+    rendered = policy._render_gfm("## Summary\nEvidence", "VforVitorio/F1-StratLab", "test-token")
+
+    assert rendered == expected_html
+    assert captured == {
+        "url": "https://api.github.com/markdown",
+        "token": "test-token",
+        "method": "POST",
+        "payload": {
+            "text": "## Summary\nEvidence",
+            "mode": "gfm",
+            "context": "VforVitorio/F1-StratLab",
+        },
+        "response_format": "html",
+    }
+
+
+def test_same_head_status_validates_every_sibling_with_github_rendering() -> None:
+    current = {
+        "number": 10,
+        "state": "open",
+        "base": {"ref": "dev"},
+        "head": {
+            "sha": "same-sha",
+            "ref": "feature/a",
+            "repo": {"full_name": "VforVitorio/F1-StratLab"},
+        },
+        "user": {"login": "VforVitorio"},
+        "body": "valid body",
+    }
+    sibling = {
+        **current,
+        "number": 11,
+        "head": {**current["head"], "ref": "feature/b"},
+        "body": "incomplete body",
+    }
+    rendered = {
+        "valid body": _rendered_body("dev"),
+        "incomplete body": "<h2>Summary</h2><p>Incomplete.</p>",
+    }
+    renderer: Callable[[str], str] = rendered.__getitem__
+
+    errors = validate_same_head_pr_bodies(
+        [current, sibling],
+        "VforVitorio/F1-StratLab",
+        10,
+        "dev",
+        "same-sha",
+        renderer,
+    )
+
+    assert errors
+    assert "PR #11" in errors[0]
+
+
+def test_body_fingerprint_changes_when_any_shared_pr_body_changes() -> None:
+    original = [(10, "body", "VforVitorio", "VforVitorio/F1-StratLab")]
+    changed = [(10, "changed", "VforVitorio", "VforVitorio/F1-StratLab")]
+
+    assert _body_fingerprint(original) != _body_fingerprint(changed)
+
+
+def test_closed_shared_head_pr_refreshes_status_for_an_open_sibling() -> None:
+    closed = {
+        "number": 10,
+        "state": "closed",
+        "base": {"ref": "dev"},
+        "head": {"sha": "same-sha"},
+    }
+    sibling = {
+        "number": 11,
+        "state": "open",
+        "base": {"ref": "dev"},
+        "head": {"sha": "same-sha"},
+    }
+
+    assert _active_template_target(closed, []) is None
+    assert _active_template_target(closed, [sibling]) == sibling
+    assert _active_template_target(sibling, [sibling]) == sibling
+
+
+def test_dependabot_exception_requires_login_id_and_same_repository() -> None:
+    pull = {
+        "user": {"login": "dependabot[bot]", "id": 49699333},
+        "base": {"ref": "dev"},
+        "head": {
+            "ref": "dependabot/pip/pillow-13.0.0",
+            "repo": {"full_name": "VforVitorio/F1-StratLab"},
+        },
+    }
+    assert trusted_bot_reason(pull, "VforVitorio/F1-StratLab")
+    pull["user"]["id"] = 1
+    assert trusted_bot_reason(pull, "VforVitorio/F1-StratLab") is None
+    pull["user"] = {"login": "dependabot[bot]", "id": 49699333}
+    pull["head"]["repo"]["full_name"] = "attacker/fork"
+    assert trusted_bot_reason(pull, "VforVitorio/F1-StratLab") is None
+
+
+def test_release_please_exception_requires_exact_bot_branch_and_base() -> None:
+    pull = {
+        "user": {"login": "github-actions[bot]", "id": 41898282},
+        "base": {"ref": "main"},
+        "head": {
+            "ref": "release-please--branches--main--components--f1-strat-manager",
+            "repo": {"full_name": "VforVitorio/F1-StratLab"},
+        },
+    }
+    assert trusted_bot_reason(pull, "VforVitorio/F1-StratLab")
+    pull["head"]["ref"] = "other-automation"
+    assert trusted_bot_reason(pull, "VforVitorio/F1-StratLab") is None
+
+
+def test_template_status_context_is_distinct_by_base() -> None:
+    assert STATUS_CONTEXTS == {
+        "dev": "pr-template-dev",
+        "main": "pr-template-main",
+    }
+
+
+def test_dispatched_validation_rejects_a_stale_head_before_publishing(monkeypatch) -> None:
+    requests = []
+    pull = {
+        "number": 10,
+        "state": "open",
+        "base": {"ref": "dev"},
+        "head": {"sha": "current-head"},
+    }
+
+    def fake_request(url, token, method="GET", payload=None):
+        requests.append((url, method, payload))
+        return pull
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "VforVitorio/F1-StratLab")
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setattr(policy, "_github_request", fake_request)
+    monkeypatch.setattr(
+        policy,
+        "_publish_status",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("stale run published")),
+    )
+
+    result = policy._run_api_check(
+        Namespace(
+            pr_number=10,
+            event_file=None,
+            expected_base_ref="dev",
+            expected_head_sha="stale-head",
+        )
+    )
+
+    assert result == 1
+    assert len(requests) == 1
+
+
+def test_dispatched_validation_rejects_a_stale_base_before_publishing(monkeypatch) -> None:
+    requests = []
+    pull = {
+        "number": 10,
+        "state": "open",
+        "base": {"ref": "main"},
+        "head": {"sha": "current-head"},
+    }
+
+    def fake_request(url, token, method="GET", payload=None):
+        requests.append((url, method, payload))
+        return pull
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "VforVitorio/F1-StratLab")
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setattr(policy, "_github_request", fake_request)
+    monkeypatch.setattr(
+        policy,
+        "_publish_status",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("stale run published")),
+    )
+
+    result = policy._run_api_check(
+        Namespace(
+            pr_number=10,
+            event_file=None,
+            expected_base_ref="dev",
+            expected_head_sha="current-head",
+        )
+    )
+
+    assert result == 1
+    assert len(requests) == 1

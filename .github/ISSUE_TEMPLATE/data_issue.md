@@ -1,35 +1,36 @@
 ---
 name: Data issue
-about: CSV / parquet mismatches, model prediction outliers, FastF1 / OpenF1 data anomalies.
+about: Report a reproducible mismatch or anomaly in source or derived data.
 title: "[DATA] "
-labels: data
+labels: ["area: data"]
 ---
 
-## Data issue
+## Data source and revision
 
-**Type:** <!-- CSV output mismatch / Model prediction outlier / FastF1 loading error / OpenF1 radio drift / Parquet schema -->
+<!-- Name the provider, dataset, race/session, and immutable Hugging Face revision when available. -->
 
-### Data problem
-<!-- Describe what is wrong with the numbers. -->
+## Affected artifact
 
-### Dataset pointer
-<!-- e.g. `data/processed/laps_featured_2025.parquet`, `data/raw/2025/Suzuka/`, HF repo path. -->
+<!-- Give the repository-relative path or external artifact identifier. Do not attach private or licensed raw data. -->
 
-### Expected vs observed values
-```
-Expected:
-Observed:
-```
+## Expected and observed values
 
-### Reproduction snippet
-```python
-import pandas as pd
+**Expected:**
 
-df = pd.read_parquet("data/processed/…")
-# …
-```
+**Observed:**
 
-### Upstream source
-<!-- FastF1 session id, OpenF1 meeting key, manual CSV origin. -->
+## Reproduction
 
-**Severity:** <!-- Breaks the model / Small drift / Cosmetic -->
+<!-- Include the smallest safe sample, command, or query that reproduces the mismatch. -->
+
+## Impact
+
+<!-- State which model, report, or user-facing result is affected. -->
+
+## Acceptance criteria
+
+<!-- State what measurement or comparison will establish the correct result. -->
+
+## Related work
+
+<!-- Link related issues or state that none are known. -->
