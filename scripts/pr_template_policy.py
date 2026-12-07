@@ -8,10 +8,11 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from collections.abc import Callable
 from html.parser import HTMLParser
+from http.client import HTTPException
 from pathlib import Path
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -39,6 +40,58 @@ STATUS_CONTEXTS = {
 }
 RELEASE_PLEASE_BRANCH = "release-please--branches--main--components--f1-strat-manager"
 DEPENDABOT_BOT_ID = 49699333
+_BLOCK_TAGS = frozenset(
+    {
+        "article",
+        "blockquote",
+        "dd",
+        "details",
+        "div",
+        "dl",
+        "dt",
+        "figcaption",
+        "figure",
+        "h1",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "hr",
+        "li",
+        "ol",
+        "p",
+        "section",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "ul",
+    }
+)
+_OTHER_HEADING_TAGS = frozenset({"h1", "h3", "h4", "h5", "h6"})
+_HIDDEN_TAGS = frozenset({"head", "noscript", "rp", "script", "style", "template"})
+_PLACEHOLDER_MARKERS = frozenset(
+    {
+        "fillin",
+        "na",
+        "none",
+        "notrun",
+        "notstarted",
+        "notestsrun",
+        "pending",
+        "placeholder",
+        "tbd",
+        "todo",
+    }
+)
+_PLACEHOLDER_CONTEXT = frozenset({"evidence", "verification"})
+_PLACEHOLDER_CONNECTORS = frozenset({"and", "or"})
+_PLACEHOLDER_TERMS = _PLACEHOLDER_MARKERS | _PLACEHOLDER_CONTEXT | _PLACEHOLDER_CONNECTORS
+_PLACEHOLDER_TERMS_BY_LENGTH = tuple(sorted(_PLACEHOLDER_TERMS, key=len, reverse=True))
 
 
 class _RenderedSectionParser(HTMLParser):
@@ -49,55 +102,167 @@ class _RenderedSectionParser(HTMLParser):
         self.sections: dict[str, list[str]] = {}
         self.current_heading: str | None = None
         self.heading_parts: list[str] | None = None
+        self.heading_depth = 0
         self.pre_depth = 0
+        self.hidden_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _HIDDEN_TAGS:
+            self.hidden_depth += 1
+            return
+        if self.hidden_depth:
+            return
         if tag == "pre":
+            self._append_boundary()
             self.pre_depth += 1
             return
         if self.pre_depth:
             return
+        if tag in _OTHER_HEADING_TAGS:
+            if tag == "h1":
+                self.current_heading = None
+            else:
+                self._append_boundary()
+            self.heading_depth += 1
+            return
         if tag == "h2":
+            self.current_heading = None
             self.heading_parts = []
-        elif tag == "img" and self.current_heading:
-            alt_text = dict(attrs).get("alt") or ""
-            if alt_text.strip():
+            return
+        if self.heading_depth:
+            return
+        if tag in _BLOCK_TAGS or tag == "br":
+            self._append_boundary()
+        if tag == "img" and self.current_heading:
+            image_attrs = dict(attrs)
+            alt_text = image_attrs.get("alt") or ""
+            dimensions = (image_attrs.get("width"), image_attrs.get("height"))
+            has_unrenderable_dimension = any(
+                not _has_renderable_dimension(dimension)
+                for dimension in dimensions
+                if dimension is not None
+            )
+            if alt_text.strip() and not has_unrenderable_dimension:
                 self.sections[self.current_heading].append(alt_text)
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in _HIDDEN_TAGS:
+            self.hidden_depth = max(0, self.hidden_depth - 1)
+            return
+        if self.hidden_depth:
+            return
         if tag == "pre":
             self.pre_depth = max(0, self.pre_depth - 1)
+            self._append_boundary()
+            return
+        if self.pre_depth:
+            return
+        if tag in _OTHER_HEADING_TAGS:
+            self.heading_depth = max(0, self.heading_depth - 1)
+            self._append_boundary()
             return
         if tag == "h2" and self.heading_parts is not None:
-            heading = re.sub(r"\s+", " ", " ".join(self.heading_parts)).strip().casefold()
+            heading_text = unicodedata.normalize("NFKC", "".join(self.heading_parts))
+            heading = re.sub(r"\s+", " ", heading_text).strip().casefold()
             self.current_heading = heading or None
             if self.current_heading:
                 self.sections.setdefault(self.current_heading, [])
             self.heading_parts = None
+            return
+        if tag in _BLOCK_TAGS or tag == "br":
+            self._append_boundary()
 
     def handle_data(self, data: str) -> None:
-        if self.pre_depth:
+        if self.pre_depth or self.hidden_depth or self.heading_depth:
             return
         if self.heading_parts is not None:
             self.heading_parts.append(data)
         elif self.current_heading:
             self.sections[self.current_heading].append(data)
 
+    def _append_boundary(self) -> None:
+        if not self.current_heading or self.heading_parts is not None:
+            return
+        parts = self.sections[self.current_heading]
+        if not parts or not parts[-1].endswith((" ", "\n", "\t")):
+            parts.append(" ")
+
 
 def _has_reviewable_visible_text(parts: list[str]) -> bool:
-    text = re.sub(r"\s+", " ", " ".join(parts)).strip()
+    text = _normalized_visible_text(parts)
     if not text or not any(character.isalnum() for character in text):
         return False
-    if text.casefold() in {"-", "*", "...", "tbd", "todo", "n/a", "none", "pending"}:
-        return False
-    return (
-        re.fullmatch(
-            r"(?:evidence|verification)(?:\s*:\s*|\s+)(?:pending|tbd|todo|fill in|not run|not started)",
-            text,
-            flags=re.IGNORECASE,
+    return not _is_placeholder_only(text)
+
+
+def _normalized_visible_text(parts: list[str]) -> str:
+    visible_characters = []
+    for character in "".join(parts):
+        if character.isspace():
+            visible_characters.append(character)
+            continue
+        if not _is_reviewable_character(character):
+            continue
+        normalized_character = unicodedata.normalize("NFKD", character)
+        visible_characters.extend(
+            item
+            for item in normalized_character
+            if item.isspace() or _is_reviewable_character(item)
         )
-        is None
+    return re.sub(r"\s+", " ", "".join(visible_characters)).strip()
+
+
+def _is_placeholder_only(text: str) -> bool:
+    if any(character.isdigit() for character in text):
+        return False
+    compact_text = "".join(character for character in text.casefold() if character.isalnum())
+    if not compact_text:
+        return False
+    position = 0
+    found_placeholder = False
+    while position < len(compact_text):
+        term = next(
+            (
+                candidate
+                for candidate in _PLACEHOLDER_TERMS_BY_LENGTH
+                if compact_text.startswith(candidate, position)
+            ),
+            None,
+        )
+        if term is None:
+            return False
+        found_placeholder |= term in _PLACEHOLDER_MARKERS
+        position += len(term)
+    return found_placeholder
+
+
+def _is_reviewable_character(character: str) -> bool:
+    category = unicodedata.category(character)
+    if category.startswith(("C", "M")):
+        return False
+    name = unicodedata.name(character, "")
+    return not any(
+        marker in name
+        for marker in (
+            "FILLER",
+            "VARIATION SELECTOR",
+            "COMBINING GRAPHEME JOINER",
+            "BRAILLE PATTERN BLANK",
+        )
     )
+
+
+def _has_renderable_dimension(value: str) -> bool:
+    position = 0
+    while position < len(value) and value[position] in "\t\n\f\r ":
+        position += 1
+
+    start = position
+    while position < len(value) and "0" <= value[position] <= "9":
+        position += 1
+
+    # HTML parses the leading integer and ignores trailing characters.
+    return any("0" < digit <= "9" for digit in value[start:position])
 
 
 def validate_rendered_body(base: str, rendered_html: str) -> list[str]:
@@ -169,9 +334,13 @@ def _github_request(
     try:
         with urlopen(request, timeout=15) as response:
             result = response.read().decode("utf-8")
-            return result if response_format == "html" else json.loads(result)
-    except (HTTPError, URLError, TimeoutError) as error:
-        raise RuntimeError(f"GitHub API request failed: {error}") from error
+            if response_format == "html":
+                if response.headers.get_content_type() != "text/html":
+                    raise RuntimeError("GitHub Markdown API returned an unexpected content type.")
+                return result
+            return json.loads(result)
+    except (HTTPException, OSError):
+        raise RuntimeError("GitHub API request failed.") from None
 
 
 def _render_gfm(body: str, repository: str, token: str) -> str:

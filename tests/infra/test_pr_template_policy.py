@@ -1,7 +1,15 @@
 """Validate the GFM HTML used by the required pull-request status."""
 
+import subprocess
+import sys
+import textwrap
 from argparse import Namespace
 from collections.abc import Callable
+from http.client import BadStatusLine
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
 
 import scripts.pr_template_policy as policy
 from scripts.pr_template_policy import (
@@ -63,7 +71,13 @@ def test_visible_markdown_links_references_and_autolinks_count_as_content() -> N
     for section_html in (
         '<p><a href="https://example.test">Evidence</a></p>',
         '<p><a href="https://example.test">https://example.test</a></p>',
+        '<p><a href="https://github.com/VforVitorio/F1-StratLab/pull/1413">#1413</a></p>',
+        '<p>Pending <a href="https://github.com/VforVitorio/F1-StratLab/pull/1413">#1413</a></p>',
         "<p>Evidence from the rendered section.</p>",
+        "<p>50 tests were run.</p>",
+        "<p>Verification: 50 tests run.</p>",
+        "<p>Verification: 0 pending</p>",
+        '<p><img width="12" height="8" alt="Screenshot evidence"></p>',
     ):
         assert validate_rendered_body("dev", _rendered_body("dev", section_html)) == []
 
@@ -71,14 +85,168 @@ def test_visible_markdown_links_references_and_autolinks_count_as_content() -> N
 def test_rendered_placeholders_and_unchecked_lists_do_not_count() -> None:
     for section_html in (
         "<p>TODO</p>",
+        "<p>TODO.</p>",
         "<p>Verification pending</p>",
+        "<p>Evidence: TODO</p>",
+        "<p>Verification: TBD</p>",
+        "<p>Evidence: fill in</p>",
+        "<p>Evidence: not run</p>",
+        "<p>Verification: not started</p>",
+        "<p>TODO / TODO</p>",
+        "<p>Evidence/TODO</p>",
+        "<p>TODO_</p>",
+        "<p>N/A</p>",
+        "<p>not run / not run</p>",
+        "<ul><li>Evidence: TODO</li><li>Verification: TBD</li></ul>",
+        "<ul><li>fill in</li><li>fill in</li></ul>",
+        "<p>T.B.D.</p>",
+        "<p>T.O.D.O.</p>",
+        "<p><kbd>TODO</kbd><kbd>TBD</kbd></p>",
+        "<p><span>TODO</span><span>TODO</span></p>",
+        "<p><kbd>T</kbd><kbd>ODO</kbd><kbd>TBD</kbd></p>",
+        "<p><kbd>T</kbd><kbd>ODO</kbd><kbd>not run</kbd></p>",
+        "<p><span>T</span><span>ODO</span><span>TODO</span></p>",
         "<ul><li>TODO</li></ul>",
+        "<ul><li>TODO</li><li>TODO</li></ul>",
+        "<ul><li>TODO.</li><li>TODO.</li></ul>",
         "<ol><li>TODO</li></ol>",
         '<ol><li><input type="checkbox" disabled=""></li></ol>',
     ):
         errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
         assert len(errors) == 1
         assert "Summary" in errors[0]
+
+
+def test_inline_markup_preserves_heading_and_placeholder_text() -> None:
+    body = _rendered_body("dev").replace("Summary</h2>", "Sum<strong>ma</strong>ry</h2>")
+    assert validate_rendered_body("dev", body) == []
+
+    errors = validate_rendered_body("dev", _rendered_body("dev", "<p>TO<strong>DO</strong></p>"))
+    assert len(errors) == 1
+    assert "Summary" in errors[0]
+
+
+def test_invisible_fillers_and_zero_sized_images_do_not_count() -> None:
+    for section_html in (
+        "<p>\u3164</p>",
+        "<p>&#x3164;</p>",
+        "<p>TO\u3164DO</p>",
+        "<p>TO\u17b4DO</p>",
+        "<p>TO\u17b5DO</p>",
+        "<p>TO\u0301DO</p>",
+        "<p>TÓDO</p>",
+        '<p><img width="0" height="0" alt="Recorded evidence"></p>',
+        '<p><img width="0%" height="0%" alt="Recorded evidence"></p>',
+        '<p><img width="0PX" height="0PX" alt="Recorded evidence"></p>',
+        '<p><img width="0.001" height="0.001" alt="Recorded evidence"></p>',
+        '<p><img width="0_1" height="0_1" alt="Recorded evidence"></p>',
+        '<p><img width="0.1e2" height="0.1e2" alt="Recorded evidence"></p>',
+    ):
+        errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
+        assert len(errors) == 1
+        assert "Summary" in errors[0]
+
+
+def test_block_boundaries_preserve_split_placeholders_and_ignore_ruby_fallback() -> None:
+    for section_html in (
+        "<p>Verification</p><p>pending</p>",
+        "<p>Verification<br>pending</p>",
+        "<ruby><rp>Recorded evidence.</rp></ruby>",
+    ):
+        errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
+        assert len(errors) == 1
+        assert "Summary" in errors[0]
+
+
+def test_image_inside_next_heading_cannot_complete_previous_section() -> None:
+    body = "".join(
+        (
+            "<h2>Summary</h2>",
+            '<h2>Related work <img width="20" height="20" alt="Recorded evidence"></h2>',
+            "<p>Related work details.</p>",
+            "".join(
+                f"<h2>{heading}</h2><p>Evidence.</p>" for heading in REQUIRED_SECTIONS["dev"][2:]
+            ),
+        )
+    )
+
+    errors = validate_rendered_body("dev", body)
+
+    assert len(errors) == 1
+    assert "Summary" in errors[0]
+
+
+def test_nonsection_headings_do_not_leak_content_into_previous_section() -> None:
+    tail = "".join(
+        f"<h2>{heading}</h2><p>Evidence.</p>" for heading in REQUIRED_SECTIONS["dev"][1:]
+    )
+    for heading_content in (
+        "<h1>Appendix</h1><p>Unrelated evidence.</p>",
+        '<h3><img width="20" height="20" alt="Recorded evidence"></h3>',
+    ):
+        errors = validate_rendered_body("dev", "<h2>Summary</h2>" + heading_content + tail)
+        assert len(errors) == 1
+        assert "Summary" in errors[0]
+
+    valid = _rendered_body("dev").replace(
+        "Summary</h2><p>Recorded evidence.</p>",
+        "Summary</h2><h3>Checks</h3><p>Recorded evidence.</p>",
+    )
+    assert validate_rendered_body("dev", valid) == []
+
+
+def test_repeated_placeholder_text_does_not_trigger_backtracking() -> None:
+    code = textwrap.dedent(
+        """\
+        from scripts.pr_template_policy import (
+            REQUIRED_SECTIONS,
+            _has_renderable_dimension,
+            validate_rendered_body,
+        )
+        body = []
+        for heading in REQUIRED_SECTIONS["dev"]:
+            content = "TODO " * 20 + "Recorded evidence." if heading == "Summary" else "Recorded evidence."
+            body.append(f"<h2>{heading}</h2><p>{content}</p>")
+        assert not validate_rendered_body("dev", "".join(body))
+        assert _has_renderable_dimension("1" + (" " * 60000) + "!")
+        marks = chr(0x0315) * 30000 + chr(0x0300) * 30000
+        body = []
+        for heading in REQUIRED_SECTIONS["dev"]:
+            content = "TO" + marks + "DO" if heading == "Summary" else "Recorded evidence."
+            body.append(f"<h2>{heading}</h2><p>{content}</p>")
+        errors = validate_rendered_body("dev", "".join(body))
+        assert errors and "Summary" in errors[0]
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=2, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_github_renderer_rejects_non_html_content_type(monkeypatch) -> None:
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.headers = SimpleNamespace(get_content_type=lambda: "application/json")
+    response.read.return_value = b'{"message":"<h2>Summary</h2>evidence"}'
+    monkeypatch.setattr(policy, "urlopen", lambda *args, **kwargs: response)
+
+    with pytest.raises(RuntimeError, match="unexpected content type"):
+        policy._github_request("https://api.github.test/markdown", "token", response_format="html")
+
+
+def test_bad_http_status_line_is_wrapped_without_response_text(monkeypatch) -> None:
+    def malformed_response(*args, **kwargs):
+        raise BadStatusLine("synthetic-secret-response")
+
+    monkeypatch.setattr(policy, "urlopen", malformed_response)
+
+    with pytest.raises(RuntimeError, match="GitHub API request failed") as error:
+        policy._github_request("https://api.github.test/markdown", "token")
+
+    assert "synthetic-secret-response" not in str(error.value)
+    assert error.value.__suppress_context__
 
 
 def test_headings_inside_code_and_pre_blocks_do_not_create_sections() -> None:
