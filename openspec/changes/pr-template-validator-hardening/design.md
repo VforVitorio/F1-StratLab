@@ -13,8 +13,8 @@ The validator parses GitHub-rendered HTML with the standard library and calls Gi
 ## Decisions
 
 - Join inline HTML text fragments without inserting spaces, but preserve boundaries from block elements and line breaks. Ignore hidden fallback content and text inside headings before checking section evidence.
-- Normalize Unicode and remove control, combining, and filler characters before checking placeholders. Tokenize with a linear scan so repeated placeholder text cannot cause backtracking, while preserving numeric PR references and positive verification statements.
-- Count image alt text only when every explicit width and height is at least one unit. Keep normal Markdown images with no explicit size eligible as evidence.
+- Decompose Unicode and remove control, combining, and filler characters before checking placeholders. Tokenize with a linear scan so repeated placeholder text cannot cause backtracking, while preserving numeric PR references and positive verification statements.
+- Count image alt text only when every explicit width and height is at least one unit. Parse dimensions with a bounded numeric conversion. Keep normal Markdown images with no explicit size eligible as evidence.
 - Reject sections made only from repeated placeholder entries, including list items, rather than only a single placeholder token.
 - Require `text/html` for renderer responses. Reject other media types instead of trying to interpret their payload.
 - Catch `http.client.HTTPException` and operating-system network errors, raising a fixed message without including the response line or exception text.

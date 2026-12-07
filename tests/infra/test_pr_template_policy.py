@@ -125,6 +125,7 @@ def test_invisible_fillers_and_zero_sized_images_do_not_count() -> None:
         "<p>TO\u3164DO</p>",
         "<p>TO\u17b4DO</p>",
         "<p>TO\u17b5DO</p>",
+        "<p>TO\u0301DO</p>",
         '<p><img width="0" height="0" alt="Recorded evidence"></p>',
         '<p><img width="0%" height="0%" alt="Recorded evidence"></p>',
         '<p><img width="0PX" height="0PX" alt="Recorded evidence"></p>',
@@ -164,13 +165,34 @@ def test_image_inside_next_heading_cannot_complete_previous_section() -> None:
     assert "Summary" in errors[0]
 
 
+def test_nonsection_headings_do_not_leak_content_into_previous_section() -> None:
+    tail = "".join(
+        f"<h2>{heading}</h2><p>Evidence.</p>" for heading in REQUIRED_SECTIONS["dev"][1:]
+    )
+    for heading_content in (
+        "<h1>Appendix</h1><p>Unrelated evidence.</p>",
+        '<h3><img width="20" height="20" alt="Recorded evidence"></h3>',
+    ):
+        errors = validate_rendered_body("dev", "<h2>Summary</h2>" + heading_content + tail)
+        assert len(errors) == 1
+        assert "Summary" in errors[0]
+
+    valid = _rendered_body("dev").replace(
+        "Summary</h2><p>Recorded evidence.</p>",
+        "Summary</h2><h3>Checks</h3><p>Recorded evidence.</p>",
+    )
+    assert validate_rendered_body("dev", valid) == []
+
+
 def test_repeated_placeholder_text_does_not_trigger_backtracking() -> None:
     code = """from scripts.pr_template_policy import REQUIRED_SECTIONS, validate_rendered_body
+from scripts.pr_template_policy import _has_renderable_dimension
 body = "".join(
     f"<h2>{heading}</h2><p>{('TODO ' * 20 + 'Recorded evidence.') if heading == 'Summary' else 'Recorded evidence.'}</p>"
     for heading in REQUIRED_SECTIONS['dev']
 )
 assert not validate_rendered_body('dev', body)
+assert not _has_renderable_dimension('1' + (' ' * 60000) + '!')
 """
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=2, check=False

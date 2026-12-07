@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -72,6 +73,7 @@ _BLOCK_TAGS = frozenset(
         "ul",
     }
 )
+_OTHER_HEADING_TAGS = frozenset({"h1", "h3", "h4", "h5", "h6"})
 _HIDDEN_TAGS = frozenset({"head", "noscript", "rp", "script", "style", "template"})
 _PLACEHOLDER_MARKERS = frozenset({"none", "pending", "placeholder", "tbd", "todo"})
 _PLACEHOLDER_CONTEXT = frozenset({"evidence", "verification"})
@@ -97,6 +99,7 @@ class _RenderedSectionParser(HTMLParser):
         self.sections: dict[str, list[str]] = {}
         self.current_heading: str | None = None
         self.heading_parts: list[str] | None = None
+        self.heading_depth = 0
         self.pre_depth = 0
         self.hidden_depth = 0
 
@@ -112,9 +115,18 @@ class _RenderedSectionParser(HTMLParser):
             return
         if self.pre_depth:
             return
+        if tag in _OTHER_HEADING_TAGS:
+            if tag == "h1":
+                self.current_heading = None
+            else:
+                self._append_boundary()
+            self.heading_depth += 1
+            return
         if tag == "h2":
             self.current_heading = None
             self.heading_parts = []
+            return
+        if self.heading_depth:
             return
         if tag in _BLOCK_TAGS or tag == "br":
             self._append_boundary()
@@ -142,6 +154,10 @@ class _RenderedSectionParser(HTMLParser):
             return
         if self.pre_depth:
             return
+        if tag in _OTHER_HEADING_TAGS:
+            self.heading_depth = max(0, self.heading_depth - 1)
+            self._append_boundary()
+            return
         if tag == "h2" and self.heading_parts is not None:
             heading_text = unicodedata.normalize("NFKC", "".join(self.heading_parts))
             heading = re.sub(r"\s+", " ", heading_text).strip().casefold()
@@ -154,7 +170,7 @@ class _RenderedSectionParser(HTMLParser):
             self._append_boundary()
 
     def handle_data(self, data: str) -> None:
-        if self.pre_depth or self.hidden_depth:
+        if self.pre_depth or self.hidden_depth or self.heading_depth:
             return
         if self.heading_parts is not None:
             self.heading_parts.append(data)
@@ -170,7 +186,7 @@ class _RenderedSectionParser(HTMLParser):
 
 
 def _has_reviewable_visible_text(parts: list[str]) -> bool:
-    normalized_text = unicodedata.normalize("NFKC", "".join(parts))
+    normalized_text = unicodedata.normalize("NFKD", "".join(parts))
     visible_text = "".join(
         character
         for character in normalized_text
@@ -223,8 +239,16 @@ def _is_reviewable_character(character: str) -> bool:
 
 
 def _has_renderable_dimension(value: str) -> bool:
-    match = re.fullmatch(r"\s*([+]?(?:\d+(?:\.\d*)?|\.\d+))\s*(?:%|[a-zA-Z]+)?\s*", value)
-    return bool(match and float(match.group(1)) >= 1)
+    dimension = value.strip().casefold()
+    for suffix in ("px", "%"):
+        if dimension.endswith(suffix):
+            dimension = dimension[: -len(suffix)].strip()
+            break
+    try:
+        numeric_dimension = float(dimension)
+    except (OverflowError, ValueError):
+        return False
+    return math.isfinite(numeric_dimension) and numeric_dimension >= 1
 
 
 def validate_rendered_body(base: str, rendered_html: str) -> list[str]:
