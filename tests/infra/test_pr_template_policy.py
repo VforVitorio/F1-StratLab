@@ -79,6 +79,7 @@ def test_rendered_placeholders_and_unchecked_lists_do_not_count() -> None:
         "<p>TODO</p>",
         "<p>Verification pending</p>",
         "<ul><li>TODO</li></ul>",
+        "<ul><li>TODO</li><li>TODO</li></ul>",
         "<ol><li>TODO</li></ol>",
         '<ol><li><input type="checkbox" disabled=""></li></ol>',
     ):
@@ -102,6 +103,19 @@ def test_invisible_fillers_and_zero_sized_images_do_not_count() -> None:
         "<p>&#x3164;</p>",
         "<p>TO\u3164DO</p>",
         '<p><img width="0" height="0" alt="Recorded evidence"></p>',
+        '<p><img width="0%" height="0%" alt="Recorded evidence"></p>',
+        '<p><img width="0PX" height="0PX" alt="Recorded evidence"></p>',
+    ):
+        errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
+        assert len(errors) == 1
+        assert "Summary" in errors[0]
+
+
+def test_block_boundaries_preserve_split_placeholders_and_ignore_ruby_fallback() -> None:
+    for section_html in (
+        "<p>Verification</p><p>pending</p>",
+        "<p>Verification<br>pending</p>",
+        "<ruby><rp>Recorded evidence.</rp></ruby>",
     ):
         errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
         assert len(errors) == 1

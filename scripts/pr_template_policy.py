@@ -40,6 +40,42 @@ STATUS_CONTEXTS = {
 }
 RELEASE_PLEASE_BRANCH = "release-please--branches--main--components--f1-strat-manager"
 DEPENDABOT_BOT_ID = 49699333
+BLOCK_TAGS = {
+    "article",
+    "blockquote",
+    "dd",
+    "details",
+    "div",
+    "dl",
+    "dt",
+    "figcaption",
+    "figure",
+    "h1",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "li",
+    "ol",
+    "p",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "ul",
+}
+HIDDEN_TAGS = {"head", "noscript", "rp", "script", "style", "template"}
+PLACEHOLDER_ONLY = re.compile(
+    r"(?:\s*(?:todo|tbd|n/?a|none|pending|not\s+(?:run|started)|fill\s+in|"
+    r"(?:evidence|verification)\s*[:-]?\s*pending|[-*]+|\.\.\.|…)\s*[,;:/-]?\s*)+",
+    re.IGNORECASE,
+)
 
 
 class _RenderedSectionParser(HTMLParser):
@@ -51,28 +87,48 @@ class _RenderedSectionParser(HTMLParser):
         self.current_heading: str | None = None
         self.heading_parts: list[str] | None = None
         self.pre_depth = 0
+        self.hidden_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in HIDDEN_TAGS:
+            self.hidden_depth += 1
+            return
+        if self.hidden_depth:
+            return
         if tag == "pre":
+            self._append_boundary()
             self.pre_depth += 1
             return
         if self.pre_depth:
             return
         if tag == "h2":
             self.heading_parts = []
-        elif tag == "img" and self.current_heading:
+            return
+        if tag in BLOCK_TAGS or tag == "br":
+            self._append_boundary()
+        if tag == "img" and self.current_heading:
             image_attrs = dict(attrs)
             alt_text = image_attrs.get("alt") or ""
             dimensions = (image_attrs.get("width"), image_attrs.get("height"))
-            has_zero_dimension = any(
-                _is_zero_dimension(dimension) for dimension in dimensions if dimension is not None
+            has_invalid_dimension = any(
+                not _has_positive_dimension(dimension)
+                for dimension in dimensions
+                if dimension is not None
             )
-            if alt_text.strip() and not has_zero_dimension:
+            if alt_text.strip() and not has_invalid_dimension:
                 self.sections[self.current_heading].append(alt_text)
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in HIDDEN_TAGS:
+            self.hidden_depth = max(0, self.hidden_depth - 1)
+            return
+        if self.hidden_depth:
+            return
         if tag == "pre":
             self.pre_depth = max(0, self.pre_depth - 1)
+            self._append_boundary()
+            return
+        if self.pre_depth:
             return
         if tag == "h2" and self.heading_parts is not None:
             heading_text = unicodedata.normalize("NFKC", "".join(self.heading_parts))
@@ -81,14 +137,24 @@ class _RenderedSectionParser(HTMLParser):
             if self.current_heading:
                 self.sections.setdefault(self.current_heading, [])
             self.heading_parts = None
+            return
+        if tag in BLOCK_TAGS or tag == "br":
+            self._append_boundary()
 
     def handle_data(self, data: str) -> None:
-        if self.pre_depth:
+        if self.pre_depth or self.hidden_depth:
             return
         if self.heading_parts is not None:
             self.heading_parts.append(data)
         elif self.current_heading:
             self.sections[self.current_heading].append(data)
+
+    def _append_boundary(self) -> None:
+        if not self.current_heading or self.heading_parts is not None:
+            return
+        parts = self.sections[self.current_heading]
+        if not parts or not parts[-1].endswith((" ", "\n", "\t")):
+            parts.append(" ")
 
 
 def _has_reviewable_visible_text(parts: list[str]) -> bool:
@@ -99,18 +165,9 @@ def _has_reviewable_visible_text(parts: list[str]) -> bool:
         if character.isspace() or _is_reviewable_character(character)
     )
     text = re.sub(r"\s+", " ", visible_text).strip()
-    if not text or not any(character.isalnum() for character in text):
+    if not text or not any(character.isalpha() for character in text):
         return False
-    if text.casefold() in {"-", "*", "...", "tbd", "todo", "n/a", "none", "pending"}:
-        return False
-    return (
-        re.fullmatch(
-            r"(?:evidence|verification)(?:\s*:\s*|\s+)(?:pending|tbd|todo|fill in|not run|not started)",
-            text,
-            flags=re.IGNORECASE,
-        )
-        is None
-    )
+    return PLACEHOLDER_ONLY.fullmatch(text) is None
 
 
 def _is_reviewable_character(character: str) -> bool:
@@ -129,11 +186,9 @@ def _is_reviewable_character(character: str) -> bool:
     )
 
 
-def _is_zero_dimension(value: str) -> bool:
-    try:
-        return float(value.removesuffix("px").strip()) <= 0
-    except ValueError:
-        return False
+def _has_positive_dimension(value: str) -> bool:
+    match = re.fullmatch(r"\s*([+]?(?:\d+(?:\.\d*)?|\.\d+))\s*(?:%|[a-zA-Z]+)?\s*", value)
+    return bool(match and float(match.group(1)) > 0)
 
 
 def validate_rendered_body(base: str, rendered_html: str) -> list[str]:
