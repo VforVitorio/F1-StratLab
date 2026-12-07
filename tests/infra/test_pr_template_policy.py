@@ -1,5 +1,7 @@
 """Validate the GFM HTML used by the required pull-request status."""
 
+import subprocess
+import sys
 from argparse import Namespace
 from collections.abc import Callable
 from http.client import BadStatusLine
@@ -77,9 +79,16 @@ def test_visible_markdown_links_references_and_autolinks_count_as_content() -> N
 def test_rendered_placeholders_and_unchecked_lists_do_not_count() -> None:
     for section_html in (
         "<p>TODO</p>",
+        "<p>TODO.</p>",
         "<p>Verification pending</p>",
+        "<p>Evidence: TODO</p>",
+        "<p>Verification: TBD</p>",
+        "<p>Evidence: fill in</p>",
+        "<p>Evidence: not run</p>",
+        "<p>Verification: not started</p>",
         "<ul><li>TODO</li></ul>",
         "<ul><li>TODO</li><li>TODO</li></ul>",
+        "<ul><li>TODO.</li><li>TODO.</li></ul>",
         "<ol><li>TODO</li></ol>",
         '<ol><li><input type="checkbox" disabled=""></li></ol>',
     ):
@@ -102,9 +111,12 @@ def test_invisible_fillers_and_zero_sized_images_do_not_count() -> None:
         "<p>\u3164</p>",
         "<p>&#x3164;</p>",
         "<p>TO\u3164DO</p>",
+        "<p>TO\u17b4DO</p>",
+        "<p>TO\u17b5DO</p>",
         '<p><img width="0" height="0" alt="Recorded evidence"></p>',
         '<p><img width="0%" height="0%" alt="Recorded evidence"></p>',
         '<p><img width="0PX" height="0PX" alt="Recorded evidence"></p>',
+        '<p><img width="0.001" height="0.001" alt="Recorded evidence"></p>',
     ):
         errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
         assert len(errors) == 1
@@ -120,6 +132,39 @@ def test_block_boundaries_preserve_split_placeholders_and_ignore_ruby_fallback()
         errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
         assert len(errors) == 1
         assert "Summary" in errors[0]
+
+
+def test_image_inside_next_heading_cannot_complete_previous_section() -> None:
+    body = "".join(
+        (
+            "<h2>Summary</h2>",
+            '<h2>Related work <img width="20" height="20" alt="Recorded evidence"></h2>',
+            "<p>Related work details.</p>",
+            "".join(
+                f"<h2>{heading}</h2><p>Evidence.</p>" for heading in REQUIRED_SECTIONS["dev"][2:]
+            ),
+        )
+    )
+
+    errors = validate_rendered_body("dev", body)
+
+    assert len(errors) == 1
+    assert "Summary" in errors[0]
+
+
+def test_repeated_placeholder_text_does_not_trigger_backtracking() -> None:
+    code = """from scripts.pr_template_policy import REQUIRED_SECTIONS, validate_rendered_body
+body = "".join(
+    f"<h2>{heading}</h2><p>{('TODO ' * 20 + 'Recorded evidence.') if heading == 'Summary' else 'Recorded evidence.'}</p>"
+    for heading in REQUIRED_SECTIONS['dev']
+)
+assert not validate_rendered_body('dev', body)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=2, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_github_renderer_rejects_non_html_content_type(monkeypatch) -> None:

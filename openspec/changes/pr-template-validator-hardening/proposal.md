@@ -6,8 +6,9 @@ The PR template validator has reproducible bypasses that let invisible or placeh
 
 ## What Changes
 
-- Correctly join and normalize rendered text before validating headings and placeholders.
-- Ignore zero-sized images and invisible filler characters as review evidence.
+- Preserve visible text boundaries and normalize invisible Unicode before validating headings and placeholders.
+- Ignore hidden content and images that cannot render at a visible size.
+- Keep placeholder matching linear for repeated tokens.
 - Require the GitHub renderer to return `text/html` and handle malformed HTTP responses with a generic error.
 - Add focused regression coverage for the reproduced cases.
 

@@ -40,41 +40,69 @@ STATUS_CONTEXTS = {
 }
 RELEASE_PLEASE_BRANCH = "release-please--branches--main--components--f1-strat-manager"
 DEPENDABOT_BOT_ID = 49699333
-BLOCK_TAGS = {
-    "article",
-    "blockquote",
-    "dd",
-    "details",
-    "div",
-    "dl",
-    "dt",
-    "figcaption",
-    "figure",
-    "h1",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "hr",
-    "li",
-    "ol",
-    "p",
-    "section",
-    "summary",
-    "table",
-    "tbody",
-    "td",
-    "tfoot",
-    "th",
-    "thead",
-    "tr",
-    "ul",
-}
-HIDDEN_TAGS = {"head", "noscript", "rp", "script", "style", "template"}
-PLACEHOLDER_ONLY = re.compile(
-    r"(?:\s*(?:todo|tbd|n/?a|none|pending|not\s+(?:run|started)|fill\s+in|"
-    r"(?:evidence|verification)\s*[:-]?\s*pending|[-*]+|\.\.\.|…)\s*[,;:/-]?\s*)+",
-    re.IGNORECASE,
+_BLOCK_TAGS = frozenset(
+    {
+        "article",
+        "blockquote",
+        "dd",
+        "details",
+        "div",
+        "dl",
+        "dt",
+        "figcaption",
+        "figure",
+        "h1",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "hr",
+        "li",
+        "ol",
+        "p",
+        "section",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "ul",
+    }
+)
+_HIDDEN_TAGS = frozenset({"head", "noscript", "rp", "script", "style", "template"})
+_PLACEHOLDER_MARKERS = frozenset(
+    {
+        "fill",
+        "n/a",
+        "none",
+        "no",
+        "not",
+        "placeholder",
+        "pending",
+        "run",
+        "started",
+        "tbd",
+        "tests",
+        "todo",
+    }
+)
+_PLACEHOLDER_CONNECTORS = frozenset(
+    {
+        "a",
+        "and",
+        "do",
+        "evidence",
+        "in",
+        "n",
+        "or",
+        "to",
+        "verification",
+        "were",
+        "yet",
+    }
 )
 
 
@@ -90,7 +118,7 @@ class _RenderedSectionParser(HTMLParser):
         self.hidden_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in HIDDEN_TAGS:
+        if tag in _HIDDEN_TAGS:
             self.hidden_depth += 1
             return
         if self.hidden_depth:
@@ -102,24 +130,25 @@ class _RenderedSectionParser(HTMLParser):
         if self.pre_depth:
             return
         if tag == "h2":
+            self.current_heading = None
             self.heading_parts = []
             return
-        if tag in BLOCK_TAGS or tag == "br":
+        if tag in _BLOCK_TAGS or tag == "br":
             self._append_boundary()
         if tag == "img" and self.current_heading:
             image_attrs = dict(attrs)
             alt_text = image_attrs.get("alt") or ""
             dimensions = (image_attrs.get("width"), image_attrs.get("height"))
-            has_invalid_dimension = any(
-                not _has_positive_dimension(dimension)
+            has_unrenderable_dimension = any(
+                not _has_renderable_dimension(dimension)
                 for dimension in dimensions
                 if dimension is not None
             )
-            if alt_text.strip() and not has_invalid_dimension:
+            if alt_text.strip() and not has_unrenderable_dimension:
                 self.sections[self.current_heading].append(alt_text)
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in HIDDEN_TAGS:
+        if tag in _HIDDEN_TAGS:
             self.hidden_depth = max(0, self.hidden_depth - 1)
             return
         if self.hidden_depth:
@@ -138,7 +167,7 @@ class _RenderedSectionParser(HTMLParser):
                 self.sections.setdefault(self.current_heading, [])
             self.heading_parts = None
             return
-        if tag in BLOCK_TAGS or tag == "br":
+        if tag in _BLOCK_TAGS or tag == "br":
             self._append_boundary()
 
     def handle_data(self, data: str) -> None:
@@ -167,12 +196,21 @@ def _has_reviewable_visible_text(parts: list[str]) -> bool:
     text = re.sub(r"\s+", " ", visible_text).strip()
     if not text or not any(character.isalpha() for character in text):
         return False
-    return PLACEHOLDER_ONLY.fullmatch(text) is None
+    words = re.findall(r"[\w/]+", text.casefold())
+    is_placeholder_only = (
+        words
+        and any(word in _PLACEHOLDER_MARKERS for word in words)
+        and all(
+            word in _PLACEHOLDER_MARKERS or word in _PLACEHOLDER_CONNECTORS or word.isnumeric()
+            for word in words
+        )
+    )
+    return not is_placeholder_only
 
 
 def _is_reviewable_character(character: str) -> bool:
     category = unicodedata.category(character)
-    if category.startswith("C"):
+    if category.startswith(("C", "M")):
         return False
     name = unicodedata.name(character, "")
     return not any(
@@ -186,9 +224,9 @@ def _is_reviewable_character(character: str) -> bool:
     )
 
 
-def _has_positive_dimension(value: str) -> bool:
+def _has_renderable_dimension(value: str) -> bool:
     match = re.fullmatch(r"\s*([+]?(?:\d+(?:\.\d*)?|\.\d+))\s*(?:%|[a-zA-Z]+)?\s*", value)
-    return bool(match and float(match.group(1)) > 0)
+    return bool(match and float(match.group(1)) >= 1)
 
 
 def validate_rendered_body(base: str, rendered_html: str) -> list[str]:
