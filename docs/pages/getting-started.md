@@ -23,9 +23,10 @@ uv tool install --overrides uv-overrides.txt .
 ```
 
 The project requires Python `>=3.11.5,<3.13`. Wheel `v2.7.6` was the first
-release to declare that range, the patched SoupSieve floor, and the optional
-Tornado `>=6.6.1,<7` floor for Jupyter. Wheel `v2.7.5` does not carry those
-bounds. See [INSTALL.md](https://github.com/VforVitorio/F1-StratLab/blob/main/INSTALL.md)
+release to require that range and carry `soupsieve>=4.1.3,<5`,
+`pyarrow>=23.0.1,!=25.0.0,<26.0.0`, and the optional `tornado>=6.6.1,<7`
+floor for Jupyter. Wheel `v2.7.5` does not carry those bounds; each wheel keeps
+the metadata from its release. See [INSTALL.md](https://github.com/VforVitorio/F1-StratLab/blob/main/INSTALL.md)
 for the override needed with a downloaded wheel.
 
 After install, seven console entry points are available:

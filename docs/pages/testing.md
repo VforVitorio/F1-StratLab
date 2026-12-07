@@ -173,7 +173,8 @@ unused `passlib` and `bcrypt`. Test environments use `httpx2` for Starlette's
 current `TestClient`. Filelock 4.2.7, SoupSieve 4.1.3, Tornado 6.6.1, and
 setuptools 84.2.1 address their locked dependency advisories. The project
 metadata carries the SoupSieve floor for wheel installs and the Tornado floor in
-the optional `dev` extra. The `v2.7.5` wheel does not carry those bounds.
+the optional `dev` extra. Wheel `v2.7.6` was the first release to enforce those
+bounds; the `v2.7.5` wheel does not carry them.
 Pillow 13.0.0 removes all 60 Pillow entries from `osv-scanner.toml`. Arcade
 3.3.3 still declares `pillow~=11.3.0`, so `uv` tool and wheel installs use
 `uv-overrides.txt`; plain `pip` cannot apply the override. The application and
