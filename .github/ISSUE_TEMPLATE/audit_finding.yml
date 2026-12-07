@@ -1,0 +1,53 @@
+name: Audit or quality finding
+description: Track a verified code, data, security, performance, or documentation finding
+title: "[AUDIT] "
+labels: [audit]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Record evidence and an observable outcome. Do not publish credentials, exploitable vulnerability details, or private data in a public issue.
+
+  - type: textarea
+    id: finding
+    attributes:
+      label: Finding and evidence
+      description: State the observed condition and link the code, report, measurement, or reproduction.
+    validations:
+      required: true
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and scope
+      description: Identify affected users, components, data, and conditions.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: State the evidence that will close the finding. For a not-planned decision, state what evidence supports that decision.
+    validations:
+      required: true
+
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification path
+      description: Give the real code path, command, or observable result to verify.
+    validations:
+      required: true
+
+  - type: input
+    id: parent
+    attributes:
+      label: Parent issue or epic
+      description: Link the native parent when this is part of an epic.
+
+  - type: input
+    id: openspec
+    attributes:
+      label: OpenSpec change
+      description: Link the approved change if behavior, security boundaries, or contracts will change. Otherwise state why no spec applies.

@@ -1,0 +1,49 @@
+name: PR template policy
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, ready_for_review, closed]
+    branches: [dev, main]
+  workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: Pull request to validate after a trusted bot update
+        required: true
+        type: number
+      head_sha:
+        description: Expected pull request head to serialize shared status publication
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: pr-template-${{ github.event.pull_request.base.ref || github.ref_name }}-${{ github.event.pull_request.head.sha || inputs.head_sha || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  validate-template:
+    name: validate-template
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Use only the base revision. Never check out or execute PR-head code in
+      # this write-capable pull_request_target workflow.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Validate the current PR and publish its status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pull_request_number }}
+          EXPECTED_BASE_REF: ${{ github.event.pull_request.base.ref || github.ref_name }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.head_sha }}
+        run: |
+          python scripts/pr_template_policy.py --pr-number "$PR_NUMBER" \
+            --expected-base-ref "$EXPECTED_BASE_REF" --expected-head-sha "$EXPECTED_HEAD_SHA"

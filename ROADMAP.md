@@ -650,6 +650,29 @@ letting the roadmap contradict the CHANGELOG.
 | **v2.8.0** | Rival Agent | A new, additive LangGraph node that predicts each nearby rival's next strategic move (pit window, compound, undercut/overcut) and feeds it to the orchestrator. Recommendations move from reactive to anticipatory. The six existing agents are untouched. |
 | **v3.0.0** | Live race inference | Real-time ingestion over the OpenF1 WebSocket (the `lap_state` contract is unchanged, so agents and orchestrator don't change), plus adaptation to the 2026 technical/sporting regulation (re-cluster, re-label compounds, drift monitoring). |
 
+## Pre-TFM maintenance gate
+
+Do not begin Rival Agent implementation until the core repository has no unresolved
+bug, security, correctness, performance-regression, or audit issues. Resolve each issue
+on `main` with the required checks green, or close it only after an evidence-backed
+decision that the proposed code change is not planned. Keep unscheduled feature and
+ecosystem proposals in the roadmap rather than treating them as current maintenance.
+
+## Deferred proposals
+
+The following work is not scheduled in the current release train. Related issues
+remain linked for their original evidence and acceptance detail.
+
+| Proposal | Preserved scope | Revisit when |
+|---|---|---|
+| PitLab data contract ([#248](https://github.com/VforVitorio/F1-StratLab/issues/248)) | Define ingestion and preparation for stages 1–2 with a shared facade, builders, stable source identity, and manifests for preview joins. Reuse the data-root contract in #175 and extraction work in #242. Training, retraining, and registry stages 3–7 remain in #189. | The PitLab repository is approved and its first ingestion deliverable is scheduled. |
+| Hugging Face organization migration ([#246](https://github.com/VforVitorio/F1-StratLab/issues/246)) | Move `VforVitorio/f1-strategy-dataset` to the `f1stratlab` organization, separate model weights from the dataset, update the loader, and document redirects. Release-time immutable revision pinning remains in #294. | The organization migration is approved and can be verified against a clean install. |
+| Long-horizon strategy research ([#648](https://github.com/VforVitorio/F1-StratLab/issues/648), [#649](https://github.com/VforVitorio/F1-StratLab/issues/649), [#650](https://github.com/VforVitorio/F1-StratLab/issues/650), [#651](https://github.com/VforVitorio/F1-StratLab/issues/651)) | Keep the dependency order explicit. First calibrate separate safety-car and virtual-safety-car assumptions against the 71-race corpus in #649. Then assess pre-race contingency tables, per-lap lookup, refresh conditions, and validation against 1,810 stops in #650. Study target-car traffic and rejoin costs by circuit in #651, including extension from a pair to a train. Keep traffic valuation separate from the five-lap stop decision in #724. The MONITOR layer is not part of this proposal. | Rival Agent is shipped and the required evidence can be collected without delaying the TFM. |
+| CLI distribution options ([#238](https://github.com/VforVitorio/F1-StratLab/issues/238), [#295](https://github.com/VforVitorio/F1-StratLab/issues/295), [#297](https://github.com/VforVitorio/F1-StratLab/issues/297)) | For #238, move the CLI into `src/f1_strat_manager/cli/` and verify the distribution before changing entry points. Switch `f1-sim` only after golden-output parity and explicit approval. For #295, compare a Tauri shell with a `uv`-managed FastAPI backend and verify a clean install with React, ML dependencies, Whisper, and Qdrant. For #297, publish to PyPI with trusted publishing and provenance only after a real install from the release wheel works. Current support remains the GitHub release wheel and `uv tool install`. | A release goal or user need requires a new distribution target. |
+| PITWALL parity and radio presentation ([#287](https://github.com/VforVitorio/F1-StratLab/issues/287), [#1075](https://github.com/VforVitorio/F1-StratLab/issues/1075)) | For #287, wait until the pit wall and agent cards are in the web app, then compare web replay with the native circuit using measured parity and seek latency before choosing one surface. For #1075, establish radio-event keys that remain stable after insertions and distinguish legitimate duplicate rows before adding per-row mount or hover motion. | A unified web replay or radio animation is scheduled. |
+| Radio model refresh criteria ([#307](https://github.com/VforVitorio/F1-StratLab/issues/307)) | Preserve the current NER baseline of span-F1 0.4151 and its four weak classes. Any refresh must meet span-F1 0.70 on the reserved GOLD set. Keep core regulation checks in #193; Audi, Cadillac, Madring, and Manual Override vocabulary expansion belongs to the future RadioGate corpus. | A radio-model or RadioGate refresh is scheduled. |
+| Rich-profile wake gate ([#1201](https://github.com/VforVitorio/F1-StratLab/issues/1201)) | The no-LLM admissibility gate and manual override shipped in #1242 and main promotion #1267. Rich mode remains ungated until a one-race cold-wake parity and cost measurement is approved; the proposed measurement uses about 25 paid LLM calls. | A paid measurement is authorized and has a measurable acceptance target. |
+
 Why that order: the surface came first because it is *same data, better face*, which carries low
 risk and reuses what v2.0.0 already built. v3.0.0 is *new data, in real time*, and depends on a live
 source and its reliability. Polishing the surface before plugging in the live feed means there is
@@ -692,5 +715,5 @@ These map to the eight future-work lines in the thesis ([`documents/thesis/`](do
 
 ---
 
-**Last Updated:** December 1, 2026
-**Version:** 1.16 (records v2.7.7 as the current release)
+**Last Updated:** December 5, 2026
+**Version:** 1.17 (records v2.7.7, the pre-TFM maintenance gate, and deferred issue scope)
