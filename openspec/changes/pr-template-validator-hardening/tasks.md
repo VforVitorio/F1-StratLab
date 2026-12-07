@@ -8,4 +8,4 @@
 ## 2. Integration verification
 
 - [x] 2.1 Run the focused infrastructure suite, lint and format checks, strict OpenSpec validation, and the real GitHub GFM probe.
-- [ ] 2.2 Verify the live PR body and complete GitHub checks on the pushed head.
+- [x] 2.2 Validate the live PR body and verify all available GitHub checks on the pushed head; record the unavailable bootstrap template status.
