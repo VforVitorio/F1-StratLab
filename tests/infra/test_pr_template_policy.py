@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import textwrap
 from argparse import Namespace
 from collections.abc import Callable
 from http.client import BadStatusLine
@@ -98,6 +99,9 @@ def test_rendered_placeholders_and_unchecked_lists_do_not_count() -> None:
         "<ul><li>Evidence: TODO</li><li>Verification: TBD</li></ul>",
         "<ul><li>fill in</li><li>fill in</li></ul>",
         "<p>T.B.D.</p>",
+        "<p>T.O.D.O.</p>",
+        "<p><kbd>TODO</kbd><kbd>TBD</kbd></p>",
+        "<p><span>TODO</span><span>TODO</span></p>",
         "<ul><li>TODO</li></ul>",
         "<ul><li>TODO</li><li>TODO</li></ul>",
         "<ul><li>TODO.</li><li>TODO.</li></ul>",
@@ -130,6 +134,8 @@ def test_invisible_fillers_and_zero_sized_images_do_not_count() -> None:
         '<p><img width="0%" height="0%" alt="Recorded evidence"></p>',
         '<p><img width="0PX" height="0PX" alt="Recorded evidence"></p>',
         '<p><img width="0.001" height="0.001" alt="Recorded evidence"></p>',
+        '<p><img width="0_1" height="0_1" alt="Recorded evidence"></p>',
+        '<p><img width="0.1e2" height="0.1e2" alt="Recorded evidence"></p>',
     ):
         errors = validate_rendered_body("dev", _rendered_body("dev", section_html))
         assert len(errors) == 1
@@ -185,15 +191,21 @@ def test_nonsection_headings_do_not_leak_content_into_previous_section() -> None
 
 
 def test_repeated_placeholder_text_does_not_trigger_backtracking() -> None:
-    code = """from scripts.pr_template_policy import REQUIRED_SECTIONS, validate_rendered_body
-from scripts.pr_template_policy import _has_renderable_dimension
-body = "".join(
-    f"<h2>{heading}</h2><p>{('TODO ' * 20 + 'Recorded evidence.') if heading == 'Summary' else 'Recorded evidence.'}</p>"
-    for heading in REQUIRED_SECTIONS['dev']
-)
-assert not validate_rendered_body('dev', body)
-assert not _has_renderable_dimension('1' + (' ' * 60000) + '!')
-"""
+    code = textwrap.dedent(
+        """\
+        from scripts.pr_template_policy import (
+            REQUIRED_SECTIONS,
+            _has_renderable_dimension,
+            validate_rendered_body,
+        )
+        body = []
+        for heading in REQUIRED_SECTIONS["dev"]:
+            content = "TODO " * 20 + "Recorded evidence." if heading == "Summary" else "Recorded evidence."
+            body.append(f"<h2>{heading}</h2><p>{content}</p>")
+        assert not validate_rendered_body("dev", "".join(body))
+        assert _has_renderable_dimension("1" + (" " * 60000) + "!")
+        """
+    )
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=2, check=False
     )

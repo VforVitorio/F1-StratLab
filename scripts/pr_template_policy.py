@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import os
 import re
 import sys
@@ -86,6 +85,7 @@ _PLACEHOLDER_PHRASES = frozenset(
         ("not", "run"),
         ("not", "started"),
         ("t", "b", "d"),
+        ("t", "o", "d", "o"),
         ("to", "do"),
     }
 )
@@ -186,16 +186,22 @@ class _RenderedSectionParser(HTMLParser):
 
 
 def _has_reviewable_visible_text(parts: list[str]) -> bool:
-    normalized_text = unicodedata.normalize("NFKD", "".join(parts))
+    text = _normalized_visible_text(parts, "")
+    if not text or not any(character.isalnum() for character in text):
+        return False
+    return not (
+        _is_placeholder_only(text) or _is_placeholder_only(_normalized_visible_text(parts, " "))
+    )
+
+
+def _normalized_visible_text(parts: list[str], separator: str) -> str:
+    normalized_text = unicodedata.normalize("NFKD", separator.join(parts))
     visible_text = "".join(
         character
         for character in normalized_text
         if character.isspace() or _is_reviewable_character(character)
     )
-    text = re.sub(r"\s+", " ", visible_text).strip()
-    if not text or not any(character.isalnum() for character in text):
-        return False
-    return not _is_placeholder_only(text)
+    return re.sub(r"\s+", " ", visible_text).strip()
 
 
 def _is_placeholder_only(text: str) -> bool:
@@ -239,16 +245,16 @@ def _is_reviewable_character(character: str) -> bool:
 
 
 def _has_renderable_dimension(value: str) -> bool:
-    dimension = value.strip().casefold()
-    for suffix in ("px", "%"):
-        if dimension.endswith(suffix):
-            dimension = dimension[: -len(suffix)].strip()
-            break
-    try:
-        numeric_dimension = float(dimension)
-    except (OverflowError, ValueError):
-        return False
-    return math.isfinite(numeric_dimension) and numeric_dimension >= 1
+    position = 0
+    while position < len(value) and value[position] in "\t\n\f\r ":
+        position += 1
+
+    start = position
+    while position < len(value) and "0" <= value[position] <= "9":
+        position += 1
+
+    # HTML parses the leading integer and ignores trailing characters.
+    return any("0" < digit <= "9" for digit in value[start:position])
 
 
 def validate_rendered_body(base: str, rendered_html: str) -> list[str]:
