@@ -11,6 +11,13 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.9](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.8...v2.7.9) (2026-12-08)
+
+
+### Bug Fixes
+
+* **security:** upgrade filelock to 4.3.0 ([6049b2a](https://github.com/VforVitorio/F1-StratLab/commit/6049b2affd94a0aa8ddeb9fa9a3299390de07583))
+
 ## [2.7.8](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.7...v2.7.8) (2026-12-07)
 
 
