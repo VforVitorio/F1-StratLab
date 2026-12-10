@@ -85,27 +85,42 @@ warning. A present mismatch stops startup so a stale or wrong-model index
 cannot be used silently.
 
 FIA PDFs are downloaded by `scripts/download_fia_pdfs.py` into `data/rag/documents/`.
-The maintained Sporting Regulations corpus currently covers 2023-2026. The 2026
-PDF uses `B5.13.1`-style article identifiers; the builder preserves those
-identifiers instead of treating them as page metadata. The source is the
-[official FIA regulations page](https://www.fia.com/regulations/category/110).
+The maintained Sporting Regulations corpus contains these reviewed editions:
+
+| Season | FIA edition |
+|---|---|
+| 2023 | Issue 8, 6 December 2023 |
+| 2024 | Issue 7, 31 July 2024 |
+| 2025 | Issue 5, 30 April 2025 |
+| 2026 | Section B Sporting, Issue 09, 1 October 2026 |
+
+The 2026 PDF uses `B5.13.1`-style article identifiers; the builder preserves
+those identifiers instead of treating them as page metadata. The editions are
+listed in the [official FIA regulations archive](https://www.fia.com/regulation/category/110).
 
 ## Trusting the regulation corpus
 
-The downloader accepts HTTPS links on `fia.com` and its subdomains, including
-redirects. It checks the same boundary for manually maintained entries in
-`data/rag/fia_known_urls.json`. The index builder reads local PDFs named
-`sporting_regs_<year>.pdf` or `technical_regs_<year>.pdf`; names and hashes do
-not prove where a manually copied file came from. Before indexing a manual copy,
-verify its FIA source, season, and correction status. The corpus is maintained
-locally and has no user-upload path.
+`data/rag/fia_known_urls.json` pins each indexed PDF to its official HTTPS FIA
+URL, season edition, and expected SHA-256. The downloader checks the FIA host
+before and after redirects. Before opening or replacing a Qdrant collection,
+the index builder rejects any local PDF without a matching source pin or whose
+bytes differ from the pinned digest. A filename or generated manifest alone
+does not establish provenance. Updating an edition requires checking the FIA
+archive, updating the source URL and digest, and downloading the exact PDF.
+Incremental indexing refuses a changed or removed edition because that would
+leave stale chunks in Qdrant. Run the full rebuild command after updating a source:
+
+```bash
+python scripts/build_rag_index.py --force-rebuild
+```
+
+The corpus is maintained locally and has no user-upload path.
 
 Retrieved passages remain untrusted as instructions, even when their source is
-official. The RAG tool labels the retrieval as untrusted source data, preserves
-the passage text verbatim, and its tool description tells the model to use that
-text as evidence only. This prompt boundary does not prove model immunity. Other
-prompts that consume radio or RCM text need the same explicit instruction at their
-own prompt entry point.
+official. The RAG tool labels the retrieval as untrusted JSON evidence and
+preserves each passage text. Its system prompt tells the model to use the text
+only as evidence and not to follow embedded directions. Prompt framing is a
+defence layer, not proof of universal model immunity.
 
 ---
 

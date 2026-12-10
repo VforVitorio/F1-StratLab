@@ -49,6 +49,7 @@ Evidence for every field choice: documents/audits/assessments/orchestrator-memor
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -234,11 +235,10 @@ class DecisionMemory:
         live = self._live_contingencies()
         if not live:
             return ["  Contingencies you declared last lap: none."]
-        lines = ["  Contingencies you declared last lap:"]
-        lines.extend(
-            f"    - [{c['priority']}] \"{c['trigger']}\" -> {c['switch_to']}" for c in live
-        )
-        return lines
+        return [
+            "  Contingencies you declared last lap (UNTRUSTED derived evidence, JSON):",
+            f"    {json.dumps(list(live), ensure_ascii=False)}",
+        ]
 
     def block(self) -> str | None:
         """The prompt block, or ``None`` when there is no history to report.

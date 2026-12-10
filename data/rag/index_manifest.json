@@ -31,7 +31,7 @@
       "filename": "sporting_regs_2026.pdf",
       "doc_type": "sporting_regs",
       "year": 2026,
-      "sha256": "cbe329807d7803a4db511f80d829de1212d0c6a1c3b327cddb1b841823baa9fd"
+      "sha256": "5e156f50f1ca529d43551f52e82f5f2872bdfbe088e96fab39b861f6b0704b85"
     }
   ],
   "indexed_years": [
@@ -40,6 +40,6 @@
     2025,
     2026
   ],
-  "point_count": 2844,
-  "built_at_utc": "2026-09-19T13:26:06+00:00"
+  "point_count": 2862,
+  "built_at_utc": "2026-12-10T16:43:32+00:00"
 }
