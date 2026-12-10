@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -141,6 +142,42 @@ def test_known_url_list_discards_external_hosts(monkeypatch, tmp_path):
     links = download_fia_pdfs.load_known_urls()
 
     assert [link.url for link in links] == ["https://www.fia.com/2026.pdf"]
+
+
+def test_checked_in_sources_point_to_the_current_official_sporting_pdfs():
+    links = download_fia_pdfs.load_known_urls()
+    sporting = {link.year: link.url for link in links if link.doc_type == "sporting_regs"}
+
+    assert set(sporting) == {2023, 2024, 2025, 2026}
+    assert sporting[2023] == (
+        "https://www.fia.com/sites/default/files/"
+        "fia_2023_formula_1_sporting_regulations_-_issue_8_-_2023-12-06.pdf"
+    )
+    assert sporting[2024] == (
+        "https://www.fia.com/sites/default/files/"
+        "fia_2024_formula_1_sporting_regulations_-_issue_7_-_2024-07-31.pdf"
+    )
+    assert sporting[2025] == (
+        "https://www.fia.com/system/files/documents/"
+        "fia_2025_formula_1_sporting_regulations_-_issue_5_-_2025-04-30.pdf"
+    )
+    assert sporting[2026] == (
+        "https://www.fia.com/system/files/documents/"
+        "fia_2026_f1_regulations_-_section_b_sporting_-_iss_09_-_2026-10-01.pdf"
+    )
+    assert all(is_official_fia_url(url) for url in sporting.values())
+
+    root = Path(__file__).resolve().parents[1]
+    source_records = json.loads((root / "data/rag/fia_known_urls.json").read_text(encoding="utf-8"))
+    source_hashes = {
+        (record["doc_type"], record["year"]): record["sha256"] for record in source_records
+    }
+    manifest = json.loads((root / "data/rag/index_manifest.json").read_text(encoding="utf-8"))
+    assert len(source_hashes) == 4
+    assert all(
+        source_hashes[(document["doc_type"], document["year"])] == document["sha256"]
+        for document in manifest["documents"]
+    )
 
 
 def test_scraper_accepts_only_official_pdf_links(monkeypatch):

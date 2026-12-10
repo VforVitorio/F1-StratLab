@@ -3,24 +3,28 @@
     "url": "https://www.fia.com/system/files/documents/fia_2025_formula_1_sporting_regulations_-_issue_5_-_2025-04-30.pdf",
     "doc_type": "sporting_regs",
     "year": 2025,
-    "title": "FIA 2025 Formula 1 Sporting Regulations — Issue 5 — 2025-04-30"
+    "title": "FIA 2025 Formula 1 Sporting Regulations - Issue 5 - 2025-04-30",
+    "sha256": "525eef22a60f0755a4468281dd7c78c5ea5bd0eec38dc1b09cc31a0c0132854e"
   },
   {
-    "url": "https://www.fia.com/system/files/documents/fia_2024_formula_1_sporting_regulations_-_issue_7_-_2024-07-31.pdf",
+    "url": "https://www.fia.com/sites/default/files/fia_2024_formula_1_sporting_regulations_-_issue_7_-_2024-07-31.pdf",
     "doc_type": "sporting_regs",
     "year": 2024,
-    "title": "FIA 2024 Formula 1 Sporting Regulations — Issue 7 — 2024-07-31"
+    "title": "FIA 2024 Formula 1 Sporting Regulations - Issue 7 - 2024-07-31",
+    "sha256": "82f8048dcc2c86c26e8d69321f2700ea9b274346e28bade43815dea31a3993a3"
   },
   {
-    "url": "https://www.fia.com/system/files/documents/fia_2023_formula_1_sporting_regulations_-_issue_8_-_2023-12-06.pdf",
+    "url": "https://www.fia.com/sites/default/files/fia_2023_formula_1_sporting_regulations_-_issue_8_-_2023-12-06.pdf",
     "doc_type": "sporting_regs",
     "year": 2023,
-    "title": "FIA 2023 Formula 1 Sporting Regulations — Issue 8 — 2023-12-06"
+    "title": "FIA 2023 Formula 1 Sporting Regulations - Issue 8 - 2023-12-06",
+    "sha256": "5849b028377c970329a94c7a15bc813bfe81af42651901dd2a9bac8e6a63eed7"
   },
   {
-    "url": "https://www.fia.com/system/files/documents/fia_2026_f1_regulations_-_section_b_sporting_-_iss_08_-_2026-08-05_7.pdf",
+    "url": "https://www.fia.com/system/files/documents/fia_2026_f1_regulations_-_section_b_sporting_-_iss_09_-_2026-10-01.pdf",
     "doc_type": "sporting_regs",
     "year": 2026,
-    "title": "FIA 2026 F1 Regulations - Section B Sporting - Issue 08 - 2026-08-05"
+    "title": "FIA 2026 F1 Regulations - Section B Sporting - Issue 09 - 2026-10-01",
+    "sha256": "5e156f50f1ca529d43551f52e82f5f2872bdfbe088e96fab39b861f6b0704b85"
   }
 ]
