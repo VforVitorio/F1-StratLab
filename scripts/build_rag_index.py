@@ -4,7 +4,8 @@ One-shot ingestion script: PDF → chunks → embeddings → Qdrant.
 Run this script once to build (or incrementally update) the local Qdrant index
 from FIA regulation PDFs. Subsequent runs are idempotent: each chunk is hashed
 and skipped if it already exists in the collection, so adding a new PDF only
-indexes the new content without rebuilding from scratch.
+indexes the new content without rebuilding from scratch. Replacing or removing
+an indexed FIA edition requires ``--force-rebuild`` so stale chunks cannot remain.
 
 Usage:
     python scripts/build_rag_index.py
@@ -23,12 +24,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     import numpy as np
@@ -37,9 +40,11 @@ if TYPE_CHECKING:
 
 from src.rag.index_manifest import (
     CHUNKER_VERSION,
+    IndexManifestError,
     ManifestDocument,
     build_manifest,
     manifest_path,
+    read_manifest,
     sha256_file,
     write_manifest,
 )
@@ -100,6 +105,11 @@ class IndexConfig:
     def qdrant_path(self) -> Path:
         """On-disk Qdrant storage directory; created automatically if absent."""
         return self._repo_root / "data" / "rag" / "qdrant_local"
+
+    @property
+    def trusted_sources_path(self) -> Path:
+        """Versioned FIA URL and digest allowlist for indexed PDFs."""
+        return self._repo_root / "data" / "rag" / "fia_known_urls.json"
 
 
 CFG = IndexConfig()
@@ -257,6 +267,102 @@ def load_pdf_documents(docs_dir: Path) -> list[PDFDocument]:
             log.error("Failed to read %s: %s", pdf_path.name, exc)
 
     return documents
+
+
+def _validate_trusted_sources(documents: list[PDFDocument]) -> None:
+    """Reject local PDFs that do not match a reviewed official FIA source pin."""
+    try:
+        records = json.loads(CFG.trusted_sources_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Could not read FIA source pins: {CFG.trusted_sources_path}") from exc
+    if not isinstance(records, list):
+        raise RuntimeError(f"FIA source pins must be a JSON list: {CFG.trusted_sources_path}")
+
+    trusted_hashes: dict[tuple[str, int], str] = {}
+    for record in records:
+        if isinstance(record, dict) and "_comment" in record:
+            continue
+        if not isinstance(record, dict):
+            raise RuntimeError("Every FIA source pin must be a JSON object")
+        try:
+            doc_type = record["doc_type"]
+            year = record["year"]
+            url = record["url"]
+            expected_hash = record["sha256"].lower()
+            parsed_url = urlsplit(url)
+            port = parsed_url.port
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError("Every FIA source pin needs a URL, type, year, and SHA-256") from exc
+        if not isinstance(doc_type, str):
+            raise RuntimeError("FIA source document type must be a string")
+        if type(year) is not int:
+            raise RuntimeError("FIA source season must be an integer")
+
+        host = (parsed_url.hostname or "").lower().rstrip(".")
+        fia_host = host == "fia.com" or (host.endswith(".fia.com") and all(host.split(".")))
+        if (
+            parsed_url.scheme != "https"
+            or parsed_url.username is not None
+            or parsed_url.password is not None
+            or port not in (None, 443)
+            or not fia_host
+        ):
+            raise RuntimeError(f"FIA source pin is not an official HTTPS URL: {url}")
+        if len(expected_hash) != 64 or not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
+            raise RuntimeError(f"FIA source pin has an invalid SHA-256: {url}")
+
+        key = (doc_type, year)
+        if key in trusted_hashes:
+            raise RuntimeError(f"Duplicate FIA source pin for {doc_type} {year}")
+        trusted_hashes[key] = expected_hash
+
+    for document in documents:
+        key = (document.doc_type, document.year)
+        expected_hash = trusted_hashes.get(key)
+        if expected_hash is None:
+            raise ValueError(f"No reviewed FIA source pin exists for {document.path.name}")
+        actual_hash = sha256_file(document.path)
+        if actual_hash != expected_hash:
+            raise ValueError(f"{document.path.name} does not match its reviewed FIA source SHA-256")
+
+
+def _validate_index_source_versions(
+    documents: list[PDFDocument],
+    manifest_file: Path,
+    *,
+    force_rebuild: bool,
+    manifest_only: bool,
+) -> None:
+    """Prevent a new FIA edition from being mixed into an older collection."""
+    if force_rebuild or not manifest_file.exists():
+        return
+
+    try:
+        current = read_manifest(manifest_file)
+    except IndexManifestError as exc:
+        raise RuntimeError(
+            "Cannot safely update an index with an invalid manifest. "
+            "Rebuild it with --force-rebuild after verifying the source pins."
+        ) from exc
+
+    previous_sources = {
+        (document.doc_type, document.year): document.sha256 for document in current.documents
+    }
+    source_files = {
+        (document.doc_type, document.year): sha256_file(document.path) for document in documents
+    }
+    changed = {
+        key
+        for key in previous_sources.keys() & source_files.keys()
+        if previous_sources[key] != source_files[key]
+    }
+    removed = previous_sources.keys() - source_files.keys()
+    added = source_files.keys() - previous_sources.keys()
+    if changed or removed or (manifest_only and added):
+        raise RuntimeError(
+            "The FIA source edition set changed since this Qdrant index was built. "
+            "Use --force-rebuild to remove stale passages before indexing the new sources."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -886,8 +992,8 @@ def build_index(
                        if it does not exist.
         force_rebuild: When ``True``, deletes and recreates the collection before
                          indexing so all chunks are re-embedded from scratch. Use
-                         this when the embedding model changes or the chunking
-                         parameters are modified.
+                         this when an FIA source edition, embedding model, or
+                         chunking parameter changes.
         manifest_only: When ``True``, inspect the existing collection and PDFs and
                        write ``data/rag/index_manifest.json`` without loading the
                        embedding model or changing Qdrant points.
@@ -899,15 +1005,38 @@ def build_index(
         log.error("No PDFs found in %s — add regulation PDFs and retry", docs_dir)
         sys.exit(1)
 
+    if manifest_only and force_rebuild:
+        raise ValueError("--manifest-only cannot be combined with --force-rebuild")
+
+    documents = load_pdf_documents(docs_dir)
+    if not documents:
+        log.error("No valid PDFs loaded — check naming convention")
+        sys.exit(1)
+    _validate_trusted_sources(documents)
+
+    manifest_file = manifest_path(qdrant_path.parent)
+    _validate_index_source_versions(
+        documents,
+        manifest_file,
+        force_rebuild=force_rebuild,
+        manifest_only=manifest_only,
+    )
+    if (
+        not force_rebuild
+        and not manifest_file.exists()
+        and qdrant_path.exists()
+        and any(path.name != ".gitkeep" for path in qdrant_path.iterdir())
+    ):
+        raise RuntimeError(
+            "Existing Qdrant data has no source manifest. "
+            "Use --force-rebuild after verifying the FIA source pins."
+        )
+
     qdrant_path.mkdir(parents=True, exist_ok=True)
     from qdrant_client import QdrantClient
 
     client = QdrantClient(path=str(qdrant_path))
-    manifest_file = manifest_path(qdrant_path.parent)
     existing_collections = {item.name for item in client.get_collections().collections}
-
-    if manifest_only and force_rebuild:
-        raise ValueError("--manifest-only cannot be combined with --force-rebuild")
 
     if force_rebuild:
         manifest_file.unlink(missing_ok=True)
@@ -922,11 +1051,6 @@ def build_index(
             )
     else:
         ensure_collection(client, CFG.collection_name, CFG.embedding_dim)
-
-    documents = load_pdf_documents(docs_dir)
-    if not documents:
-        log.error("No valid PDFs loaded — check naming convention")
-        sys.exit(1)
 
     if manifest_only:
         write_index_manifest(client, documents, qdrant_path)
