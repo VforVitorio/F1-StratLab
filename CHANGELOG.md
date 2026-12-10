@@ -11,6 +11,13 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.10](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.9...v2.7.10) (2026-12-10)
+
+
+### Bug Fixes
+
+* **security:** harden untrusted evidence boundaries ([#1419](https://github.com/VforVitorio/F1-StratLab/issues/1419)) ([1e12c79](https://github.com/VforVitorio/F1-StratLab/commit/1e12c79fd3bd0d3b67f98be1c504b9d778829d77))
+
 ## [2.7.9](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.8...v2.7.9) (2026-12-08)
 
 
