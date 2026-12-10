@@ -11,15 +11,14 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import InjectedToolCallId, tool
 
-from tests.conftest import skip_no_tire_models
-
-_OVERTAKE_MODEL = (
-    Path(__file__).resolve().parents[2]
-    / "data"
-    / "models"
-    / "overtake_probability"
-    / "lgbm_overtake_v1.pkl"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_TIRE_ROUTING_CONFIG = _REPO_ROOT / "data" / "models" / "tire_degradation" / "routing_config.json"
+skip_no_tire_models = pytest.mark.skipif(
+    not _TIRE_ROUTING_CONFIG.is_file(),
+    reason="tire models not present (CI runner without model weights)",
 )
+
+_OVERTAKE_MODEL = _REPO_ROOT / "data" / "models" / "overtake_probability" / "lgbm_overtake_v1.pkl"
 skip_no_overtake_model = pytest.mark.skipif(
     not _OVERTAKE_MODEL.is_file(),
     reason="overtake model not present (CI runner without model weights)",
