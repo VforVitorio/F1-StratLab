@@ -1,6 +1,7 @@
 """Exercise the local ReAct agent paths with an offline chat model."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated
 
@@ -9,6 +10,19 @@ import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import InjectedToolCallId, tool
+from tests.conftest import skip_no_tire_models
+
+_OVERTAKE_MODEL = (
+    Path(__file__).resolve().parents[2]
+    / "data"
+    / "models"
+    / "overtake_probability"
+    / "lgbm_overtake_v1.pkl"
+)
+skip_no_overtake_model = pytest.mark.skipif(
+    not _OVERTAKE_MODEL.is_file(),
+    reason="overtake model not present (CI runner without model weights)",
+)
 
 
 class OfflineModel(FakeMessagesListChatModel):
@@ -22,7 +36,14 @@ class OfflineModel(FakeMessagesListChatModel):
         return super()._generate(messages, *args, **kwargs)
 
 
-@pytest.mark.parametrize("agent_id", ["N26", "N27", "N28"])
+@pytest.mark.parametrize(
+    "agent_id",
+    [
+        pytest.param("N26", marks=skip_no_tire_models),
+        pytest.param("N27", marks=skip_no_overtake_model),
+        "N28",
+    ],
+)
 def test_react_preserves_evidence_roles_and_reads_only_successful_tool_results(
     agent_id, monkeypatch
 ):
@@ -113,7 +134,14 @@ def test_react_preserves_evidence_roles_and_reads_only_successful_tool_results(
         assert result.overtake_prob is None
 
 
-@pytest.mark.parametrize("agent_id", ["N26", "N27", "N28"])
+@pytest.mark.parametrize(
+    "agent_id",
+    [
+        pytest.param("N26", marks=skip_no_tire_models),
+        pytest.param("N27", marks=skip_no_overtake_model),
+        "N28",
+    ],
+)
 def test_tool_refusal_does_not_repeat_unbounded_driver_labels(agent_id):
     label = 'Timing "label"\nsecond line'
     if agent_id == "N26":
