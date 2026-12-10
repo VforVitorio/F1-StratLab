@@ -17,9 +17,10 @@ Incremental indexing now compares the source set and hashes in the existing mani
 - Root full suite: 1,786 passed, 227 existing deprecation warnings, 196.49 seconds on Python 3.11.
 - Root RAG, agent, engine, FIA source, and tracked-data tests: 463 passed on Python 3.12.
 - Ruff lint passed. Ruff format passed on the changed Python files. Mypy passed for four files under `src/rag/`.
+- Telemetry PR #245 merged to its `main` at `c0e9bea`. Post-merge CI, webapp CI, CodeQL, OSV-Scanner, and Gitleaks passed. An advisory review status remained in progress; the independent adversarial report is in `adversarial-review.md`.
 - Telemetry backend suite: 253 passed.
 - Telemetry web suite: 203 passed across 28 files. TypeScript production build passed. Oxlint exited successfully with existing warnings. Prettier passed on the changed chat API files.
-- The independent [Astra adversarial review](adversarial-review.md) confirmed the repaired N26/N27/N28 and DecisionMemory boundaries, the FIA source admission gate, Telemetry role preservation, and tested prompt paths. No deterministic blocking finding remains.
+- The independent [adversarial review](adversarial-review.md) confirmed the repaired N26/N27/N28 and DecisionMemory boundaries, the FIA source admission gate, Telemetry role preservation, and tested prompt paths. No deterministic blocking finding remains.
 
 ## Local model probes
 

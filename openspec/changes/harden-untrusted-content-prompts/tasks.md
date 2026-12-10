@@ -16,7 +16,7 @@
 
 - [x] 3.1 Apply the untrusted-content policy to direct `/message` and `/stream` prompts as well as the existing tool-summary prompt; verify API message-construction tests cover all three entry points.
 - [x] 3.2 Preserve tool-result provenance in report history and history compression; do not promote derived untrusted summaries to system instructions, and ensure truncation leaves a valid structured payload. Verify report, serialization, and over-limit history tests.
-- [ ] 3.3 Run the Telemetry chatbot test suite against the actual submodule checkout and prepare its own reviewed PR if code changes are required; verify the root submodule pointer refers to that merged commit.
+- [x] 3.3 Run the Telemetry chatbot test suite against the actual submodule checkout and prepare its own reviewed PR if code changes are required; verify the root submodule pointer refers to that merged commit. PR #245 is merged at `c0e9bea` and the root submodule worktree now points there.
 
 ## 4. Verify the adversarial path
 
