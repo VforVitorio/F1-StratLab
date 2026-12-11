@@ -11,6 +11,23 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.11](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.10...v2.7.11) (2026-12-11)
+
+
+### Bug Fixes
+
+* **security:** eliminate root orjson advisories ([b2acc93](https://github.com/VforVitorio/F1-StratLab/commit/b2acc93e92a9ba8513812a3834b00ef9dd474cd1))
+* **security:** keep Compose services local by default ([3fc04fb](https://github.com/VforVitorio/F1-StratLab/commit/3fc04fbb49906286ffae78f316e2990080c9a93f))
+* **security:** keep Compose services local by default ([8f75748](https://github.com/VforVitorio/F1-StratLab/commit/8f75748032c65cf8fcbdaf8d360f9ee1860e3823))
+* **security:** remove vulnerable orjson from root lock ([8898084](https://github.com/VforVitorio/F1-StratLab/commit/889808480162e237616727542560d46965632602))
+
+
+### Documentation
+
+* **openspec:** record root dependency merge ([987c3ee](https://github.com/VforVitorio/F1-StratLab/commit/987c3ee5e330ead12262bbaaf40403c0aad88d2b))
+* **openspec:** record root dependency PR merged ([9cbd7ab](https://github.com/VforVitorio/F1-StratLab/commit/9cbd7ab3c560c111657ce562002bd20637895c21))
+* **openspec:** track root orjson verification ([ebf9ecc](https://github.com/VforVitorio/F1-StratLab/commit/ebf9ecc135efb9541e0889220cc0e5301144e27c))
+
 ## [2.7.10](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.9...v2.7.10) (2026-12-10)
 
 
