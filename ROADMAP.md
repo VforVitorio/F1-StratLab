@@ -635,7 +635,7 @@ Code freeze of the TFG software. Consolidates the interfaces closed in v0.12.0 (
 
 ## Next core releases (planned milestones)
 
-**Current release:** [v2.7.7](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.7), published 2026-12-01. Linux source installs use CPU Torch/Torchvision and `xgboost-cpu==3.2.0`; CI verifies the `uv tool install` path.
+**Current release:** [v2.7.11](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.11), published 2026-12-11. The root dependency lock no longer includes vulnerable `orjson`, and Compose services bind to loopback by default.
 
 Core milestones after the current release, in order. Versions are targets, not commitments: directions, not deadlines. Tracked as GitHub milestones on the repo.
 
@@ -715,5 +715,5 @@ These map to the eight future-work lines in the thesis ([`documents/thesis/`](do
 
 ---
 
-**Last Updated:** December 5, 2026
-**Version:** 1.17 (records v2.7.7, the pre-TFM maintenance gate, and deferred issue scope)
+**Last Updated:** December 11, 2026
+**Version:** 1.18 (records v2.7.11, the pre-TFM maintenance gate, and deferred issue scope)

@@ -505,6 +505,19 @@
   </div>
 </li>
 
+<li class="rl-item">
+  <div class="rl-dot done"></div>
+  <div class="rl-card">
+    <div class="rl-header">
+      <span class="rl-version"><span class="sr-only">Version: </span>v2.7.11</span>
+      <span class="rl-date"><span class="sr-only">Date: </span>2026-12-11</span>
+      <span class="rl-badge done-badge"><span class="sr-only">Status: </span>Shipped</span>
+    </div>
+    <p class="rl-title">Security fixes and dependency updates</p>
+    <p class="rl-summary">The root dependency lock no longer includes vulnerable <code>orjson</code>. Compose services bind to loopback by default. The <a href="https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.11" target="_blank" rel="noopener noreferrer">release notes</a> list the fixes.</p>
+  </div>
+</li>
+
 </ul>
 
 <p class="rl-section-label">Planned milestones</p>
