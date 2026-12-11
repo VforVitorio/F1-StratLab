@@ -11,6 +11,15 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.12](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.11...v2.7.12) (2026-12-11)
+
+
+### Documentation
+
+* **openspec:** mark security remediation complete ([f26be43](https://github.com/VforVitorio/F1-StratLab/commit/f26be4383da6db7dc483aaa5c027344335e3f262))
+* **openspec:** record security rollout completion ([1f9e4ba](https://github.com/VforVitorio/F1-StratLab/commit/1f9e4ba88c5eeca083df5599222b98d8ac6da618))
+* promote completed security tracking to main ([0447cf9](https://github.com/VforVitorio/F1-StratLab/commit/0447cf9c169717da6ad77c24b1b1a1b0add913bc))
+
 ## [2.7.11](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.10...v2.7.11) (2026-12-11)
 
 
