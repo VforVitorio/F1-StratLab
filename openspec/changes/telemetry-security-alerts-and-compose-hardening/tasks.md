@@ -35,8 +35,8 @@
 - [x] 4.3 Reconcile the filelock advisory version-range conflict against its upstream advisory and package history before updating or dismissing the affected alerts.
 - [x] 4.4 Run the full Telemetry Python suite on supported Python 3.11 and 3.12 environments, plus Windows CUDA dependency resolution and Linux CPU Docker installation; verify every OSV alert is fixed or individually documented as not affected.
 - [x] 4.5 Raise the root LangGraph SDK and LangSmith minimums to compatible releases that use `meteorjson`, regenerate `uv.lock`, and verify the root dependency tree contains no `orjson` distribution.
-- [x] 4.6 In a clean root environment, run dependency consistency checks and exercise the real LangGraph SSE and LangSmith JSON paths with adversarial payloads; confirm they preserve the expected values without calling a model provider.
-- [ ] 4.7 Run the full root suite on Python 3.11 and verify a local no-LLM `f1-sim` lap; require fresh Python 3.12 CI and a clean root OSV/CodeQL scan with zero open root Code Scanning alerts after promotion.
+- [x] 4.6 In a clean root environment, run dependency checks, record only the existing `experta`/`frozendict` and Arcade/Pillow overrides, and exercise the real LangGraph SSE and LangSmith JSON paths with adversarial payloads without calling a model provider.
+- [ ] 4.7 Run the full root suite on Python 3.11 and verify a local no-LLM `f1-sim` lap; confirm the fresh Python 3.12 CI install and suite pass.
 
 ## 5. Resolve webapp OSV dependencies
 
@@ -55,6 +55,8 @@
 - [x] 7.1 Update the root submodule pointer to the verified Telemetry `main` commit, add the Compose changes and this OpenSpec change, and run root CI plus actual Compose/browser verification.
 - [x] 7.2 Open the root PR to `dev`, pass its required CI and template checks, and merge it to `dev`.
 - [ ] 7.3 Promote `dev` to root `main` with the required promotion template and green CI; verify the root submodule pointer and Compose behavior on the merged commit.
+- [ ] 7.4 Open and merge the root `orjson` dependency remediation PR to `dev` after its CI and `pr-template-dev` checks pass.
+- [ ] 7.5 Promote the root `orjson` dependency remediation to `main` with the promotion template; confirm OSV/CodeQL pass and root Code Scanning has zero open alerts.
 
 ## 8. Reconcile security tracking
 
