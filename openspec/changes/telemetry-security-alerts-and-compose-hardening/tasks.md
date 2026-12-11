@@ -36,7 +36,7 @@
 - [x] 4.4 Run the full Telemetry Python suite on supported Python 3.11 and 3.12 environments, plus Windows CUDA dependency resolution and Linux CPU Docker installation; verify every OSV alert is fixed or individually documented as not affected.
 - [x] 4.5 Raise the root LangGraph SDK and LangSmith minimums to compatible releases that use `meteorjson`, regenerate `uv.lock`, and verify the root dependency tree contains no `orjson` distribution.
 - [x] 4.6 In a clean root environment, run dependency checks, record only the existing `experta`/`frozendict` and Arcade/Pillow overrides, and exercise the real LangGraph SSE and LangSmith JSON paths with adversarial payloads without calling a model provider.
-- [ ] 4.7 Run the full root suite on Python 3.11 and verify a local no-LLM `f1-sim` lap; confirm the fresh Python 3.12 CI install and suite pass.
+- [x] 4.7 Run the full root suite on Python 3.11 and verify a local no-LLM `f1-sim` lap; confirm the fresh Python 3.12 CI install and suite pass.
 
 ## 5. Resolve webapp OSV dependencies
 
@@ -54,12 +54,12 @@
 
 - [x] 7.1 Update the root submodule pointer to the verified Telemetry `main` commit, add the Compose changes and this OpenSpec change, and run root CI plus actual Compose/browser verification.
 - [x] 7.2 Open the root PR to `dev`, pass its required CI and template checks, and merge it to `dev`.
-- [ ] 7.3 Promote `dev` to root `main` with the required promotion template and green CI; verify the root submodule pointer and Compose behavior on the merged commit.
+- [x] 7.3 Promote `dev` to root `main` with the required promotion template and green CI; verify the root submodule pointer and Compose behavior on the merged commit.
 - [x] 7.4 Open and merge the root `orjson` dependency remediation PR to `dev` after its CI and `pr-template-dev` checks pass.
-- [ ] 7.5 Promote the root `orjson` dependency remediation to `main` with the promotion template; confirm OSV/CodeQL pass and root Code Scanning has zero open alerts.
+- [x] 7.5 Promote the root `orjson` dependency remediation to `main` with the promotion template; confirm OSV/CodeQL pass and root Code Scanning has zero open alerts.
 
 ## 8. Reconcile security tracking
 
-- [ ] 8.1 Update issue #228 to mark provider configuration, MCP audit middleware, scanner installation, and the E4 exception audit as completed; retain only verified residual logging or dependency work, then close it after its acceptance evidence is on root `main`.
-- [ ] 8.2 Close the reopened #224 regression only after the Compose boundary is verified on root `main`; update its Project item and close the security epic/milestone only if all remaining children are complete.
-- [ ] 8.3 Set completed Project #2 items to Done and verify the resulting epic and milestone state from GitHub.
+- [x] 8.1 Update issue #228 to mark provider configuration, MCP audit middleware, scanner installation, and the E4 exception audit as completed; retain only verified residual logging or dependency work, then close it after its acceptance evidence is on root `main`.
+- [x] 8.2 Close the reopened #224 regression only after the Compose boundary is verified on root `main`; update its Project item and close the security epic/milestone only if all remaining children are complete.
+- [x] 8.3 Set completed Project #2 items to Done and verify the resulting epic and milestone state from GitHub.
