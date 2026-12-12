@@ -18,7 +18,7 @@
 - [x] 3.1 Run the focused CLI regression tests and relevant f1-strat launcher tests; verify supported and rejected argument paths.
 - [x] 3.2 Run one real 2025 f1-sim lap with --no-llm, --no-first-run, and cached local data/model assets; verify a real strategy recommendation is produced without LLM API calls or an automatic data download.
 - [x] 3.3 Run the relevant historical telemetry and replay checks for an available non-2025 season; verify those paths remain available and run_lap has no product-CLI season guard.
-- [ ] 3.4 Run the full required CI checks on the PR integration result and verify the OpenSpec change validates.
+- [x] 3.4 Run the full required CI checks on the PR integration result and verify the OpenSpec change validates.
 
 ## 4. Independent final review
 
