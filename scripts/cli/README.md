@@ -1,16 +1,36 @@
-# scripts/cli — Interactive CLI launcher
+# Strategy CLI
 
-Interactive arrow-key wrapper around `scripts/f1_sim.py`, which validates the
-arguments before delegating to `scripts/run_simulation_cli.py`. Driver and rival
-menus use participants from the selected race's
-`data/raw/<year>/<gp>/laps.parquet`; team and lap limits come from those same
-rows. No simulation logic lives here.
+`f1-strat` launches the `scripts/f1_sim.py` wrapper. Both `f1-strat` and
+`f1-sim` reach the original runner (PMV) in `scripts/run_simulation_cli.py`.
+The wizard reads participants, teams and lap limits from
+`data/raw/<year>/<gp>/laps.parquet`.
 
 ## How to run
 
 ```
 python scripts/f1_cli.py
 ```
+
+## Opt-in simulation
+
+[`simulate.py`](simulate.py) coordinates the opt-in simulation under
+`scripts/cli`. Run this command from the repository root with local Melbourne
+2025 data and model files already in place. It skips first-run downloads and
+real radio processing.
+
+```bash
+python -m scripts.cli.simulate Melbourne NOR McLaren --year 2025 --laps 5-7 --interval 0 --no-llm --no-first-run --no-real-radios --raw-dir data/raw/2025 --featured data/processed/laps_featured_2025.parquet
+```
+
+## State lifetime
+
+Each `run_cli` call creates a new replay, radio and race-control session,
+decision memory, summary, and Live renderer. Those objects are discarded when
+the call returns, so a second call starts with a fresh race and decision
+history. Process-level model clients are outside this per-run state contract.
+A warm session in #237 must keep one provider for the process lifetime or
+rebuild cached clients before switching providers. The two-run state regression
+is in [`test_simulate.py`](../../tests/cli/test_simulate.py).
 
 ## Modes
 

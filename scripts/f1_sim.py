@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -69,7 +70,16 @@ def _resolve_data_paths(args: argparse.Namespace) -> tuple[Path, Path]:
     if env_file.is_file():
         from dotenv import load_dotenv
 
-        load_dotenv(env_file)
+        provider_key = "F1_LLM_PROVIDER"
+        previous_provider = os.environ.get(provider_key)
+        try:
+            load_dotenv(env_file)
+        finally:
+            if args.no_llm:
+                if previous_provider is None:
+                    os.environ.pop(provider_key, None)
+                else:
+                    os.environ[provider_key] = previous_provider
 
     if args.raw_dir and args.featured:
         return Path(args.raw_dir), Path(args.featured)
@@ -183,10 +193,10 @@ def _runner_arguments(args: argparse.Namespace) -> list[str]:
     return result
 
 
-def main() -> None:
-    """Validate strategy CLI inputs before delegating to the PMV runner."""
+def _build_parser(prog: str) -> argparse.ArgumentParser:
+    """Define the argument surface shared by both simulation paths."""
     parser = argparse.ArgumentParser(
-        prog="f1-sim",
+        prog=prog,
         description="F1 StratLab headless CLI simulation demo",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
@@ -298,7 +308,18 @@ def main() -> None:
         action="version",
         version=f"%(prog)s {package_version()}",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def parse_and_validate(
+    argv: list[str] | None = None, *, prog: str = "f1-sim"
+) -> argparse.Namespace:
+    """Return checked data paths, canonical race selections and inclusive lap bounds.
+
+    The parser handles help, version and argument errors before either runner is loaded.
+    """
+    parser = _build_parser(prog)
+    args = parser.parse_args(argv)
 
     if args.year != _SUPPORTED_STRATEGY_YEAR:
         parser.error(
@@ -351,6 +372,13 @@ def main() -> None:
     _verify_featured_season(featured, parser)
     args.raw_dir = str(raw_dir)
     args.featured = str(featured)
+    args.lap_range = lap_range
+    return args
+
+
+def main() -> None:
+    """Validate strategy CLI inputs before delegating to the PMV runner."""
+    args = parse_and_validate()
     from scripts.run_simulation_cli import main as simulation_main
 
     sys.argv = [sys.argv[0], *_runner_arguments(args)]
