@@ -90,11 +90,17 @@ The source-only `dev` dependency group retains Experta for archived rule-engine 
 
 `uv sync --all-extras` does not cover one notebook. `N19_sentiment_vader.ipynb` is the VADER sentiment baseline that RoBERTa replaced, so nothing on the three surfaces reaches it, and nltk was dropped from the dependencies rather than waived against an advisory with no patched release (#1176). That notebook runs with `uv run --with nltk jupyter lab`.
 
-Run the simulation against a saved race:
+Use the public `f1-sim` command to run strategy inference against a saved race:
 
 ```bash
 uv run f1-sim Sakhir NOR McLaren --no-llm
 ```
+
+`f1-sim` and `f1-strat` support strategy recommendations for the 2025 season only.
+The same limit applies with `--no-llm` because the predictive models still run.
+Telemetry queries and replay without strategy can still use other seasons when
+data is available. Custom `--raw-dir` and `--featured` paths must also identify
+the 2025 season.
 
 Drop `--no-llm` once an LLM provider is configured. Without `--provider`, `f1-sim` reads `F1_LLM_PROVIDER` from a repo-root `.env` and falls back to LM Studio at `http://localhost:1234/v1`; `--provider openai` selects OpenAI, which needs `OPENAI_API_KEY`.
 

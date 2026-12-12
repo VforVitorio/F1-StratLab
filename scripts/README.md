@@ -1,15 +1,13 @@
 # scripts: Top-level CLI tools
 
-Headless command-line tools for F1 StratLab. Each script is
-self-contained: it imports from `src/`, walks up to the repo root, and is
-runnable directly with `python scripts/<name>.py` from any working
-directory.
+Command-line tools for F1 StratLab.
 
-The interactive launcher (`f1_cli.py`) and the headless simulator
-(`run_simulation_cli.py`) are the two entry points the end user sees most
-of the time. Everything else is one-shot infrastructure that you run once
-per machine (data + RAG index + radio corpus build) or once per release
-(corpus upload).
+Use `f1-strat` for the interactive wizard and `f1-sim` for scripted strategy
+runs. Both commands support strategy recommendations for the 2025 season only.
+The same limit applies with `--no-llm` because the predictive models still run.
+Telemetry queries and replay without strategy can use other seasons when data
+is available. Custom `--raw-dir` and `--featured` paths must also identify the
+2025 season.
 
 ---
 
@@ -17,8 +15,9 @@ per machine (data + RAG index + radio corpus build) or once per release
 
 | Script | When to run | What it does |
 |---|---|---|
-| [`f1_cli.py`](f1_cli.py) | Every day, interactive demo path | Arrow-key wizard around `run_simulation_cli.py`. Walks race / driver / laps / provider selection and shells out to the headless runner. UI logic lives in [`scripts/cli/`](cli/README.md) |
-| [`run_simulation_cli.py`](run_simulation_cli.py) | Every day, headless / scripted runs | Lap-by-lap multi-agent simulator. Loads the race parquet, builds the runner, ticks the orchestrator per lap, and renders a Rich Live inference panel. Auto-fetches the radio corpus for the requested GP via `ensure_radio_corpus`. Flags: `--no-llm`, `--provider {openai,lmstudio}`, `--no-real-radios`, `--whisper-model NAME`, `--radio-every N`, `--laps N-M` |
+| [`f1_cli.py`](f1_cli.py) | Every day, interactive demo path | Arrow-key wizard behind `f1-strat`. Walks through race, driver, lap and provider selection, then launches `f1_sim.py`. UI logic lives in [`scripts/cli/`](cli/README.md) |
+| [`f1_sim.py`](f1_sim.py) | Headless or scripted strategy runs | Public `f1-sim` entry point. Validates the season and inputs before delegating to the low-level runner. See `f1-sim --help` for supported options |
+| [`run_simulation_cli.py`](run_simulation_cli.py) | Internal implementation | Protected runner from the original TFG prototype. Runs the strategy simulation lap by lap and renders the live inference panel |
 | [`debug_agent.py`](debug_agent.py) | When one agent is misbehaving | Single-agent debug harness. Builds a minimal `lap_state` from CLI args and calls one of pace / tire / situation / pit / radio / rag / orchestrator in isolation. Prints the full output dataclass |
 | [`download_data.py`](download_data.py) | Once per machine | Pulls a curated subset of the dataset (~7-8 GB) from `VforVitorio/f1-strategy-dataset` on HuggingFace Hub via `src/f1_strat_manager/data_cache.py`, which selects only the load-bearing models and race data needed for simulation. Can be skipped if `f1-sim` runs first, the lazy bootstrap covers the same ground per-race |
 | [`download_fia_pdfs.py`](download_fia_pdfs.py) | Once per RAG rebuild | Scrapes and downloads FIA Sporting and Technical Regulation PDFs (2023-2025) into `data/rag/documents/`. Falls back to a hard-coded URL list when scraping fails |
@@ -34,8 +33,8 @@ per machine (data + RAG index + radio corpus build) or once per release
 ### [`cli/`](cli/README.md), interactive launcher package
 
 UI layer for `f1_cli.py`. Contains the arrow-key picker primitives, the
-Rich theme, and the subprocess runner that builds the argv for
-`run_simulation_cli.py`. Pure UX, no simulation logic. See
+Rich theme, and the subprocess runner that builds the arguments for
+`f1_sim.py`. See
 [`scripts/cli/README.md`](cli/README.md) for the full module map.
 
 ---
@@ -63,7 +62,7 @@ python scripts/f1_cli.py
 **Daily simulation run (scripted, no menu):**
 
 ```bash
-python scripts/run_simulation_cli.py Sakhir HAM Mercedes --provider openai --laps 1-15
+f1-sim Sakhir NOR McLaren --year 2025 --provider openai --laps 1-15
 ```
 
 **Debug a single agent in isolation:**
