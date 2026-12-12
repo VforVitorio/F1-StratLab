@@ -11,6 +11,25 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.12](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.11...v2.7.12) (2026-12-12)
+
+
+### Bug Fixes
+
+* **cli:** validate strategy input seasons ([1eeae53](https://github.com/VforVitorio/F1-StratLab/commit/1eeae5334bc842526d6403f12d3bb9c023fccad1))
+* **cli:** validate strategy input seasons ([1d94eb1](https://github.com/VforVitorio/F1-StratLab/commit/1d94eb10e9ff8ef051f7479ae914ac8456e2eb75))
+
+
+### Documentation
+
+* **openspec:** archive the strategy CLI season contract ([4628e78](https://github.com/VforVitorio/F1-StratLab/commit/4628e781b34fc70a252cca803674cd1da2303eeb))
+* **openspec:** mark security remediation complete ([f26be43](https://github.com/VforVitorio/F1-StratLab/commit/f26be4383da6db7dc483aaa5c027344335e3f262))
+* **openspec:** record security rollout completion ([1f9e4ba](https://github.com/VforVitorio/F1-StratLab/commit/1f9e4ba88c5eeca083df5599222b98d8ac6da618))
+* promote completed security tracking to main ([0447cf9](https://github.com/VforVitorio/F1-StratLab/commit/0447cf9c169717da6ad77c24b1b1a1b0add913bc))
+* promote v2.7.11 roadmap update ([8014694](https://github.com/VforVitorio/F1-StratLab/commit/8014694c7181cec8d507f7f60121e13d6e6344d0))
+* **roadmap:** sync v2.7.11 release ([9d35369](https://github.com/VforVitorio/F1-StratLab/commit/9d35369a9f68353df5cd46d8a1370b0e405d4bf4))
+* **roadmap:** sync v2.7.11 release ([1770df2](https://github.com/VforVitorio/F1-StratLab/commit/1770df20cfa76b069c6782847a8648f7f0d29984))
+
 ## [2.7.11](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.10...v2.7.11) (2026-12-11)
 
 
