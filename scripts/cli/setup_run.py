@@ -1,0 +1,140 @@
+"""Select the inference profile and scope terminal changes for one CLI run."""
+
+import io
+import os
+import sys
+import threading
+import warnings
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, TextIO
+
+from dotenv import load_dotenv
+
+_PROVIDER = "F1_LLM_PROVIDER"
+_DEFAULT_PROVIDER = "lmstudio"
+_DOTENV_PATH = Path(__file__).resolve().parents[2] / ".env"
+
+
+@dataclass(frozen=True)
+class RunMode:
+    """Carry the effective provider to the header and the profile to inference."""
+
+    provider: str | None
+
+    @property
+    def profile(self) -> Literal["rich", "no-llm"]:
+        """Return the shared inference engine's profile."""
+        return "no-llm" if self.provider is None else "rich"
+
+    @property
+    def label(self) -> str:
+        """Return the mode shown in the CLI header."""
+        return "no-LLM" if self.provider is None else f"LLM · {self.provider}"
+
+
+def _restore_env(key: str, previous: str | None) -> None:
+    if previous is None:
+        os.environ.pop(key, None)
+    else:
+        os.environ[key] = previous
+
+
+def _set_utf8(stream: TextIO, cleanup: ExitStack) -> None:
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is None:
+        return
+    encoding, errors = stream.encoding, stream.errors
+    try:
+        reconfigure(encoding="utf-8", errors="replace")
+    except (OSError, ValueError):
+        return  # Some IDE and test capture streams cannot be reconfigured.
+    cleanup.callback(reconfigure, encoding=encoding, errors=errors)
+
+
+@contextmanager
+def setup_run(
+    *,
+    no_llm: bool,
+    provider: str | None = None,
+    dotenv_path: Path = _DOTENV_PATH,
+) -> Iterator[RunMode]:
+    """Resolve the mode before importing agents and keep it active for the whole run.
+
+    Enter after validation. The CLI owns the process environment and streams
+    while this context is active, so invocations must be sequential.
+    """
+    previous_hook = threading.excepthook
+
+    def filter_reader_error(args: threading.ExceptHookArgs) -> None:
+        traceback = args.exc_traceback
+        while args.exc_type is UnicodeDecodeError and traceback is not None:
+            if traceback.tb_frame.f_code.co_name == "_readerthread":
+                return
+            traceback = traceback.tb_next
+        previous_hook(args)
+
+    with ExitStack() as cleanup:
+        cleanup.callback(setattr, threading, "excepthook", previous_hook)
+        threading.excepthook = filter_reader_error
+        _set_utf8(sys.stdout, cleanup)
+        _set_utf8(sys.stderr, cleanup)
+
+        if no_llm:
+            yield RunMode(provider=None)
+            return
+
+        cleanup.callback(_restore_env, _PROVIDER, os.environ.get(_PROVIDER))
+        load_dotenv(dotenv_path, override=False)
+        if provider is not None:
+            os.environ[_PROVIDER] = provider
+        yield RunMode(provider=os.environ.get(_PROVIDER, _DEFAULT_PROVIDER))
+
+
+@contextmanager
+def quiet_startup() -> Iterator[None]:
+    """Suppress Python and native startup output for a bounded operation."""
+    with ExitStack() as cleanup:
+        cleanup.callback(_restore_env, "TQDM_DISABLE", os.environ.get("TQDM_DISABLE"))
+        os.environ["TQDM_DISABLE"] = "1"
+        devnull = cleanup.enter_context(open(os.devnull, "wb"))
+        for fd in (1, 2):
+            saved_fd = os.dup(fd)
+            cleanup.callback(os.close, saved_fd)
+            cleanup.callback(os.dup2, saved_fd, fd)
+            os.dup2(devnull.fileno(), fd)
+        cleanup.enter_context(redirect_stdout(io.StringIO()))
+        cleanup.enter_context(redirect_stderr(io.StringIO()))
+        cleanup.enter_context(warnings.catch_warnings())
+        warnings.simplefilter("ignore")
+        yield
+
+
+def _warm_agents(mode: RunMode) -> None:
+    from src.agents.pace_agent import _get_default_pace_agent
+    from src.agents.radio_agent import CFG
+
+    _get_default_pace_agent()
+    _ = CFG.pipeline  # Accessing the property loads the radio checkpoints.
+    if mode.profile == "no-llm":
+        return
+
+    from src.agents.pit_strategy_agent import _get_default_pit_agent
+    from src.agents.race_situation_agent import _get_default_situation_agent
+    from src.agents.tire_agent import _get_default_tire_agent
+
+    _get_default_situation_agent()
+    _get_default_pit_agent()
+    _get_default_tire_agent()
+
+
+def prewarm_agents(mode: RunMode) -> None:
+    """Warm the shared models for this profile after radio setup."""
+    with quiet_startup():
+        try:
+            _warm_agents(mode)
+        except Exception:
+            # Match the PMV's best-effort warmup. Inference reports actual failures.
+            return
