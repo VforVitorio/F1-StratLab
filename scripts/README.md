@@ -3,7 +3,9 @@
 Command-line tools for F1 StratLab.
 
 Use `f1-strat` for the interactive wizard and `f1-sim` for scripted strategy
-runs. Both commands support strategy recommendations for the 2025 season only.
+runs. The wizard launches the `f1-sim` wrapper, which delegates to the original
+runner (PMV) in `scripts/run_simulation_cli.py`. Both commands support strategy
+recommendations for the 2025 season only.
 The same limit applies with `--no-llm` because the predictive models still run.
 Telemetry queries and replay without strategy can use other seasons when data
 is available. Custom `--raw-dir` and `--featured` paths must also identify the
@@ -30,12 +32,12 @@ is available. Custom `--raw-dir` and `--featured` paths must also identify the
 
 ## Subdirectories
 
-### [`cli/`](cli/README.md), interactive launcher package
+### Strategy CLI
 
-UI layer for `f1_cli.py`. Contains the arrow-key picker primitives, the
-Rich theme, and the subprocess runner that builds the arguments for
-`f1_sim.py`. See
-[`scripts/cli/README.md`](cli/README.md) for the full module map.
+`cli/` contains the wizard and the separate simulation runner. The opt-in
+invocation is `python -m scripts.cli.simulate` from the repository root.
+The [CLI guide](cli/README.md#opt-in-simulation) has an example with local data
+and `--no-llm`.
 
 ---
 
