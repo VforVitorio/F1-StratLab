@@ -30,12 +30,14 @@ Output columns
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _SCRIPT_DIR.parent
+_SUPPORTED_STRATEGY_YEAR = 2025
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 if str(_SCRIPT_DIR) not in sys.path:
@@ -61,11 +63,99 @@ def _parse_laps(value: str | None, parser: argparse.ArgumentParser) -> tuple[int
     return start, end
 
 
+def _resolve_data_paths(args: argparse.Namespace) -> tuple[Path, Path]:
+    """Resolve the same local paths for preflight and the simulation runner."""
+    env_file = _REPO_ROOT / ".env"
+    if env_file.is_file():
+        from dotenv import load_dotenv
+
+        load_dotenv(env_file)
+
+    if args.raw_dir and args.featured:
+        return Path(args.raw_dir), Path(args.featured)
+
+    from src.f1_strat_manager.data_cache import get_data_root
+
+    data_root = get_data_root()
+    raw_dir = Path(args.raw_dir) if args.raw_dir else data_root / "raw" / str(args.year)
+    featured = (
+        Path(args.featured)
+        if args.featured
+        else data_root / "processed" / f"laps_featured_{args.year}.parquet"
+    )
+    return raw_dir, featured
+
+
+def _verify_raw_season(race_dir: Path, parser: argparse.ArgumentParser) -> None:
+    """Require the selected race's metadata to identify its season."""
+    metadata_path = race_dir / "metadata.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        parser.error(f"cannot verify raw race season from {metadata_path}. Check --raw-dir.")
+
+    year = metadata.get("year") if isinstance(metadata, dict) else None
+    if isinstance(year, str) and re.fullmatch(r"[0-9]{4}", year):
+        year = int(year)
+    if type(year) is not int:
+        parser.error(f"cannot verify raw race season. {metadata_path} must declare a year.")
+    if year != _SUPPORTED_STRATEGY_YEAR:
+        parser.error(
+            f"unsupported raw race season {year} in {metadata_path}. "
+            f"Strategy CLI inference supports {_SUPPORTED_STRATEGY_YEAR} only."
+        )
+
+
+def _verify_featured_season(featured: Path, parser: argparse.ArgumentParser) -> None:
+    """Check every Year value without loading the other parquet columns."""
+    invalid_column = (
+        f"cannot verify featured parquet season. {featured} must have a readable Year column."
+    )
+    try:
+        import pandas as pd
+
+        frame = pd.read_parquet(featured, columns=["Year"])
+    except (ImportError, OSError, ValueError, TypeError, NotImplementedError):
+        parser.error(invalid_column)
+
+    if list(frame.columns) != ["Year"]:
+        parser.error(invalid_column)
+    years = frame["Year"]
+    if years.empty or years.isna().any():
+        parser.error(
+            f"cannot verify featured parquet season. {featured} must have a Year on every row."
+        )
+    if not years.isin([_SUPPORTED_STRATEGY_YEAR]).all():
+        parser.error(
+            f"featured parquet must contain only Year={_SUPPORTED_STRATEGY_YEAR}. "
+            f"Check --featured ({featured})."
+        )
+
+
+def _prepare_strategy_cache(
+    args: argparse.Namespace, raw_dir: Path, featured: Path, parser: argparse.ArgumentParser
+) -> None:
+    """Prepare missing default files before the driver data lookup."""
+    if args.no_first_run:
+        return
+
+    from src.f1_strat_manager.data_cache import ensure_setup, is_first_run
+
+    if is_first_run():
+        race_dir = raw_dir / args.gp_name
+        if args.raw_dir or (race_dir / "metadata.json").exists():
+            _verify_raw_season(race_dir, parser)
+        if args.featured or featured.exists():
+            _verify_featured_season(featured, parser)
+        ensure_setup()
+
+    # The runner must use the files checked after setup without refreshing the cache again.
+    args.no_first_run = True
+
+
 def _runner_arguments(args: argparse.Namespace) -> list[str]:
     """Rebuild validated arguments with FIA codes in the runner's canonical case."""
     result = [args.gp_name, args.driver.upper(), args.team]
-    if args.year != 2025:
-        result.extend(["--year", str(args.year)])
     if args.raw_dir:
         result.extend(["--raw-dir", args.raw_dir])
     if args.featured:
@@ -94,7 +184,7 @@ def _runner_arguments(args: argparse.Namespace) -> list[str]:
 
 
 def main() -> None:
-    """Handle fast version/input checks, then delegate unchanged to the PMV runner."""
+    """Validate strategy CLI inputs before delegating to the PMV runner."""
     parser = argparse.ArgumentParser(
         prog="f1-sim",
         description="F1 StratLab headless CLI simulation demo",
@@ -107,18 +197,25 @@ def main() -> None:
     parser.add_argument(
         "--year",
         type=int,
-        default=2025,
-        help="Season year, used for tyre compound allocation lookup (default: 2025)",
+        default=_SUPPORTED_STRATEGY_YEAR,
+        help=f"Strategy inference season (only {_SUPPORTED_STRATEGY_YEAR} is supported)",
     )
     parser.add_argument(
         "--raw-dir",
         default=None,
-        help="Base directory for raw race parquets (default: <data_root>/raw/<year>)",
+        help=(
+            "Base directory for raw race parquets (default: <data_root>/raw/<year>); "
+            "the selected race metadata must declare 2025"
+        ),
     )
     parser.add_argument(
         "--featured",
         default=None,
-        help="Path to featured parquet for agent RSM adapters (default: <data_root>/processed/laps_featured_<year>.parquet)",
+        help=(
+            "Path to featured parquet for agent RSM adapters "
+            "(default: <data_root>/processed/laps_featured_<year>.parquet); "
+            "its Year column must contain only 2025"
+        ),
     )
     parser.add_argument(
         "--no-first-run",
@@ -203,10 +300,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.year != _SUPPORTED_STRATEGY_YEAR:
+        parser.error(
+            f"unsupported season {args.year}. "
+            f"Strategy CLI inference supports {_SUPPORTED_STRATEGY_YEAR} only."
+        )
+
+    if not args.gp_name.rstrip(" .") or any(char in args.gp_name for char in "/\\:\0"):
+        parser.error("Grand Prix must be a single folder name")
+
     lap_range = _parse_laps(args.laps, parser)
+    raw_dir, featured = _resolve_data_paths(args)
+    _prepare_strategy_cache(args, raw_dir, featured, parser)
+
     from scripts.cli.pickers import _load_driver_data
 
-    raw_dir = Path(args.raw_dir) if args.raw_dir else None
     driver_data = _load_driver_data(_REPO_ROOT, args.gp_name, args.year, raw_dir)
     if driver_data is None:
         parser.error(f"cannot read raw lap data for {args.gp_name}; check --raw-dir")
@@ -239,6 +347,10 @@ def main() -> None:
         if not any(lap_range[0] <= lap <= lap_range[1] for lap in valid_laps):
             parser.error("the selected range contains no complete lap for this driver")
 
+    _verify_raw_season(raw_dir / args.gp_name, parser)
+    _verify_featured_season(featured, parser)
+    args.raw_dir = str(raw_dir)
+    args.featured = str(featured)
     from scripts.run_simulation_cli import main as simulation_main
 
     sys.argv = [sys.argv[0], *_runner_arguments(args)]

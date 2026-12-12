@@ -106,8 +106,15 @@ Prefer the scripted form for demos and CI:
 f1-sim Suzuka VER "Red Bull Racing" --year 2025
 ```
 
-`--no-llm` runs the ML-only path (no OpenAI spend). See
-`python -m scripts.run_simulation_cli --help` for every flag.
+`f1-strat` and `f1-sim` support strategy recommendations for the 2025 season only.
+`--no-llm` skips LLM synthesis, but the predictive models still run, so the same
+season limit applies. Telemetry queries and replay without strategy can still use
+other seasons when data is available. Custom `--raw-dir` and `--featured` paths
+are accepted when the race metadata and featured parquet both identify 2025.
+
+Use `f1-sim --help` for the public command's options. `f1-sim` delegates to
+[`scripts/run_simulation_cli.py`](scripts/run_simulation_cli.py), the protected
+internal runner from the original TFG prototype.
 
 Already installed from a source checkout? `uv sync && uv run f1-strat`
 (or `uv run f1-sim ...`) works too.

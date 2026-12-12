@@ -205,6 +205,233 @@ def test_f1_sim_rejects_lap_numbers_beyond_python_integer_limit():
     assert exc.value.code == 2
 
 
+@pytest.mark.parametrize("year", [2023, 2024, 2026, 2030])
+@pytest.mark.parametrize("no_llm", [False, True])
+def test_f1_sim_rejects_unsupported_year_before_loading_data_or_runner(
+    monkeypatch, capsys, year, no_llm
+):
+    argv = ["f1-sim", "Melbourne", "NOR", "McLaren", "--year", str(year)]
+    if no_llm:
+        argv.append("--no-llm")
+    monkeypatch.setattr("sys.argv", argv)
+
+    # Fail on import so neither dependency can load data or initialize the simulation.
+    monkeypatch.setitem(sys.modules, "scripts.cli.pickers", None)
+    monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", None)
+
+    with pytest.raises(SystemExit) as exc:
+        f1_sim.main()
+
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert f"f1-sim: error: unsupported season {year}" in error
+    assert "Strategy CLI inference supports 2025 only" in error
+
+
+@pytest.mark.parametrize(
+    "gp_name", ["../2024/Barcelona", r"..\2024\Barcelona", "..", "C:Barcelona"]
+)
+def test_f1_sim_rejects_gp_paths_before_loading_data(monkeypatch, capsys, gp_name):
+    monkeypatch.setattr("sys.argv", ["f1-sim", gp_name, "NOR", "McLaren", "--year", "2025"])
+    monkeypatch.setitem(sys.modules, "scripts.cli.pickers", None)
+    monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", None)
+
+    with pytest.raises(SystemExit) as exc:
+        f1_sim.main()
+
+    assert exc.value.code == 2
+    assert "Grand Prix must be a single folder name" in capsys.readouterr().err
+
+
+@pytest.fixture
+def strategy_input_paths(tmp_path, monkeypatch):
+    raw_dir = tmp_path / "custom raw"
+    race_dir = raw_dir / "Barcelona"
+    race_dir.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "Driver": ["NOR"],
+            "Team": ["McLaren"],
+            "LapNumber": [1],
+            "LapTime": [pd.Timedelta(seconds=91)],
+            "Position": [1],
+            "TyreLife": [1],
+        }
+    ).to_parquet(race_dir / "laps.parquet")
+    featured = tmp_path / "laps_featured_2025.parquet"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "f1-sim",
+            "Barcelona",
+            "nor",
+            "mclaren",
+            "--raw-dir",
+            str(raw_dir),
+            "--featured",
+            str(featured),
+            "--no-first-run",
+            "--no-llm",
+        ],
+    )
+    return race_dir / "metadata.json", featured
+
+
+@pytest.mark.parametrize(
+    "raw_year,featured_years,expected_error",
+    [
+        (2024, [2024], "raw race season 2024"),
+        (2024, [2025], "raw race season 2024"),
+        (2025, [2024], "featured parquet must contain only Year=2025"),
+        (2025, [2025, 2024], "featured parquet must contain only Year=2025"),
+    ],
+)
+def test_f1_sim_rejects_unsupported_data_seasons(
+    monkeypatch, capsys, strategy_input_paths, raw_year, featured_years, expected_error
+):
+    metadata, featured = strategy_input_paths
+    metadata.write_text(f'{{"year": {raw_year}}}', encoding="utf-8")
+    pd.DataFrame({"Year": featured_years}).to_parquet(featured)
+    monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", None)
+    monkeypatch.setattr("sys.argv", [*sys.argv, "--year", "2025"])
+
+    with pytest.raises(SystemExit) as exc:
+        f1_sim.main()
+
+    assert exc.value.code == 2
+    assert expected_error in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("contents", [None, "invalid JSON", "{}", '{"year": 2025.9}'])
+def test_f1_sim_rejects_unverifiable_raw_season(
+    monkeypatch, capsys, strategy_input_paths, contents
+):
+    metadata, featured = strategy_input_paths
+    if contents is not None:
+        metadata.write_text(contents, encoding="utf-8")
+    pd.DataFrame({"Year": [2025]}).to_parquet(featured)
+    monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", None)
+
+    with pytest.raises(SystemExit) as exc:
+        f1_sim.main()
+
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "cannot verify raw race season" in error
+    assert "metadata.json" in error
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [None, b"not a parquet", {"Lap": [1]}, {"Year": []}, {"Year": [2025, None]}],
+    ids=["missing", "corrupt", "no-year-column", "empty", "null-year"],
+)
+def test_f1_sim_rejects_unverifiable_featured_season(
+    monkeypatch, capsys, strategy_input_paths, contents
+):
+    metadata, featured = strategy_input_paths
+    metadata.write_text('{"year": 2025}', encoding="utf-8")
+    if isinstance(contents, bytes):
+        featured.write_bytes(contents)
+    elif contents is not None:
+        pd.DataFrame(contents).to_parquet(featured)
+    monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", None)
+
+    with pytest.raises(SystemExit) as exc:
+        f1_sim.main()
+
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "cannot verify featured parquet season" in error
+    assert "Traceback" not in error
+
+
+@pytest.mark.parametrize("year_args", [[], ["--year", "2025"]], ids=["default", "explicit"])
+def test_f1_sim_preserves_2025_custom_data_paths(monkeypatch, strategy_input_paths, year_args):
+    metadata, featured = strategy_input_paths
+    metadata.write_text('{"year": 2025}', encoding="utf-8")
+    pd.DataFrame({"Year": [2025, 2025]}).to_parquet(featured)
+    data_args = sys.argv[4:]
+    monkeypatch.setattr("sys.argv", [*sys.argv, *year_args])
+    launches = []
+    runner = ModuleType("scripts.run_simulation_cli")
+    runner.main = lambda: launches.append(sys.argv[1:])
+    monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", runner)
+
+    f1_sim.main()
+
+    assert launches == [["Barcelona", "NOR", "McLaren", *data_args]]
+
+
+@pytest.mark.parametrize("has_raw_laps", [False, True], ids=["cold", "partial"])
+def test_f1_sim_prepares_default_inputs_before_driver_lookup(
+    monkeypatch, strategy_input_paths, has_raw_laps
+):
+    from src.f1_strat_manager import data_cache
+
+    custom_metadata, custom_featured = strategy_input_paths
+    data_root = custom_featured.parent / "cache"
+    raw_dir = data_root / "raw" / "2025"
+    race_dir = raw_dir / "Melbourne"
+    featured = data_root / "processed" / "laps_featured_2025.parquet"
+    raw_laps = (custom_metadata.parent / "laps.parquet").read_bytes()
+    if has_raw_laps:
+        race_dir.mkdir(parents=True)
+        (race_dir / "laps.parquet").write_bytes(raw_laps)
+
+    def populate_cache():
+        race_dir.mkdir(parents=True, exist_ok=True)
+        (race_dir / "laps.parquet").write_bytes(raw_laps)
+        (race_dir / "metadata.json").write_text('{"year": 2025}', encoding="utf-8")
+        featured.parent.mkdir(parents=True)
+        pd.DataFrame({"Year": [2025]}).to_parquet(featured)
+
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(data_root))
+    monkeypatch.setattr("sys.argv", ["f1-sim", "Melbourne", "NOR", "McLaren", "--no-llm"])
+    monkeypatch.setattr(data_cache, "is_first_run", lambda: True)
+    monkeypatch.setattr(data_cache, "ensure_setup", populate_cache)
+    launches = []
+    runner = ModuleType("scripts.run_simulation_cli")
+    runner.main = lambda: launches.append(sys.argv[1:])
+    monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", runner)
+
+    f1_sim.main()
+
+    assert launches == [
+        [
+            "Melbourne",
+            "NOR",
+            "McLaren",
+            "--raw-dir",
+            str(raw_dir),
+            "--featured",
+            str(featured),
+            "--no-first-run",
+            "--no-llm",
+        ]
+    ]
+
+
+def test_f1_sim_rechecks_featured_after_first_run_setup(monkeypatch, capsys, strategy_input_paths):
+    from src.f1_strat_manager import data_cache
+
+    metadata, featured = strategy_input_paths
+    metadata.write_text('{"year": 2025}', encoding="utf-8")
+    pd.DataFrame({"Year": [2025]}).to_parquet(featured)
+    monkeypatch.setattr("sys.argv", [arg for arg in sys.argv if arg != "--no-first-run"])
+    monkeypatch.setattr(data_cache, "is_first_run", lambda: True)
+    monkeypatch.setattr(
+        data_cache, "ensure_setup", lambda: pd.DataFrame({"Year": [2024]}).to_parquet(featured)
+    )
+    monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", None)
+
+    with pytest.raises(SystemExit) as exc:
+        f1_sim.main()
+
+    assert exc.value.code == 2
+    assert "featured parquet must contain only Year=2025" in capsys.readouterr().err
+
+
 def test_f1_sim_rejects_ranges_outside_driver_data(monkeypatch, capsys):
     parser = f1_sim.argparse.ArgumentParser(prog="f1-sim")
     lap_range = f1_sim._parse_laps("8-11", parser)
@@ -228,6 +455,7 @@ def test_f1_sim_rejects_ranges_outside_driver_data(monkeypatch, capsys):
             "custom-raw",
             "--featured",
             "custom-featured.parquet",
+            "--no-first-run",
             "--laps",
             "8-11",
         ],
@@ -248,7 +476,7 @@ def test_f1_sim_rejects_ranges_without_a_complete_lap(monkeypatch, capsys):
     )
     monkeypatch.setattr(
         "sys.argv",
-        ["f1-sim", "Melbourne", "NOR", "McLaren", "--laps", "8-9"],
+        ["f1-sim", "Melbourne", "NOR", "McLaren", "--laps", "8-9", "--no-first-run"],
     )
 
     with pytest.raises(SystemExit) as exc:
@@ -298,7 +526,7 @@ def test_f1_sim_rejects_driver_missing_from_raw_race(monkeypatch, capsys):
         "_load_driver_data",
         lambda *_args: {"NOR": ("McLaren", frozenset({1, 57}))},
     )
-    monkeypatch.setattr("sys.argv", ["f1-sim", "Miami_Gardens", "ZZZ", "Alpine"])
+    monkeypatch.setattr("sys.argv", ["f1-sim", "Miami_Gardens", "ZZZ", "Alpine", "--no-first-run"])
 
     with pytest.raises(SystemExit) as exc:
         f1_sim.main()
@@ -336,7 +564,7 @@ def test_f1_sim_rejects_wrong_team_or_rival_before_runner(
             "VER": ("Red Bull Racing", frozenset({1, 2, 3})),
         },
     )
-    monkeypatch.setattr("sys.argv", ["f1-sim", *arguments])
+    monkeypatch.setattr("sys.argv", ["f1-sim", *arguments, "--no-first-run"])
     runner = ModuleType("scripts.run_simulation_cli")
     runner.main = lambda: pytest.fail("invalid arguments reached the simulation runner")
     monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", runner)
@@ -359,6 +587,7 @@ def test_f1_sim_reports_missing_raw_data_without_traceback(monkeypatch, capsys):
             "McLaren",
             "--raw-dir",
             "missing-raw-root",
+            "--no-first-run",
             "--laps",
             "5",
         ],
