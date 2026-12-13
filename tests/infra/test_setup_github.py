@@ -114,8 +114,7 @@ def test_protection_payload_preserves_existing_rules_and_adds_branch_checks(
     assert applied["required_conversation_resolution"] is False
     assert applied["required_status_checks"]["strict"] is True
     assert set(applied["required_status_checks"]["contexts"]) == (
-        {f"test-{branch}"}
-        | {f"{name}-{branch}" for name in ("lint", "typecheck")}
+        {f"test-{branch}"} | {f"{name}-{branch}" for name in ("lint", "typecheck")}
     )
     assert "checks" not in applied["required_status_checks"]
     assert applied["required_pull_request_reviews"]["required_approving_review_count"] == 1
@@ -278,11 +277,6 @@ def _api_protection_response(payload: dict[str, object]) -> dict[str, object]:
     ):
         response[key] = {"enabled": response[key]}
     return response
-
-
-
-
-
 
 
 def _applied_api_state(local_tmp: Path, branch: str) -> None:

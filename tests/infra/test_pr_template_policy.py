@@ -359,8 +359,6 @@ def test_body_fingerprint_changes_when_any_shared_pr_body_changes() -> None:
     assert _body_fingerprint(original) != _body_fingerprint(changed)
 
 
-
-
 def test_dependabot_exception_requires_login_id_and_same_repository() -> None:
     pull = {
         "user": {"login": "dependabot[bot]", "id": 49699333},
@@ -392,12 +390,6 @@ def test_release_please_exception_requires_exact_bot_branch_and_base() -> None:
     assert trusted_bot_reason(pull, "VforVitorio/F1-StratLab") is None
 
 
-
-
-
-
-
-
 def test_read_only_check_does_not_log_the_pr_body(monkeypatch, capsys) -> None:
     pull = {
         "number": 10,
@@ -411,6 +403,7 @@ def test_read_only_check_does_not_log_the_pr_body(monkeypatch, capsys) -> None:
             "repo": {"full_name": "VforVitorio/F1-StratLab", "id": 5},
         },
     }
+
     def fake_request(url, token, method="GET", payload=None):
         if "/pulls?" in url:
             return [pull]
