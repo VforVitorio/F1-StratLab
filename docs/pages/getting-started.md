@@ -104,7 +104,9 @@ the 2025 season.
 
 Drop `--no-llm` once an LLM provider is configured. Without `--provider`, `f1-sim` reads `F1_LLM_PROVIDER` from a repo-root `.env` and falls back to LM Studio at `http://localhost:1234/v1`; `--provider openai` selects OpenAI, which needs `OPENAI_API_KEY`.
 
-Both `f1-sim` and `f1-strat` support `--version`. Lap selections must be positive and ascending; the CLI rejects a range beyond the selected driver's recorded laps before model warmup.
+Both `f1-sim` and `f1-strat` support `--version`. Lap selections must be
+positive and ascending. The CLI rejects a range beyond the selected driver's
+recorded laps before model warmup.
 
 ## 3. Docker
 
@@ -132,9 +134,13 @@ also warms Whisper and the agents before lap 1. `--no-llm` skips the LLM path;
 `--no-real-radios` skips the real radio corpus and Whisper transcription, while
 `--radio-every` can still generate synthetic messages.
 
+`f1-strat` starts its worker after successful 2025 preflight. Later runs in
+the same wizard session can reuse cached models when the provider mode stays
+the same. A provider mode change starts a new worker after preflight.
+
 ### Which LLM providers are supported?
 
-OpenAI and LM Studio are supported, and the default differs by surface. The `f1-strat` wizard defaults to **No LLM** and forwards its selected provider to `f1-sim`. Other surfaces resolve `F1_LLM_PROVIDER` according to their own configuration. The per-surface defaults and overrides are listed in [INSTALL.md](https://github.com/VforVitorio/F1-StratLab/blob/main/INSTALL.md#llm-provider-per-surface).
+OpenAI and LM Studio are supported, and the default differs by surface. The `f1-strat` wizard highlights **No LLM** and passes the selected mode to its worker. Other surfaces resolve `F1_LLM_PROVIDER` according to their own configuration. The per-surface defaults and overrides are listed in [INSTALL.md](https://github.com/VforVitorio/F1-StratLab/blob/main/INSTALL.md#llm-provider-per-surface).
 
 ### Do I need an API key?
 

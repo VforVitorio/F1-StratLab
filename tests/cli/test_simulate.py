@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from argparse import Namespace
 from functools import partial
 from io import StringIO
@@ -21,7 +22,7 @@ from scripts.cli.race_data import RaceData
 @pytest.fixture(autouse=True)
 def manual_refresh(monkeypatch):
     monkeypatch.setattr(render, "Live", partial(Live, auto_refresh=False))
-    monkeypatch.setattr(simulate, "prewarm_agents", lambda _mode: None)
+    monkeypatch.setattr(simulate, "prewarm_agents", lambda _mode: True)
 
 
 def _args() -> Namespace:
@@ -175,8 +176,26 @@ def test_two_runs_get_fresh_replay_memory_tracker_and_summary(monkeypatch):
 
     monkeypatch.setattr(render, "Live", track_live)
     _install_fake_inference(monkeypatch, calls, renderable)
-    for _ in range(2):
-        assert simulate.run_simulation(_args(), console) == 0
+    results = [
+        simulate.run_simulation_result(
+            _args(),
+            request_id=f"run-{index}",
+            t0_ns=time.perf_counter_ns(),
+            console=console,
+        )
+        for index in range(2)
+    ]
+
+    assert all(result.process_status == 0 for result in results)
+    assert [row["action"] for row in results[0].lap_trace] == ["STAY_OUT", "PIT_NOW"]
+    assert all(
+        len(row["input_fingerprint"]) == 64 for result in results for row in result.lap_trace
+    )
+    assert (
+        results[0].lap_trace[0]["input_fingerprint"] != results[1].lap_trace[0]["input_fingerprint"]
+    )
+    assert results[0].lap_trace[1]["history_fingerprint"] is not None
+    assert results[0].lap_trace[1]["call_changed"] is True
 
     assert len(data_runs) == len(corpus_sessions) == 2
     assert data_runs[0]["lap_range"] == data_runs[1]["lap_range"] == (5, 6)
@@ -203,6 +222,61 @@ def test_two_runs_get_fresh_replay_memory_tracker_and_summary(monkeypatch):
     assert output.count("why this call changed") == 2
     assert output.count("STAY_OUT·1  PIT_NOW·1") == 2
     assert "STAY_OUT·2" not in output
+
+
+def test_resource_snapshot_distinguishes_whisper_transcriber_from_loaded_weights(monkeypatch):
+    from src.nlp import radio_runner
+
+    monkeypatch.setattr(radio_runner, "_WHISPER_SINGLETON", None)
+    weights = object()
+    monkeypatch.setitem(sys.modules, "whisper", SimpleNamespace(load_model=lambda _: weights))
+    transcriber = radio_runner._get_whisper("turbo")
+
+    unloaded = simulate._resource_instance_ids()
+    assert unloaded["N30.whisper.agent"] == id(transcriber)
+    assert "N30.whisper.model" not in unloaded
+    transcriber.ensure_loaded()
+    loaded = simulate._resource_instance_ids()
+    assert loaded["N30.whisper.model"] == id(weights)
+    assert simulate._new_resource_instances(unloaded, loaded)["N30.whisper.model"] == 1
+    transcriber.ensure_loaded()
+    assert (
+        simulate._new_resource_instances(loaded, simulate._resource_instance_ids())[
+            "N30.whisper.model"
+        ]
+        == 0
+    )
+
+
+def test_resource_snapshot_reads_clients_from_real_radio_and_rag_factories(monkeypatch):
+    from langchain_openai import ChatOpenAI
+
+    from src.agents import radio_agent, rag_agent
+
+    monkeypatch.setenv("F1_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(radio_agent, "_structured_llm", None)
+    monkeypatch.setattr(rag_agent, "_rag_agent", None)
+    constructors = []
+    original_init = ChatOpenAI.__init__
+
+    def observe_init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        constructors.append(self)
+
+    monkeypatch.setattr(ChatOpenAI, "__init__", observe_init)
+
+    empty = simulate._resource_instance_ids()
+    assert "N29.chat_openai" not in empty
+    assert "N30.chat_openai" not in empty
+    radio_agent._get_radio_llm()
+    rag_agent.get_rag_react_agent()
+    loaded = simulate._resource_instance_ids()
+    assert (loaded["N29.chat_openai"], loaded["N30.chat_openai"]) == tuple(map(id, constructors))
+    radio_agent._get_radio_llm()
+    rag_agent.get_rag_react_agent()
+    assert simulate._resource_instance_ids() == loaded
+    assert len(constructors) == 2
 
 
 def test_invalid_tire_panel_reports_error_and_finishes_next_lap(monkeypatch):
@@ -272,3 +346,150 @@ def test_interrupt_closes_live_prints_once_and_returns_130(monkeypatch):
     assert exited == [True]
     assert output.count("Interrupted.") == 1
     assert "Traceback" not in output
+
+
+def test_run_result_counts_rendered_status_and_records_timing(monkeypatch):
+    monkeypatch.setattr(race_data, "load_race_data", lambda **_: _race(1))
+
+    class QuietRadio:
+        corpus_counts = (0, 0)
+
+        def apply_to_lap(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setattr(radio, "RadioSession", lambda *_args: QuietRadio())
+    calls = []
+    _install_fake_inference(monkeypatch, calls, lambda: None)
+    real_detail = render._detail_panel
+    rendered_ns = []
+
+    def fail_second_render(outcome, telemetry, **kwargs):
+        if outcome.lap_num == 6:
+            raise ValueError("render conversion failed")
+        return real_detail(outcome, telemetry, **kwargs)
+
+    monkeypatch.setattr(render, "_detail_panel", fail_second_render)
+    real_render = render.LapRenderer.render
+
+    def record_render(self, outcome):
+        result = real_render(self, outcome)
+        rendered_ns.append(time.perf_counter_ns())
+        return result
+
+    monkeypatch.setattr(render.LapRenderer, "render", record_render)
+    monkeypatch.setattr(simulate, "_close_cached_rag_retriever", lambda: True, raising=False)
+    resource_snapshots = iter(
+        (
+            {"N25.agent": 1, "N26.no-llm.agent": 2},
+            {"N25.agent": 1, "N26.no-llm.agent": 2, "late-model": 3},
+        )
+    )
+    monkeypatch.setattr(simulate, "_previous_resource_ids", {"N25.agent": 1})
+    monkeypatch.setattr(simulate, "_resource_instance_ids", lambda: next(resource_snapshots))
+    progress = []
+    stream = StringIO()
+    console = Console(file=stream, width=160, force_terminal=False)
+
+    result = simulate.run_simulation_result(
+        _args(),
+        request_id="result-test",
+        t0_ns=1,
+        on_progress=progress.append,
+        console=console,
+    )
+
+    assert result.request_id == "result-test"
+    assert result.process_status == 0
+    assert result.lap_status_counts == {"OK": 1, "ERROR": 1, "DNF": 0, "INCOMPLETE": 0}, (
+        stream.getvalue()
+    )
+    assert result.prewarm_succeeded is True
+    assert result.worker_healthy is True
+    assert result.radio_corpus_counts == (0, 0)
+    assert result.worker_pid == os.getpid()
+    assert result.used_fallback is False
+    assert result.t0_ns == 1
+    assert result.t1_ns is not None and result.t1_ns >= result.t0_ns
+    assert result.t2_ns is not None and result.t2_ns >= result.t1_ns
+    assert result.t2_ns >= rendered_ns[0]
+    assert result.resource_construction_counts == {
+        "N25.agent": 0,
+        "N26.no-llm.agent": 1,
+        "late-model": 1,
+    }
+    assert result.resource_construction_after_t1 == {
+        "N25.agent": 0,
+        "N26.no-llm.agent": 0,
+        "late-model": 1,
+    }
+    assert result.resource_construction_before_t1 == {
+        "N25.agent": 0,
+        "N26.no-llm.agent": 1,
+        "late-model": 0,
+    }
+    assert "race_data_loaded" in progress
+    assert "radio_ready" in progress
+    assert "prewarm_complete" in progress
+    assert any(item.startswith("lap_started:") for item in progress)
+
+
+def test_fatal_rag_state_survives_lap_error_conversion(monkeypatch):
+    monkeypatch.setattr(race_data, "load_race_data", lambda **_: _race(1))
+
+    class QuietRadio:
+        corpus_counts = (0, 0)
+
+        def apply_to_lap(self, *args, **kwargs):
+            return None
+
+    def fail_retrieval(*_args, **_kwargs):
+        raise RuntimeError("corrupt RAG store")
+
+    monkeypatch.setattr(radio, "RadioSession", lambda *_args: QuietRadio())
+    monkeypatch.setitem(
+        sys.modules,
+        "src.strategy.inference.engine",
+        SimpleNamespace(run_lap=fail_retrieval),
+    )
+    retriever = SimpleNamespace(close_cached_retriever=lambda: False)
+    monkeypatch.setitem(sys.modules, "src.rag.retriever", retriever)
+    console = Console(file=StringIO(), width=160, force_terminal=False)
+
+    result = simulate.run_simulation_result(
+        _args(), request_id="fatal-rag", t0_ns=1, console=console
+    )
+
+    assert result.process_status == 0
+    assert result.lap_status_counts == {"OK": 0, "ERROR": 2, "DNF": 0, "INCOMPLETE": 0}
+    assert result.worker_healthy is False
+
+
+def test_run_result_preserves_partial_laps_and_timing_after_fatal_exception(monkeypatch):
+    monkeypatch.setattr(race_data, "load_race_data", lambda **_: _race(1))
+    _install_fake_inference(monkeypatch, [], lambda: None)
+    monkeypatch.setattr(simulate, "_close_cached_rag_retriever", lambda: True)
+
+    class QuietRadio:
+        corpus_counts = (0, 0)
+
+        def apply_to_lap(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setattr(radio, "RadioSession", lambda *_args: QuietRadio())
+
+    def fail_summary(*_args, **_kwargs):
+        raise RuntimeError("summary failed")
+
+    monkeypatch.setattr("scripts.cli.summary.RunSummary.print", fail_summary)
+    console = Console(file=StringIO(), width=160, force_terminal=False)
+
+    result = simulate.run_simulation_result(
+        _args(), request_id="partial-run", t0_ns=1, console=console
+    )
+
+    assert result.process_status == 1
+    assert result.error_type == "RuntimeError"
+    assert result.lap_status_counts == {"OK": 2, "ERROR": 0, "DNF": 0, "INCOMPLETE": 0}
+    assert result.t1_ns is not None and result.t1_ns >= result.t0_ns
+    assert result.t2_ns is not None and result.t2_ns >= result.t1_ns
+    assert result.worker_healthy is False

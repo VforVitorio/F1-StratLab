@@ -252,7 +252,7 @@ def discover_races(repo_root: Path, year: int = 2025) -> list[str]:
 # Driver → team auto-mapping
 # ─────────────────────────────────────────────────────────────────────────────
 
-_DRIVER_DATA_CACHE: dict[tuple[str, str], dict[str, tuple[str, frozenset[int]]] | None] = {}
+_DRIVER_DATA_CACHE: dict[tuple[str, str, int, int, int], dict[str, tuple[str, frozenset[int]]]] = {}
 
 
 def _load_driver_data(
@@ -268,7 +268,11 @@ def _load_driver_data(
     return ``None`` so callers can report a friendly preflight error.
     """
     parquet = _resolve_raw_laps_path(repo_root, gp_name, year, raw_dir)
-    cache_key = (str(parquet), gp_name)
+    try:
+        stat = parquet.stat()
+    except OSError:
+        return None
+    cache_key = (str(parquet), gp_name, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
     if cache_key in _DRIVER_DATA_CACHE:
         return _DRIVER_DATA_CACHE[cache_key]
     try:
@@ -289,20 +293,21 @@ def _load_driver_data(
             valid_laps: dict[str, set[int]] = {}
             for code, lap in complete[["Driver", "LapNumber"]].itertuples(index=False, name=None):
                 valid_laps.setdefault(code, set()).add(int(lap))
-            _DRIVER_DATA_CACHE[cache_key] = {
+            driver_data = {
                 code: (str(team), frozenset(valid_laps[code]))
                 for code, team in teams.items()
                 if code in valid_laps
             }
-        else:
-            _DRIVER_DATA_CACHE[cache_key] = None
+            if driver_data:
+                _DRIVER_DATA_CACHE[cache_key] = driver_data
+                return driver_data
     except Exception:
         # pandas/pyarrow raise a wide, version-dependent set of types for a
         # malformed or unreadable parquet (OSError variants, pyarrow's own
-        # ArrowInvalid/ArrowIOError, KeyError on an unexpected schema) - not
-        # worth enumerating for a best-effort convenience lookup.
-        _DRIVER_DATA_CACHE[cache_key] = None
-    return _DRIVER_DATA_CACHE[cache_key]
+        # ArrowInvalid/ArrowIOError, KeyError on an unexpected schema). A failed
+        # read is not cached so replacing the file lets the next selection retry.
+        return None
+    return None
 
 
 def _resolve_raw_laps_path(

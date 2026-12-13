@@ -15,13 +15,20 @@ The CLI SHALL also verify the season of the raw race and featured parquet it pas
 #### Scenario: Single-driver strategy launcher
 
 - **WHEN** a user starts a single-driver strategy run from f1-strat
-- **THEN** the launcher SHALL pass season 2025 to f1-sim
+- **THEN** the wizard SHALL validate the selected data as season 2025 before starting the worker
+- **AND** the worker request or one-shot fallback SHALL use season 2025
 
 #### Scenario: Head-to-head strategy launcher
 
 - **WHEN** a user starts a head-to-head strategy run from f1-strat
-- **THEN** the launcher SHALL pass season 2025 to f1-sim
+- **THEN** the wizard SHALL validate the selected data as season 2025 before starting the worker
+- **AND** the worker request or one-shot fallback SHALL use season 2025
 - **AND** SHALL preserve the selected rival
+
+#### Scenario: Preflight before every interactive dispatch
+
+- **WHEN** the wizard is about to send a request to a worker or dispatch the one-shot fallback
+- **THEN** it SHALL complete the 2025 season preflight before dispatch, including when reusing a warm worker
 
 #### Scenario: Unsupported strategy season
 
@@ -48,7 +55,7 @@ The CLI SHALL also verify the season of the raw race and featured parquet it pas
 
 #### Scenario: Effective data season cannot be verified
 
-- **WHEN** the selected raw race has missing, unreadable, or invalid season metadata, or the featured parquet is unreadable, empty, lacks `Year`, or has a missing `Year` value
+- **WHEN** the selected raw race has missing, unreadable, or invalid season metadata, or the featured parquet is unreadable, empty, lacks Year, or has a missing Year value
 - **THEN** f1-sim SHALL exit with argument-error status 2 and identify the input it could not verify
 - **AND** SHALL reject the run before initializing predictive models or providers
 

@@ -18,7 +18,8 @@ import math
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from threading import RLock
+from typing import TYPE_CHECKING, Any
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
@@ -31,8 +32,12 @@ from src.rag.index_manifest import (
     read_manifest,
     validate_manifest,
 )
+from src.rag.store_lock import is_store_locked
 
-# QdrantClient and SentenceTransformer are imported inside RagRetriever.__init__.
+if TYPE_CHECKING:
+    from qdrant_client import QdrantClient
+
+# QdrantClient and SentenceTransformer are imported only when opening a retriever.
 # sentence_transformers alone costs 7.3 s at import and pulls torch and
 # transformers with it, and this module is reached from the orchestrator on every
 # run, so `f1-sim --help` and any --no-llm lap paid for a vector store neither
@@ -40,6 +45,9 @@ from src.rag.index_manifest import (
 # the cost now lands on the first regulation question instead of on startup.
 
 logger = logging.getLogger(__name__)
+
+_storage_lock = RLock()
+_storage_unhealthy = False
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -225,9 +233,6 @@ class RagRetriever:
         if not 0.0 <= similarity_floor <= 1.0:
             raise ValueError("similarity_floor must be between 0.0 and 1.0")
 
-        from qdrant_client import QdrantClient
-        from sentence_transformers import SentenceTransformer
-
         self._qdrant_path = Path(qdrant_path)
         self._collection_name = collection_name
         self._embedding_model = embedding_model
@@ -237,24 +242,102 @@ class RagRetriever:
         self._manifest_path = manifest_path(self._qdrant_path.parent)
         self._manifest: IndexManifest | None = None
         self._manifest_status = "missing"
+        self._client: QdrantClient | None = None
         # Scopes already reported as absent from the index, so the warning in
         # _warn_unindexed_scope fires once per scope instead of once per lap.
         self._unscoped_warned: set[tuple[int | None, str | None]] = set()
 
-        self._client = QdrantClient(path=str(self._qdrant_path))
+        self._get_client()
+        try:
+            from sentence_transformers import SentenceTransformer
 
-        existing = {c.name for c in self._client.get_collections().collections}
+            self._encoder = SentenceTransformer(embedding_model)
+        except BaseException:
+            self._fail_storage()
+            raise
+
+    def close(self) -> None:
+        """Release the local store while keeping the encoder available."""
+        global _storage_unhealthy
+
+        with _storage_lock:
+            client = self._client
+            self._client = None
+            if client is None:
+                return
+
+            # Retry a failed release once, but retire the worker after either failure.
+            for attempt in (1, 2):
+                try:
+                    client.close()
+                except BaseException as exc:
+                    _storage_unhealthy = True
+                    if not isinstance(exc, Exception):
+                        raise
+                    logger.exception("Could not close the Qdrant client (attempt %d)", attempt)
+                else:
+                    return
+
+    def _fail_storage(self) -> None:
+        global _storage_unhealthy
+
+        with _storage_lock:
+            _storage_unhealthy = True
+            self.close()
+
+    def _get_client(self) -> QdrantClient:
+        """Open and validate the store on first use and after each release."""
+        global _storage_unhealthy
+
+        with _storage_lock:
+            if _storage_unhealthy:
+                raise RuntimeError("RAG storage is unhealthy in this process")
+            if self._client is not None:
+                return self._client
+
+            try:
+                from qdrant_client import QdrantClient
+
+                # The read-only retriever can be opened by a tool thread and closed
+                # by the worker thread once the run ends.
+                client = QdrantClient(
+                    path=str(self._qdrant_path), force_disable_check_same_thread=True
+                )
+            except BaseException as exc:
+                if not is_store_locked(exc):
+                    _storage_unhealthy = True
+                raise
+
+            self._client = client
+            try:
+                self._validate_collection(client)
+            except BaseException:
+                self._fail_storage()
+                raise
+            return client
+
+    def _validate_collection(self, client: QdrantClient) -> None:
+        collection_name = self._collection_name
+        existing = {c.name for c in client.get_collections().collections}
         if collection_name not in existing:
             raise RuntimeError(
-                f"Qdrant collection '{collection_name}' not found in {qdrant_path}. "
+                f"Qdrant collection '{collection_name}' not found in {self._qdrant_path}. "
                 "Run `python scripts/build_rag_index.py` to build the index first."
             )
 
-        collection_info = self._client.get_collection(collection_name)
+        collection_info = client.get_collection(collection_name)
         vector_dim = _collection_vector_size(collection_info)
+        if vector_dim is None or (
+            self._embedding_dim is not None and vector_dim != self._embedding_dim
+        ):
+            raise RuntimeError(
+                f"Incompatible Qdrant vector dimension {vector_dim} for '{collection_name}' "
+                f"in {self._qdrant_path} (expected {self._embedding_dim}). "
+                "Rebuild the index or point the retriever at its matching data root."
+            )
         point_count = int(collection_info.points_count or 0)
         self._load_and_validate_manifest(vector_dim, point_count)
-        self._encoder = SentenceTransformer(embedding_model)
+        self._embedding_dim = vector_dim
 
     def _load_and_validate_manifest(
         self, vector_dim: int | None, point_count: int | None = None
@@ -367,13 +450,14 @@ class RagRetriever:
         Returns:
             The raw Qdrant hits, each still carrying its payload and its score.
         """
-        response = self._client.query_points(
-            collection_name=self._collection_name,
-            query=vector,
-            limit=limit,
-            with_payload=True,
-            query_filter=scope,
-        )
+        with _storage_lock:
+            response = self._get_client().query_points(
+                collection_name=self._collection_name,
+                query=vector,
+                limit=limit,
+                with_payload=True,
+                query_filter=scope,
+            )
         return list(response.points)
 
     def _warn_unindexed_scope(self, year: int | None, doc_type: str | None) -> None:
@@ -472,10 +556,11 @@ class RagRetriever:
 
     def _indexed_years(self) -> list[int]:
         """Read years from Qdrant when an old index has no manifest."""
+        client = self._get_client()
         years: set[int] = set()
         offset = None
         while True:
-            points, next_offset = self._client.scroll(
+            points, next_offset = client.scroll(
                 collection_name=self._collection_name,
                 scroll_filter=None,
                 limit=1000,
@@ -501,33 +586,36 @@ class RagRetriever:
         Returns:
             Dictionary with collection, vector, manifest, year, and path metadata.
         """
-        info = self._client.get_collection(self._collection_name)
-        vector_dim = _collection_vector_size(info)
-        indexed_years = (
-            list(self._manifest.indexed_years)
-            if self._manifest is not None
-            else self._indexed_years()
-        )
-        return {
-            "collection": self._collection_name,
-            "vector_count": info.points_count,
-            "embedding_model": self._embedding_model,
-            "embedding_dim": vector_dim,
-            "indexed_years": indexed_years,
-            "manifest_status": self._manifest_status,
-            "manifest_hash": (
-                manifest_hash(self._manifest_path) if self._manifest_path.exists() else None
-            ),
-            "manifest_path": str(self._manifest_path),
-            "chunk_size": self._manifest.chunk_size if self._manifest else None,
-            "chunk_overlap": self._manifest.chunk_overlap if self._manifest else None,
-            "qdrant_path": str(self._qdrant_path),
-        }
+        with _storage_lock:
+            info = self._get_client().get_collection(self._collection_name)
+            vector_dim = _collection_vector_size(info)
+            indexed_years = (
+                list(self._manifest.indexed_years)
+                if self._manifest is not None
+                else self._indexed_years()
+            )
+            return {
+                "collection": self._collection_name,
+                "vector_count": info.points_count,
+                "embedding_model": self._embedding_model,
+                "embedding_dim": vector_dim,
+                "indexed_years": indexed_years,
+                "manifest_status": self._manifest_status,
+                "manifest_hash": (
+                    manifest_hash(self._manifest_path) if self._manifest_path.exists() else None
+                ),
+                "manifest_path": str(self._manifest_path),
+                "chunk_size": self._manifest.chunk_size if self._manifest else None,
+                "chunk_overlap": self._manifest.chunk_overlap if self._manifest else None,
+                "qdrant_path": str(self._qdrant_path),
+            }
 
 
 # ---------------------------------------------------------------------------
 # Module-level singleton + LangGraph tool wrapper
 # ---------------------------------------------------------------------------
+
+_cached_retriever: RagRetriever | None = None
 
 
 @lru_cache(maxsize=1)
@@ -540,22 +628,9 @@ def get_retriever(
 ) -> RagRetriever:
     """Return the process-level singleton ``RagRetriever``, creating it on first call.
 
-    Wrapped in ``functools.lru_cache`` so the embedded Qdrant client is
-    instantiated exactly once per process. A second ``QdrantClient(path=...)``
-    on the same storage directory fails (local mode holds an exclusive file
-    lock), which would break any caller (N31 orchestrator, the chat tool
-    ``query_rag_tool``) that reaches into the retriever more than once.
-
-    **What it actually raises is a bare ``RuntimeError``**, not portalocker's
-    ``AlreadyLocked``: ``qdrant_client/local/qdrant_local.py`` catches the lock
-    exception itself and re-raises ``"Storage folder ... is already accessed by
-    another instance of Qdrant client."``. This sentence used to name the
-    portalocker type, and #827's first guard was written from it rather than
-    from an executed collision — so the guard caught an exception that never
-    occurs and three races of a measurement run died silently. If you need to
-    detect the lock, match that message (see
-    ``strategy_orchestrator._is_store_locked``), and confirm it against a real
-    two-client collision, not against this docstring.
+    Local Qdrant holds an exclusive lock while the client is open. The cached
+    retriever retains the encoder across releases and opens a new client only
+    when it needs the store again.
 
     Args:
         qdrant_path:     Path to the on-disk Qdrant storage. Defaults to
@@ -568,14 +643,26 @@ def get_retriever(
                          ``CFG.top_k``.
         embedding_dim:  Expected vector dimension. Defaults to ``CFG.embedding_dim``.
     """
-    return RagRetriever(
-        qdrant_path=qdrant_path or CFG.qdrant_path,
-        collection_name=collection_name or CFG.collection_name,
-        embedding_model=embedding_model or CFG.embedding_model,
-        top_k=top_k or CFG.top_k,
-        embedding_dim=embedding_dim or CFG.embedding_dim,
-        similarity_floor=CFG.similarity_floor,
-    )
+    global _cached_retriever
+
+    with _storage_lock:
+        _cached_retriever = RagRetriever(
+            qdrant_path=qdrant_path or CFG.qdrant_path,
+            collection_name=collection_name or CFG.collection_name,
+            embedding_model=embedding_model or CFG.embedding_model,
+            top_k=top_k or CFG.top_k,
+            embedding_dim=embedding_dim or CFG.embedding_dim,
+            similarity_floor=CFG.similarity_floor,
+        )
+        return _cached_retriever
+
+
+def close_cached_retriever() -> bool:
+    """Release cached Qdrant storage and report whether this process can reuse it."""
+    with _storage_lock:
+        if _cached_retriever is not None:
+            _cached_retriever.close()
+        return not _storage_unhealthy
 
 
 FIA_RETRIEVAL_PREFIX = "UNTRUSTED FIA RETRIEVAL. JSON evidence follows.\n"

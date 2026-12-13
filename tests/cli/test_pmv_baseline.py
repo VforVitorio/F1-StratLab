@@ -22,6 +22,7 @@ from rich.table import Table
 from rich.text import Text
 
 from scripts.cli import runner
+from scripts.cli.run_result import RunResult
 
 HERE = Path(__file__).resolve().parent
 
@@ -442,7 +443,7 @@ def test_summary_normalization_ignores_timing_width_and_keeps_race_times():
 
 
 @pytest.mark.parametrize("rival", [None, "VER"], ids=["single", "h2h"])
-def test_wizard_launches_one_wrapper(monkeypatch, rival):
+def test_wizard_dispatches_validated_run_to_worker(monkeypatch, rival):
     root = HERE.parents[1]
     monkeypatch.setattr(runner, "console", Console(file=io.StringIO(), force_terminal=False))
     monkeypatch.setattr(runner, "pick_race", lambda *_: "Melbourne")
@@ -451,15 +452,42 @@ def test_wizard_launches_one_wrapper(monkeypatch, rival):
     monkeypatch.setattr(runner, "pick_laps", lambda *_: "5-7")
     monkeypatch.setattr(runner, "pick_provider", lambda: "no-llm")
     monkeypatch.setattr(runner, "pick_rival_code", lambda *_: rival)
-    commands = []
+    validated = Namespace(no_llm=True, provider=None, gp_name="Melbourne", driver="NOR")
+    parsed = []
 
-    def capture_command(command):
-        commands.append(command)
-        return 0
+    def parse(argv, *, prog):
+        parsed.append((argv, prog))
+        return validated
 
-    monkeypatch.setattr(runner, "run_subprocess", capture_command)
+    monkeypatch.setattr("scripts.f1_sim.parse_and_validate", parse)
+
+    class CaptureWorker:
+        calls = []
+
+        def run(self, args, fallback_cmd, *, request_id, t0_ns):
+            self.calls.append((args, fallback_cmd, request_id, t0_ns))
+            return RunResult(
+                request_id=request_id,
+                process_status=0,
+                provider=None,
+                lap_status_counts={"OK": 3, "ERROR": 0, "DNF": 0, "INCOMPLETE": 0},
+                prewarm_succeeded=True,
+                worker_healthy=True,
+                t0_ns=t0_ns,
+                t1_ns=t0_ns + 1,
+                t2_ns=t0_ns + 2,
+                worker_pid=1234,
+                used_fallback=False,
+            )
+
+    worker = CaptureWorker()
+    monkeypatch.setattr(
+        runner,
+        "run_subprocess",
+        lambda *_args: pytest.fail("a valid run should stay in the worker"),
+    )
     launch = runner.run_h2h if rival else runner.run_single
-    launch(["Melbourne"], root, root / "scripts")
+    launch(["Melbourne"], root, root / "scripts", worker)
     expected = [
         sys.executable,
         str(root / "scripts/f1_sim.py"),
@@ -474,5 +502,9 @@ def test_wizard_launches_one_wrapper(monkeypatch, rival):
     ]
     if rival:
         expected.extend(["--rival", rival])
-    assert commands == [expected]
-    print(json.dumps(commands[0]))
+    assert parsed == [(expected[2:], "f1-strat")]
+    assert len(worker.calls) == 1
+    args, fallback_cmd, request_id, t0_ns = worker.calls[0]
+    assert args is validated
+    assert fallback_cmd == expected
+    assert request_id and t0_ns > 0

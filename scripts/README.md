@@ -3,9 +3,10 @@
 Command-line tools for F1 StratLab.
 
 Use `f1-strat` for the interactive wizard and `f1-sim` for scripted strategy
-runs. The wizard launches the `f1-sim` wrapper, which delegates to the original
-runner (PMV) in `scripts/run_simulation_cli.py`. Both commands support strategy
-recommendations for the 2025 season only.
+runs. The wizard validates each run in the parent before dispatching to a
+provider-bound worker. The `f1-sim` command maps to `scripts.f1_sim:main` and
+delegates to the protected original runner (PMV) in `scripts/run_simulation_cli.py`.
+Both commands support strategy recommendations for the 2025 season only.
 The same limit applies with `--no-llm` because the predictive models still run.
 Telemetry queries and replay without strategy can use other seasons when data
 is available. Custom `--raw-dir` and `--featured` paths must also identify the
@@ -17,7 +18,7 @@ is available. Custom `--raw-dir` and `--featured` paths must also identify the
 
 | Script | When to run | What it does |
 |---|---|---|
-| [`f1_cli.py`](f1_cli.py) | Every day, interactive demo path | Arrow-key wizard behind `f1-strat`. Walks through race, driver, lap and provider selection, then launches `f1_sim.py`. UI logic lives in [`scripts/cli/`](cli/README.md) |
+| [`f1_cli.py`](f1_cli.py) | Every day, interactive demo path | Arrow-key wizard behind `f1-strat`. Walks through race, driver, lap and provider selection, then dispatches the validated run to the worker. UI logic lives in [`scripts/cli/`](cli/README.md) |
 | [`f1_sim.py`](f1_sim.py) | Headless or scripted strategy runs | Public `f1-sim` entry point. Validates the season and inputs before delegating to the low-level runner. See `f1-sim --help` for supported options |
 | [`run_simulation_cli.py`](run_simulation_cli.py) | Internal implementation | Protected runner from the original TFG prototype. Runs the strategy simulation lap by lap and renders the live inference panel |
 | [`debug_agent.py`](debug_agent.py) | When one agent is misbehaving | Single-agent debug harness. Builds a minimal `lap_state` from CLI args and calls one of pace / tire / situation / pit / radio / rag / orchestrator in isolation. Prints the full output dataclass |
@@ -34,10 +35,13 @@ is available. Custom `--raw-dir` and `--featured` paths must also identify the
 
 ### Strategy CLI
 
-`cli/` contains the wizard and the separate simulation runner. The opt-in
-invocation is `python -m scripts.cli.simulate` from the repository root.
-The [CLI guide](cli/README.md#opt-in-simulation) has an example with local data
-and `--no-llm`.
+`cli/` contains the wizard, worker and simulation runner. The wizard reuses
+the worker for the same provider mode and replaces it when the mode changes.
+If worker startup fails before `RUN` sending begins, the wizard can invoke
+`f1-sim` once. The wizard distinguishes a fallback that ran from one that did
+not start. The [CLI guide](cli/README.md#worker-lifecycle) covers dispatch and
+reporting. [Standalone simulation](cli/README.md#standalone-simulation)
+shows how to run the worker's simulation directly with local data and `--no-llm`.
 
 ---
 

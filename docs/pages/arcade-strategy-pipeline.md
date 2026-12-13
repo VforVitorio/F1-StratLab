@@ -1,35 +1,55 @@
 # Strategy Pipeline, the shared engine
 
-`src/strategy/inference/engine.py::run_lap` is the shared N31 engine wrapper for `f1-sim`, Arcade and backend race simulation. The single-lap `/recommend` endpoint calls `run_strategy_orchestrator_from_state` directly, outside that wrapper. This page covers both call paths, the engine profiles and the Arcade delegate.
+`src/strategy/inference/engine.py::run_lap` is the shared strategy engine for
+`f1-strat`, `f1-sim`, Arcade and backend race simulation. The `rich` profile
+routes through N31 synthesis; `no-llm` uses deterministic agents and synthesis.
+The single-lap `/recommend` endpoint calls
+`run_strategy_orchestrator_from_state` directly.
 
 ## Call paths
 
 ```mermaid
 graph LR
     subgraph cli["CLI"]
-        C1[f1-strat<br/>interactive menu] -->|subprocess| C2[f1-sim<br/>run_simulation_cli.py]
+        subgraph parent["f1-strat parent"]
+            C1["2025 preflight"] -->|validated selection| C2["Worker supervisor"]
+        end
+        subgraph child["Worker process · one provider mode"]
+            C3["Worker loop"] -->|validated arguments| C4["simulate.py · fresh run state"]
+        end
+        C2 -->|RUN over private pipe| C3
+        C3 -->|READY and run replies| C2
+        C2 -. startup failure before RUN .-> C5["f1-sim · PMV runner"]
     end
     subgraph arc["Arcade"]
-        A1[SimConnector thread] --> A2[strategy_pipeline.py]
+        A1[SimConnector thread] -->|lap state| A2[strategy_pipeline.py]
     end
     subgraph web["Web app"]
         W1[React SPA] -->|HTTP| W2["/api/v1/strategy/recommend"]
         W1 -->|SSE| W3["/api/v1/strategy/simulate"]
     end
 
-    C2 --> ENG
-    A2 --> ENG
-    W3 --> ENG
+    C4 -->|lap inputs| ENG
+    C5 -->|lap inputs| ENG
+    A2 -->|lap inputs| ENG
+    W3 -->|lap inputs| ENG
 
-    ENG["run_lap wrapper<br/>input scoping + rich/no-llm profile"]
-    W2 -. "direct endpoint call" .-> N31["N31 orchestrator<br/>routing · agents · Monte Carlo · synthesis"]
-    ENG --> N31
-    N31 --> OUT[StrategyRecommendation<br/>run_lap also returns agent_outputs and timings]
+    ENG["run_lap wrapper<br/>input scoping + profile"]
+    W2 -. direct endpoint call .-> N31["N31 orchestrator<br/>routing · agents · Monte Carlo · synthesis"]
+    ENG -->|rich profile| N31
+    ENG -->|no-llm profile| OFF["Deterministic agents<br/>and synthesis"]
+    N31 -->|returns| OUT[StrategyRecommendation]
+    OFF -->|returns| OUT
 ```
 
-`/api/v1/strategy/simulate` and the CLI/Arcade paths use `run_lap`. The single-lap `/api/v1/strategy/recommend` handler instead builds the race state and calls `run_strategy_orchestrator_from_state` directly. Both use the N31 orchestration logic, but `/recommend` bypasses the engine wrapper and its profile selection.
+The wizard reuses a live worker for the same provider mode and replaces it
+on a mode change. The one-shot `f1-sim` fallback is available only on startup
+failure before `RUN` sending begins. The parent never replays a dispatched run.
 
-The wrapper callers share GP scoping, caller-owned decision memory and the `rich` or `no-llm` profile. The direct `/recommend` path has its own request-to-`RaceState` conversion and is stateless. Outputs can differ because the wrapper carries race memory and the profiles run different agents.
+The wrapper applies GP scoping and takes caller-owned decision memory and a
+`rich` or `no-llm` profile. The stateless `/recommend` handler builds its own
+`RaceState`. Outputs can differ when the wrapper carries race memory or applies
+a profile that changes which agents run.
 
 ```
 src/strategy/inference/engine.py

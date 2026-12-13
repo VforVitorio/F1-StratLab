@@ -41,10 +41,7 @@ _REPO_ROOT = _SCRIPT_DIR.parent
 _SUPPORTED_STRATEGY_YEAR = 2025
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
-
-from cli.theme import package_version  # noqa: E402
+from scripts.cli.theme import package_version  # noqa: E402
 
 
 def _parse_laps(value: str | None, parser: argparse.ArgumentParser) -> tuple[int, int] | None:
