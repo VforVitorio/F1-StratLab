@@ -1,6 +1,6 @@
 name: auto-update-prs
 
-# Update same-repository Dependabot PRs and refresh template checks for open PRs.
+# Update eligible same-repository Dependabot PRs when dev or main moves.
 # Human branches are never updated by this workflow.
 
 on:
@@ -19,11 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      actions: write
       contents: write
       pull-requests: write
     steps:
-      - name: Update Dependabot pull requests and refresh template checks
+      - name: Update Dependabot pull requests
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -61,12 +60,9 @@ jobs:
 
             if [ "$update_allowed" = true ]; then
               echo "Updating Dependabot PR #$pr at $head_sha"
-              update_requested=false
               update_response=""
-              if update_response=$(gh api -X PUT "repos/${GH_REPO}/pulls/${pr}/update-branch" \
+              if ! update_response=$(gh api -X PUT "repos/${GH_REPO}/pulls/${pr}/update-branch" \
                 -f expected_head_sha="$head_sha" 2>&1); then
-                update_requested=true
-              else
                 case "$update_response" in
                   *"HTTP 422"*)
                     echo "Update skipped because the branch is current or has conflicts."
@@ -77,42 +73,11 @@ jobs:
                     ;;
                 esac
               fi
-
-              if [ "$update_requested" = true ]; then
-                updated=false
-                for attempt in $(seq 1 30); do
-                  current_sha=$(gh api "repos/${GH_REPO}/pulls/${pr}" --jq '.head.sha')
-                  if [ "$current_sha" != "$head_sha" ]; then
-                    updated=true
-                    break
-                  fi
-                  sleep 2
-                done
-                if [ "$updated" != true ]; then
-                  echo "Dependabot PR #$pr update is still pending; skip template refresh."
-                  failed=1
-                  continue
-                fi
-              fi
             else
               echo "Leaving non-Dependabot or excluded PR #$pr unchanged."
-            fi
-
-            latest=$(gh api "repos/${GH_REPO}/pulls/${pr}" \
-              --jq '{base:.base.ref,head_repository:.head.repo.full_name,head_sha:.head.sha}')
-            if [ "$(jq -r '.base' <<< "$latest")" != "$BASE_REF" ] || \
-              [ "$(jq -r '.head_repository // empty' <<< "$latest")" != "$GH_REPO" ]; then
-              echo "Skipping PR #$pr template refresh because its base or head repository changed."
               continue
-            fi
-            head_sha=$(jq -r '.head_sha' <<< "$latest")
-
-            if ! gh workflow run pr-template.yml --repo "$GH_REPO" --ref "$BASE_REF" \
-              -f pull_request_number="$pr" -f head_sha="$head_sha"; then
-              echo "Could not queue template validation for PR #$pr." >&2
-              failed=1
             fi
           done <<< "$prs"
 
-          echo "Template statuses are published only by the PR template workflow. GitHub may require approval before workflows triggered by GITHUB_TOKEN run."
+          echo "Dependabot pull-request updates complete."
           exit "$failed"

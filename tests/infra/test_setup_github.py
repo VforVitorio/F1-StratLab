@@ -11,7 +11,6 @@ import uuid
 from pathlib import Path
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "setup-github.sh"
@@ -115,8 +114,7 @@ def test_protection_payload_preserves_existing_rules_and_adds_branch_checks(
     assert applied["required_conversation_resolution"] is False
     assert applied["required_status_checks"]["strict"] is True
     assert set(applied["required_status_checks"]["contexts"]) == (
-        {f"test-{branch}"}
-        | {f"{name}-{branch}" for name in ("test", "lint", "typecheck", "pr-template")}
+        {f"test-{branch}"} | {f"{name}-{branch}" for name in ("lint", "typecheck")}
     )
     assert "checks" not in applied["required_status_checks"]
     assert applied["required_pull_request_reviews"]["required_approving_review_count"] == 1
@@ -281,103 +279,6 @@ def _api_protection_response(payload: dict[str, object]) -> dict[str, object]:
     return response
 
 
-def _workflow(path: str) -> dict[str, object]:
-    with (ROOT / path).open(encoding="utf-8") as source:
-        return yaml.safe_load(source)
-
-
-def _workflow_events(workflow: dict[str, object]) -> dict[str, object]:
-    return workflow.get("on") or workflow.get(True) or {}
-
-
-def test_template_status_has_one_serialized_publisher() -> None:
-    template = _workflow(".github/workflows/pr-template.yml")
-    auto_update = _workflow(".github/workflows/auto-update-prs.yml")
-    release = _workflow(".github/workflows/release-please.yml")
-
-    template_events = _workflow_events(template)
-    assert "pull_request_target" in template_events
-    assert "workflow_dispatch" in template_events
-    assert template_events["workflow_dispatch"]["inputs"]["pull_request_number"]["type"] == "number"
-    assert template_events["workflow_dispatch"]["inputs"]["head_sha"]["required"] is True
-    assert template["concurrency"]["cancel-in-progress"] is False
-    assert "github.event.pull_request.head.sha" in template["concurrency"]["group"]
-    assert "inputs.head_sha" in template["concurrency"]["group"]
-    assert template["permissions"]["statuses"] == "write"
-    assert template["jobs"]["validate-template"]["name"] == "validate-template"
-    template_command = template["jobs"]["validate-template"]["steps"][1]["run"]
-    assert "--expected-base-ref" in template_command
-    assert "--expected-head-sha" in template_command
-
-    auto_update_run = auto_update["jobs"]["update"]["steps"][0]["run"]
-    assert auto_update["jobs"]["update"]["permissions"]["actions"] == "write"
-    assert "statuses" not in auto_update["jobs"]["update"]["permissions"]
-    assert '"dependabot[bot]"' in auto_update_run
-    assert "author_id:.user.id" in auto_update_run
-    assert ".author_id == 49699333" in auto_update_run
-    assert 'startswith("dependabot/")' in auto_update_run
-    assert auto_update_run.index('"dependabot[bot]"') < auto_update_run.index("update-branch")
-    assert "gh workflow run pr-template.yml" in auto_update_run
-
-    release_dispatch = release["jobs"]["dispatch-pr-template-validation"]
-    assert release_dispatch["permissions"]["actions"] == "write"
-    assert "statuses" not in release_dispatch["permissions"]
-    assert "needs.prepare-release-lock.outputs.has_pr == 'true'" in release_dispatch["if"]
-    assert "publish-release-lock.result == 'success'" in release_dispatch["if"]
-    assert "gh workflow run pr-template.yml" in release_dispatch["steps"][0]["run"]
-    assert '-f head_sha="$head_sha"' in release_dispatch["steps"][0]["run"]
-
-
-def test_status_preflight_accepts_only_the_base_template_workflow_dispatch() -> None:
-    script = SCRIPT.read_text(encoding="utf-8")
-    assert 'elif template_event == "workflow_dispatch"' in script
-    assert 'template_run.get("head_branch") == base' in script
-    assert 'template_run.get("head_sha") == details.get("base_sha")' in script
-    assert 'if template_event == "pull_request_target"' in script
-    assert 'template_path == ".github/workflows/auto-update-prs.yml"' not in script
-    assert 'template_path == ".github/workflows/release-please.yml"' not in script
-
-    start = script.index('template_path = template_run.get("path")')
-    end = script.index("\nPY\n", start)
-    source = script[start:end]
-
-    def accepted(event: str, run: dict[str, object], details: dict[str, object]) -> bool:
-        scope: dict[str, object] = {
-            "template_run": {**run, "event": event},
-            "template_path": run["path"],
-            "template_event": event,
-            "template_source_valid": False,
-            "details": details,
-            "base": "dev",
-            "repo": "VforVitorio/F1-StratLab",
-        }
-        try:
-            exec(compile(source, "setup-github-source-policy", "exec"), scope)
-        except SystemExit:
-            return False
-        return bool(scope["template_source_valid"])
-
-    details = {
-        "head_sha": "pr-head",
-        "base_sha": "base-head",
-        "head_repository": "VforVitorio/F1-StratLab",
-        "head_repository_id": 123,
-    }
-    dispatch_run = {
-        "path": ".github/workflows/pr-template.yml",
-        "event": "workflow_dispatch",
-        "head_branch": "dev",
-        "head_sha": "base-head",
-        "head_repository": {"full_name": "VforVitorio/F1-StratLab"},
-        "conclusion": "success",
-        "status": "completed",
-    }
-    assert accepted("workflow_dispatch", dispatch_run, details)
-    assert not accepted("push", dispatch_run, details)
-    assert not accepted("pull_request", dispatch_run, details)
-    assert not accepted("workflow_dispatch", {**dispatch_run, "head_sha": "old-base"}, details)
-
-
 def _applied_api_state(local_tmp: Path, branch: str) -> None:
     payload = json.loads((local_tmp / f"{branch}.payload").read_text(encoding="utf-8"))
     original = json.loads((local_tmp / f"{branch}.json").read_text(encoding="utf-8"))
@@ -428,7 +329,7 @@ def test_protection_readback_rejects_a_required_check_from_another_app(
     payload = json.loads((local_tmp / "dev.payload").read_text(encoding="utf-8"))
     response = _api_protection_response(payload)
     for check in response["required_status_checks"]["checks"]:
-        if check["context"] == "pr-template-dev":
+        if check["context"] == "test-dev":
             check["app_id"] = 1
     current = local_tmp / "dev-current.json"
     current.write_text(json.dumps(response), encoding="utf-8")
@@ -588,7 +489,7 @@ def test_rollback_refuses_to_overwrite_a_changed_required_check_source(
     local_tmp: Path,
 ) -> None:
     original = _protection_fixture()
-    contexts = ["test-dev", "lint-dev", "typecheck-dev", "pr-template-dev"]
+    contexts = ["test-dev", "lint-dev", "typecheck-dev"]
     original["required_status_checks"] = {
         "strict": True,
         "contexts": contexts,

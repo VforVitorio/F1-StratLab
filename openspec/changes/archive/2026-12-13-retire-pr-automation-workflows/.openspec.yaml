@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-13
+goal: Remove failing automatic PR labeling and template validation while retaining human-facing templates and core CI preflight
+skip_specs: true
