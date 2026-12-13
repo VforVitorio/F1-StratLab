@@ -11,6 +11,13 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.14](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.13...v2.7.14) (2026-12-13)
+
+
+### Bug Fixes
+
+* **ci:** remove the failing labeler and PR-template automation while keeping manual templates and validation ([#1443](https://github.com/VforVitorio/F1-StratLab/pull/1443))
+
 ## [2.7.13](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.12...v2.7.13) (2026-12-13)
 
 
