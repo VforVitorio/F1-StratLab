@@ -16,8 +16,17 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 ### Performance
 
-* **cli:** reuse provider-bound worker ([c8b3a82](https://github.com/VforVitorio/F1-StratLab/commit/c8b3a8294e74d0a1d8e9c926f7bd16a87141289b))
-* **cli:** reuse provider-bound worker across simulations ([8e2a461](https://github.com/VforVitorio/F1-StratLab/commit/8e2a461d2db75a0906b76b8e2b44fc0d0dc1c8cd))
+* **cli:** reuse the loaded worker for repeated interactive simulations ([#237](https://github.com/VforVitorio/F1-StratLab/issues/237))
+
+For repeated runs with the same provider, the interactive CLI reuses the loaded worker. Local offline measurements from provider selection to the first visible recommendation:
+
+| Provider | First run, cold worker | Repeated run, warm median | Less waiting |
+|---|---:|---:|---:|
+| No LLM | 25.536 s | 2.914 s | 88.6% |
+| OpenAI, simulated responses | 31.712 s | 2.791 s | 91.2% |
+| LM Studio, simulated responses | 31.845 s | 2.823 s | 91.1% |
+
+The first run still pays the startup cost. These measurements compare the first and later requests in the same implementation, using local models and data. OpenAI and LM Studio responses were simulated, so live network and model latency are not included. This is not a direct benchmark between the previous and current releases.
 
 
 ### Documentation
