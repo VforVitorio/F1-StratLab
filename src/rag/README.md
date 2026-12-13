@@ -19,6 +19,20 @@ any query. Older indexes without a manifest remain readable with a warning.
 | `get_retriever()` | function | Returns the process-level `RagRetriever` singleton (lazy init, loads model once) |
 | `query_rag_tool` | `@tool` | LangGraph-compatible tool wrapper; returns formatted string for the LLM. Takes the season from the RunnableConfig key `configurable.season`, never as a tool argument, so the model cannot choose which rulebook it reads |
 
+### Local storage lifecycle
+
+Local Qdrant holds an exclusive lock while the client is open. The simulation
+worker calls `close_cached_retriever()` at run exit to release the lock and
+keep the cached encoder. The next retrieval that needs Qdrant reopens the
+client and validates the collection and manifest.
+
+If another process holds the lock, N31 continues the recommendation without
+regulation context for that call. The worker remains eligible for reuse and
+retrieval can reopen the store after the lock clears. Other open failures,
+collection or manifest validation failures, encoder initialisation failures
+and client close failures mark storage unhealthy. The worker retires when
+cleanup reports an unhealthy state.
+
 ### `RagRetriever` methods
 
 - `__init__(qdrant_path, collection_name, embedding_model, top_k, embedding_dim)`, validates the manifest before loading the encoder; raises `RuntimeError` for a present but incompatible manifest

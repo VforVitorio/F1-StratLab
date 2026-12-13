@@ -1,6 +1,7 @@
 """Verify CLI lap selection, inference order and per-run decision memory."""
 
 import sys
+from collections import UserDict
 from types import SimpleNamespace
 
 import pandas as pd
@@ -93,6 +94,7 @@ def test_laps_preserve_guards_radio_and_prior_history(monkeypatch, profile, riva
             profile=profile,
             rival=rival,
             on_start=lambda number: events.append(("start", number)),
+            on_inference_start=lambda number: events.append(("inference_start", number)),
         )
     )
 
@@ -111,7 +113,7 @@ def test_laps_preserve_guards_radio_and_prior_history(monkeypatch, profile, riva
     assert events == [
         (stage, number)
         for number in (6, 7, 8, 9)
-        for stage in ("start", "build", "radio", "infer", "record")
+        for stage in ("start", "build", "radio", "inference_start", "infer", "record")
         if number != 7 or stage != "record"
     ]
     assert all(memory is seen_memories[0] for memory in seen_memories)
@@ -154,3 +156,33 @@ def test_keyboard_interrupt_reaches_the_run_boundary(monkeypatch):
     )
     with pytest.raises(KeyboardInterrupt):
         next(laps.iter_lap_outcomes(race, radio, driver="NOR", profile="no-llm"))
+
+
+def test_input_fingerprint_captures_slots_without_using_object_identity():
+    class Session:
+        __slots__ = ("driver",)
+
+    class State(Session):
+        __slots__ = ("rcm_events", "unset")
+
+        def __init__(self, deployed):
+            self.driver = "NOR"
+            self.rcm_events = [{"deployed": deployed}]
+
+    fingerprint = laps._lap_input_fingerprint
+    deployed = fingerprint(State(True), {}, None)
+    assert deployed == fingerprint(State(True), {}, None)
+    assert deployed != fingerprint(State(False), {}, None)
+    other_driver = State(True)
+    other_driver.driver = "VER"
+    assert deployed != fingerprint(other_driver, {}, None)
+
+
+def test_input_fingerprint_keeps_mixed_mapping_keys_and_ignores_insertion_order():
+    fingerprint = laps._lap_input_fingerprint
+    original = {"sector": UserDict([(1, "clear"), ("1", "yellow"), ((1, 2), "SC")])}
+    reordered = {"sector": UserDict([((1, 2), "SC"), ("1", "yellow"), (1, "clear")])}
+    swapped = {"sector": UserDict([(1, "yellow"), ("1", "clear"), ((1, 2), "SC")])}
+    assert fingerprint({}, original, None) == fingerprint({}, reordered, None)
+    assert fingerprint({}, original, None) != fingerprint({}, swapped, None)
+    assert fingerprint({}, {1: "SC"}, None) != fingerprint({}, {"1": "SC"}, None)

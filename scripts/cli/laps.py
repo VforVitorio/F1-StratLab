@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -48,6 +51,41 @@ class LapOutcome:
     call_changed: bool = False
     elapsed_s: float | None = None
     error: Exception | None = None
+    input_fingerprint: str | None = None
+
+
+def _canonical_fingerprint_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        # Encode key types before sorting so 1 and "1" remain separate.
+        entries = [
+            (
+                type(key).__qualname__,
+                json.dumps(_canonical_fingerprint_value(key), separators=(",", ":"), default=str),
+                _canonical_fingerprint_value(item),
+            )
+            for key, item in value.items()
+        ]
+        entries.sort(key=lambda entry: (entry[0], entry[1]))
+        return {"mapping": entries}
+    if isinstance(value, (list, tuple)):
+        return [_canonical_fingerprint_value(item) for item in value]
+    return value
+
+
+def _lap_input_fingerprint(state: Any, lap_state: dict[str, Any], history: str | None) -> str:
+    """Fingerprint the actual session, radio, race-control and memory inputs."""
+    model_dump = getattr(state, "model_dump", None)
+    if callable(model_dump):
+        state_snapshot = model_dump(mode="python")
+    else:
+        snapshot = object.__getstate__(state)
+        state_snapshot = state if snapshot is None or isinstance(state, Mapping) else snapshot
+    payload = json.dumps(
+        _canonical_fingerprint_value([lap_state, state_snapshot, history]),
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _lap_telemetry(
@@ -89,6 +127,7 @@ def _process_lap(
     profile: Profile,
     rival_code: str | None,
     on_start: Callable[[int], None] | None,
+    on_inference_start: Callable[[int], None] | None,
 ) -> LapOutcome:
     lap_num = lap_state["lap_number"]
     driver_state = lap_state.get("driver", {})
@@ -102,6 +141,8 @@ def _process_lap(
 
     telemetry = _lap_telemetry(driver_state, lap_state.get("rivals", []), rival_code)
     started_at = time.monotonic()
+    prior_history = None
+    input_fingerprint = None
     if on_start is not None:
         on_start(lap_num)
 
@@ -116,6 +157,9 @@ def _process_lap(
             gap_ahead=telemetry.gap_ahead_s,
         )
         prior_history = memory.block()
+        input_fingerprint = _lap_input_fingerprint(state, lap_state, prior_history)
+        if on_inference_start is not None:
+            on_inference_start(lap_num)
         recommendation, outputs, _ = run_lap(
             state, race.laps_df, lap_state, profile=profile, memory=memory
         )
@@ -123,7 +167,13 @@ def _process_lap(
         call_changed = memory.last_call_changed()
     except Exception as exc:
         return LapOutcome(
-            lap_num, "ERROR", telemetry, elapsed_s=time.monotonic() - started_at, error=exc
+            lap_num,
+            "ERROR",
+            telemetry,
+            prior_history=prior_history,
+            elapsed_s=time.monotonic() - started_at,
+            error=exc,
+            input_fingerprint=input_fingerprint,
         )
 
     return LapOutcome(
@@ -135,6 +185,7 @@ def _process_lap(
         prior_history,
         call_changed,
         time.monotonic() - started_at,
+        input_fingerprint=input_fingerprint,
     )
 
 
@@ -146,6 +197,7 @@ def iter_lap_outcomes(
     profile: Profile,
     rival: str | None = None,
     on_start: Callable[[int], None] | None = None,
+    on_inference_start: Callable[[int], None] | None = None,
 ) -> Iterator[LapOutcome]:
     """Yield every in-range row with fresh memory for this invocation.
 
@@ -169,4 +221,5 @@ def iter_lap_outcomes(
             profile=profile,
             rival_code=rival_code,
             on_start=on_start,
+            on_inference_start=on_inference_start,
         )

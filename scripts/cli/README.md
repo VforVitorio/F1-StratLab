@@ -1,9 +1,9 @@
 # Strategy CLI
 
-`f1-strat` launches the `scripts/f1_sim.py` wrapper. Both `f1-strat` and
-`f1-sim` reach the original runner (PMV) in `scripts/run_simulation_cli.py`.
-The wizard reads participants, teams and lap limits from
-`data/raw/<year>/<gp>/laps.parquet`.
+`f1-strat` runs the interactive wizard with a reusable simulation worker. The
+wizard reads participants, teams and lap limits from `data/raw/<year>/<gp>/laps.parquet`.
+The `f1-sim` console command maps to `scripts.f1_sim:main` and delegates to the
+protected TFG prototype runner (PMV) in `scripts/run_simulation_cli.py`.
 
 ## How to run
 
@@ -11,12 +11,11 @@ The wizard reads participants, teams and lap limits from
 python scripts/f1_cli.py
 ```
 
-## Opt-in simulation
+## Standalone simulation
 
-[`simulate.py`](simulate.py) coordinates the opt-in simulation under
-`scripts/cli`. Run this command from the repository root with local Melbourne
-2025 data and model files already in place. It skips first-run downloads and
-real radio processing.
+[`simulate.py`](simulate.py) runs the same simulation as the wizard worker.
+This command uses local Melbourne 2025 data and model files and skips
+first-run downloads and real radio processing.
 
 ```bash
 python -m scripts.cli.simulate Melbourne NOR McLaren --year 2025 --laps 5-7 --interval 0 --no-llm --no-first-run --no-real-radios --raw-dir data/raw/2025 --featured data/processed/laps_featured_2025.parquet
@@ -24,36 +23,58 @@ python -m scripts.cli.simulate Melbourne NOR McLaren --year 2025 --laps 5-7 --in
 
 ## State lifetime
 
-Each `run_cli` call creates a new replay, radio and race-control session,
-decision memory, summary, and Live renderer. Those objects are discarded when
-the call returns, so a second call starts with a fresh race and decision
-history. Process-level model clients are outside this per-run state contract.
-A warm session in #237 must keep one provider for the process lifetime or
-rebuild cached clients before switching providers. The two-run state regression
-is in [`test_simulate.py`](../../tests/cli/test_simulate.py).
+Each run creates fresh replay, radio and race-control state, decision memory,
+summary and renderer. The child can reuse cached model resources across runs.
+
+## Worker lifecycle
+
+The parent runs the `f1-sim` preflight for 2025 before starting a child or
+dispatching a run. It reuses a live worker for the same provider mode
+(OpenAI, LM Studio or No LLM) and replaces the worker when the mode changes.
+The wizard closes the worker on exit.
+
+Startup has 30 seconds to receive `READY`. The 30-minute no-progress deadline
+starts just before sending `RUN`. Each `PROGRESS` message for the accepted run
+resets it. A startup failure before `RUN` sending begins can invoke `f1-sim`
+once as a fallback. Once sending begins, the parent never replays the run. A send failure, lost
+connection, protocol error or timeout stops the worker.
+
+`RunResult` records the radio-corpus counts, each `OK`, `ERROR`, `DNF` and
+`INCOMPLETE` lap, the fatal exception type, timing markers and resource
+constructions before and after T1.
+The run summary names `DNF` and `INCOMPLETE` outcomes and never marks them as
+all-OK. An exception after completed laps keeps the counts and timestamps
+already collected, adds the exception type and retires the worker. Resource
+construction counts distinguish objects created before and after T1. If the
+fallback process starts, the wizard reports its exit status with lap outcomes
+unknown to the parent. If it cannot start, the wizard reports that no run took
+place.
+
+At run exit the worker closes any open cached Qdrant client and keeps the
+encoder. The next retrieval can reopen the store. The
+[RAG storage lifecycle](../../src/rag/README.md#local-storage-lifecycle)
+describes lock handling and worker retirement.
 
 ## Modes
 
-- **Single Driver** — full per-lap simulation for one driver in one race.
-- **Head-to-Head** — full simulation for Driver 1; Driver 2 is tracked as a
-  rival in the *same* run via the `--rival` flag passed to
-  `run_simulation_cli.py` (no second subprocess).
+- **Single Driver** simulates one driver lap by lap.
+- **Head-to-Head** simulates Driver 1 and tracks Driver 2 via `--rival` in the same run.
 
 ## Module layout
 
-- `theme.py` — F1 brand palette (`F1_RED`, `F1_AMBER`, `F1_GREEN`, `F1_WHITE`,
+- `theme.py` contains the F1 brand palette (`F1_RED`, `F1_AMBER`, `F1_GREEN`, `F1_WHITE`,
   `F1_GRAY`), shared Rich `console` singleton, and the ASCII welcome banner.
-- `pickers.py` — `_arrow_pick` primitive (Windows `msvcrt` + POSIX `termios`
+- `pickers.py` contains the `_arrow_pick` primitive (Windows `msvcrt` + POSIX `termios`
   branches), all interactive prompts (`pick_mode`, `pick_race`, `pick_driver`,
   `pick_rival_code`, `pick_laps`, `pick_provider`,
   `ask_again`), plus `discover_races(repo_root, year)` and the
   race-scoped `_load_driver_data(repo_root, gp_name)` parquet lookup.
-- `runner.py` — `build_sim_cmd(...)` builds the argv for
-  `f1_sim.py`, `run_subprocess(cmd)` executes it with
-  `PYTHONIOENCODING=utf-8` + `PYTHONUTF8=1`, and `run_single` / `run_h2h` are
-  the two wizard flows.
-- `../f1_cli.py` — top-level entry point. Loops `pick_mode` →
-  `run_single` / `run_h2h` until the user picks Quit.
+- `runner.py` builds and validates the argument list, dispatches both wizard
+  modes and reports the result. The one-shot subprocess inherits the terminal
+  and sets `PYTHONIOENCODING=utf-8` and `PYTHONUTF8=1`.
+- `worker.py` owns the child process and its private pipe.
+- `simulate.py` runs the lap loop and returns a `RunResult`.
+- `../f1_cli.py` owns the wizard loop and the worker supervisor.
 
 ## Adding a new picker
 

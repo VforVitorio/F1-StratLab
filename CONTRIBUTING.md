@@ -149,13 +149,17 @@ Seven entry points after install (`pyproject.toml::[project.scripts]`):
 
 | Command | What it runs |
 |---|---|
-| `f1-strat` | Interactive CLI wizard (arrow-key pickers for race / driver / provider); shells out to `f1-sim` |
-| `f1-sim` | Headless CLI strategy simulation with Rich live panel (the scripted form) |
+| `f1-strat` | Interactive CLI wizard with parent preflight and a provider-bound simulation worker |
+| `f1-sim` | Headless CLI via `scripts.f1_sim:main` with a Rich live panel |
 | `f1-arcade --strategy` | 2D replay + the two PITWALL windows (AGENTS and DATA) |
 | `f1-webapp` | Post-race web app (wraps `docker compose up`: FastAPI backend + React SPA) |
 | `f1-eval` | Regenerates the model evaluation reports (`registry`, `calibration`, `hygiene`, `nlp`, `models`, `projection`, `alert-llm` subcommands) under `documents/eval_reports/` |
 | `f1-pitwall` | Opens both PITWALL windows for an Arcade process that is already running |
 | `f1-prefetch` | Prepares selected race rounds for replay; cached rounds are skipped unless `--force` is used |
+
+The wizard dispatches through [`scripts/cli/worker.py`](scripts/cli/worker.py)
+after the `f1-sim` preflight. The [simulation development guide](documents/dev_docs/simulation-guide.md#interactive-worker)
+describes worker reuse and timing markers.
 
 ## Code style
 

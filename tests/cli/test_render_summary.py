@@ -153,10 +153,10 @@ def test_error_scrollback_recovery_and_digest(monkeypatch):
     assert "Pace mode" in scrollback and "Risk" in scrollback and "Branch" in scrollback
 
     digest = stream.getvalue()[closed_at:]
-    assert "INCOMPLETE" not in digest
+    assert "1 DNF" in digest and "1 incomplete" in digest
     for field in (
         "Run complete",
-        "3 lap(s) · 1 error(s)",
+        "5 lap(s) · 2 OK · 1 error(s) · 1 DNF · 1 incomplete",
         "P3 → P2  +1",
         "STAY_OUT·1  PIT_NOW·1  DNF·1  ERROR·1",
         "pit 1  rag 1  radio alerts 2  radio src corpus/4r·2rcm",
@@ -168,6 +168,20 @@ def test_error_scrollback_recovery_and_digest(monkeypatch):
         "Traceback",
     ):
         assert field in digest
+
+
+def test_summary_never_calls_dnf_or_incomplete_laps_successful() -> None:
+    stream = StringIO()
+    console = Console(file=stream, width=120, force_terminal=False)
+    summary = RunSummary()
+    summary.record(laps.LapOutcome(1, "DNF"))
+    summary.record(laps.LapOutcome(2, "INCOMPLETE"))
+
+    summary.print(console, elapsed_s=0.0)
+
+    output = stream.getvalue()
+    assert "2 lap(s) · 0 OK · 0 error(s) · 1 DNF · 1 incomplete" in output
+    assert "All 0 lap(s) OK" not in output
 
 
 @pytest.mark.parametrize("height", [8, 24])

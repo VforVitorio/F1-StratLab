@@ -130,11 +130,12 @@ def _warm_agents(mode: RunMode) -> None:
     _get_default_tire_agent()
 
 
-def prewarm_agents(mode: RunMode) -> None:
-    """Warm the shared models for this profile after radio setup."""
-    with quiet_startup():
-        try:
+def prewarm_agents(mode: RunMode) -> bool:
+    """Warm the shared models and report whether every warmup completed."""
+    try:
+        with quiet_startup():
             _warm_agents(mode)
-        except Exception:
-            # Match the PMV's best-effort warmup. Inference reports actual failures.
-            return
+    except Exception:
+        # Match the PMV's best-effort warmup. Inference reports actual failures.
+        return False
+    return True
