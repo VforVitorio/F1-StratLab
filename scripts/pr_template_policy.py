@@ -525,7 +525,9 @@ def main() -> int:
         return _run_check_only(args)
     if args.check_pr_number is not None:
         return _run_read_only_api_check(args)
-    parser.error("Use --check-pr-number for a read-only PR check or --check-only for a local body file.")
+    parser.error(
+        "Use --check-pr-number for a read-only PR check or --check-only for a local body file."
+    )
 
 
 if __name__ == "__main__":
