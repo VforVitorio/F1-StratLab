@@ -1,4 +1,4 @@
-"""Validate human PR bodies and publish the status required by branch rules."""
+"""Validate human PR bodies without publishing GitHub commit statuses."""
 
 from __future__ import annotations
 
@@ -33,10 +33,6 @@ REQUIRED_SECTIONS = {
         "Release follow-up",
         "Known limitations",
     ),
-}
-STATUS_CONTEXTS = {
-    "dev": "pr-template-dev",
-    "main": "pr-template-main",
 }
 RELEASE_PLEASE_BRANCH = "release-please--branches--main--components--f1-strat-manager"
 DEPENDABOT_BOT_ID = 49699333
@@ -375,7 +371,7 @@ def _list_open_pull_requests(repository: str, base: str, token: str) -> list[dic
         if len(results) < 100:
             return pull_requests
     raise RuntimeError(
-        "More than 1,000 open pull requests share this base; refusing to publish a partial result."
+        "More than 1,000 open pull requests share this base; refusing to validate a partial result."
     )
 
 
@@ -389,20 +385,8 @@ def _pull_requests_for_head(pull_requests: list[dict], base: str, head_sha: str)
     ]
 
 
-def _active_template_target(pull: dict, pull_requests: list[dict]) -> dict | None:
-    """Refresh a shared commit status through an open PR when its trigger closes."""
-    if pull.get("state") == "open":
-        return pull
-    siblings = _pull_requests_for_head(
-        pull_requests,
-        pull.get("base", {}).get("ref", ""),
-        pull.get("head", {}).get("sha", ""),
-    )
-    return min(siblings, key=lambda sibling: sibling.get("number", 0), default=None)
-
-
 def _pull_request_snapshot(pull_requests: list[dict], base: str, head_sha: str) -> list[tuple]:
-    """Capture bodies and identities for PRs sharing a status context's SHA."""
+    """Capture bodies and identities for PRs sharing a head revision."""
     return sorted(
         (
             pull.get("number"),
@@ -442,38 +426,6 @@ def validate_same_head_pr_bodies(
             for error in validate_rendered_body(base, render_markdown(pull.get("body") or ""))
         )
     return errors
-
-
-def _publish_status(
-    repository: str,
-    pull: dict,
-    token: str,
-    context: str,
-    state: str,
-    description: str,
-    target_url: str,
-) -> None:
-    sha = pull.get("head", {}).get("sha")
-    if not sha:
-        raise RuntimeError("The pull request API returned no head SHA.")
-    payload = {
-        "state": state,
-        "context": context,
-        "description": description[:140],
-    }
-    if target_url:
-        payload["target_url"] = target_url
-    url = f"https://api.github.com/repos/{repository}/statuses/{sha}"
-    _github_request(url, token, method="POST", payload=payload)
-
-
-def _read_pull_request_from_event(event_path: str) -> int:
-    event = json.loads(Path(event_path).read_text(encoding="utf-8"))
-    pull = event.get("pull_request") or {}
-    number = pull.get("number")
-    if not isinstance(number, int):
-        raise RuntimeError("The workflow event does not contain a pull request number.")
-    return number
 
 
 def _run_check_only(args: argparse.Namespace) -> int:
@@ -520,7 +472,7 @@ def _run_read_only_api_check(args: argparse.Namespace) -> int:
         pull = _get_pull_request(repository, args.check_pr_number, token)
         base = pull.get("base", {}).get("ref", "")
         head_sha = pull.get("head", {}).get("sha", "")
-        if pull.get("state") != "open" or base not in STATUS_CONTEXTS or not head_sha:
+        if pull.get("state") != "open" or base not in REQUIRED_SECTIONS or not head_sha:
             print("The pull request is closed or targets an unsupported branch.", file=sys.stderr)
             return 1
 
@@ -551,139 +503,8 @@ def _run_read_only_api_check(args: argparse.Namespace) -> int:
         return 2
 
 
-def _run_api_check(args: argparse.Namespace) -> int:
-    repository = os.environ.get("GITHUB_REPOSITORY", "")
-    token = os.environ.get("GH_TOKEN", "")
-    if not repository or not token:
-        print("GITHUB_REPOSITORY and GH_TOKEN are required.", file=sys.stderr)
-        return 2
-
-    try:
-        number = args.pr_number or _read_pull_request_from_event(
-            args.event_file or os.environ.get("GITHUB_EVENT_PATH", "")
-        )
-        pull = _get_pull_request(repository, number, token)
-        expected_base_ref = getattr(args, "expected_base_ref", None)
-        if expected_base_ref and pull.get("base", {}).get("ref") != expected_base_ref:
-            print(
-                "The PR base changed before the dispatched validation started.",
-                file=sys.stderr,
-            )
-            return 1
-        expected_head_sha = getattr(args, "expected_head_sha", None)
-        if expected_head_sha and pull.get("head", {}).get("sha") != expected_head_sha:
-            print(
-                "The PR head changed before the dispatched validation started.",
-                file=sys.stderr,
-            )
-            return 1
-        if pull.get("state") == "closed":
-            base = pull.get("base", {}).get("ref", "")
-            closed_page = _list_open_pull_requests(repository, base, token)
-            pull = _active_template_target(pull, closed_page)
-            if pull is None:
-                print("No open PR shares this head; no template status needs refreshing.")
-                return 0
-            number = pull["number"]
-        elif pull.get("state") != "open":
-            print("The pull request is neither open nor closed.", file=sys.stderr)
-            return 1
-        base = pull.get("base", {}).get("ref", "")
-        context = STATUS_CONTEXTS.get(base)
-        if not context:
-            print(f"Unsupported PR target '{base}'. Expected 'dev' or 'main'.", file=sys.stderr)
-            return 2
-
-        _publish_status(
-            repository,
-            pull,
-            token,
-            context,
-            "pending",
-            "PR template validation is running.",
-            "",
-        )
-
-        latest = _get_pull_request(repository, number, token)
-        latest_base = latest.get("base", {}).get("ref", "")
-        if (
-            latest.get("state") != "open"
-            or latest.get("head", {}).get("sha") != pull.get("head", {}).get("sha")
-            or latest_base != base
-        ):
-            print(
-                "The PR head or base changed during validation; a new run must validate it.",
-                file=sys.stderr,
-            )
-            return 1
-        pull = latest
-
-        first_page = _list_open_pull_requests(repository, base, token)
-        first_snapshot = _pull_request_snapshot(
-            first_page, base, pull.get("head", {}).get("sha", "")
-        )
-
-        final_pull = _get_pull_request(repository, number, token)
-        if (
-            final_pull.get("state") != "open"
-            or final_pull.get("head", {}).get("sha") != pull.get("head", {}).get("sha")
-            or final_pull.get("base", {}).get("ref") != base
-        ):
-            print(
-                "The PR head or base changed during validation; a new run must validate it.",
-                file=sys.stderr,
-            )
-            return 1
-
-        final_page = _list_open_pull_requests(repository, base, token)
-        final_snapshot = _pull_request_snapshot(
-            final_page, base, final_pull.get("head", {}).get("sha", "")
-        )
-        if final_snapshot != first_snapshot:
-            print(
-                "A PR sharing this head changed during validation; a new run must validate it.",
-                file=sys.stderr,
-            )
-            return 1
-        errors = validate_same_head_pr_bodies(
-            final_page,
-            repository,
-            number,
-            base,
-            final_pull.get("head", {}).get("sha", ""),
-            lambda body: _render_gfm(body, repository, token),
-        )
-        pull = final_pull
-        reason = trusted_bot_reason(pull, repository)
-        state = "failure" if errors else "success"
-        description = (
-            "; ".join(errors)
-            if errors
-            else (reason or "Required sections are complete for all PRs sharing this head.")
-        )
-        description = f"body:{_body_fingerprint(final_snapshot)} {description}"
-
-        run_id = os.environ.get("GITHUB_RUN_ID")
-        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
-        target_url = f"{server}/{repository}/actions/runs/{run_id}" if run_id else ""
-        _publish_status(repository, pull, token, context, state, description, target_url)
-        print(f"{context}: {state}.")
-        return 0 if state == "success" else 1
-    except (OSError, ValueError, RuntimeError):
-        print("Pull request template validation failed.", file=sys.stderr)
-        return 2
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--event-file", help="GitHub pull_request_target event JSON")
-    parser.add_argument("--pr-number", type=int, help="Fetch and validate a PR by number")
-    parser.add_argument(
-        "--expected-base-ref", help="Reject a dispatched validation for a stale PR base"
-    )
-    parser.add_argument(
-        "--expected-head-sha", help="Reject a dispatched validation for a stale PR head"
-    )
     parser.add_argument(
         "--check-pr-number", type=int, help="Read-only check of a current PR and same-head siblings"
     )
@@ -704,7 +525,7 @@ def main() -> int:
         return _run_check_only(args)
     if args.check_pr_number is not None:
         return _run_read_only_api_check(args)
-    return _run_api_check(args)
+    parser.error("Use --check-pr-number for a read-only PR check or --check-only for a local body file.")
 
 
 if __name__ == "__main__":

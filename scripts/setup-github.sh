@@ -18,25 +18,24 @@ fi
 command -v "$PYTHON" >/dev/null || { echo "Python is required for protection JSON handling." >&2; exit 2; }
 
 required_contexts() {
-  printf '%s\n' "test-$1" "lint-$1" "typecheck-$1" "pr-template-$1"
+  printf '%s\n' "test-$1" "lint-$1" "typecheck-$1"
 }
 
 has_successful_contexts() {
   local pull_request="$1"
   local base="$2"
-  local details final_details checks statuses final_statuses head_sha cutoff fingerprint final_fingerprint
+  local details final_details checks head_sha cutoff fingerprint final_fingerprint
   details=$(gh api "repos/$REPO/pulls/$pull_request" \
     --jq '{base:.base.ref,base_sha:.base.sha,head_repository:.head.repo.full_name,head_repository_id:.head.repo.id,head_ref:.head.ref,head_sha:.head.sha,updated_at:.updated_at}') || return 1
   [ "$(printf '%s' "$details" | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["base"])')" = "$base" ] || return 1
   [ "$(printf '%s' "$details" | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("head_repository") or "")')" = "$REPO" ] || return 1
   head_sha=$(printf '%s' "$details" | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["head_sha"])')
   checks=$(gh pr checks "$pull_request" -R "$REPO" --json name,state,completedAt,startedAt,workflow,link 2>/dev/null) || return 1
-  statuses=$(gh api "repos/$REPO/commits/$head_sha/status" 2>/dev/null) || return 1
   cutoff=$("$PYTHON" -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc)-timedelta(days=7)).isoformat(timespec="seconds").replace("+00:00", "Z"))')
   fingerprint=$(GH_TOKEN="$(gh auth token)" GITHUB_REPOSITORY="$REPO" "$PYTHON" \
     scripts/pr_template_policy.py --check-pr-number "$pull_request") || return 1
 
-  if ! GH_DETAILS="$details" GH_CHECKS="$checks" GH_STATUSES="$statuses" GH_CUTOFF="$cutoff" GH_REPO="$REPO" GH_BASE="$base" GH_FINGERPRINT="$fingerprint" \
+  if ! GH_DETAILS="$details" GH_CHECKS="$checks" GH_CUTOFF="$cutoff" GH_REPO="$REPO" GH_BASE="$base" \
     "$PYTHON" - <<'PY'
 import json
 import os
@@ -45,11 +44,9 @@ import subprocess
 
 details = json.loads(os.environ["GH_DETAILS"])
 checks = json.loads(os.environ["GH_CHECKS"])
-statuses = json.loads(os.environ["GH_STATUSES"]).get("statuses", [])
 cutoff = os.environ["GH_CUTOFF"]
 repo = os.environ["GH_REPO"]
 base = os.environ["GH_BASE"]
-fingerprint = os.environ["GH_FINGERPRINT"]
 
 for context in (f"test-{base}", f"lint-{base}", f"typecheck-{base}"):
     candidates = [
@@ -94,64 +91,6 @@ for context in (f"test-{base}", f"lint-{base}", f"typecheck-{base}"):
         or not associated_pr
     ):
         raise SystemExit(1)
-
-template_context = f"pr-template-{base}"
-target = f"https://github.com/{repo}/actions/runs/"
-template_statuses = [status for status in statuses if status.get("context") == template_context]
-if not template_statuses:
-    raise SystemExit(1)
-latest_status = max(template_statuses, key=lambda status: status.get("created_at") or "")
-if (
-    latest_status.get("state") != "success"
-    or (latest_status.get("creator") or {}).get("login") != "github-actions[bot]"
-    or not (latest_status.get("target_url") or "").startswith(target)
-    or (latest_status.get("created_at") or "") < cutoff
-    or not (latest_status.get("description") or "").startswith(f"body:{fingerprint} ")
-):
-    raise SystemExit(1)
-template_run_match = re.fullmatch(
-    re.escape(target) + r"(\d+)", latest_status.get("target_url") or ""
-)
-if not template_run_match:
-    raise SystemExit(1)
-template_run = json.loads(
-    subprocess.run(
-        ["gh", "api", f"repos/{repo}/actions/runs/{template_run_match.group(1)}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-)
-template_path = template_run.get("path")
-template_event = template_run.get("event")
-template_source_valid = False
-if template_path == ".github/workflows/pr-template.yml":
-    if template_event == "pull_request_target":
-        template_source_valid = (
-            template_run.get("conclusion") == "success"
-            and template_run.get("head_sha") == details.get("head_sha")
-            and (template_run.get("head_repository") or {}).get("full_name") == details.get("head_repository")
-            # GitHub attaches commit statuses to a SHA, which may be shared by sibling PRs.
-            # The fingerprint above covers every open sibling body on this base and head.
-            and any(
-                item.get("number")
-                and item.get("base", {}).get("ref") == base
-                and item.get("base", {}).get("sha") == details.get("base_sha")
-                and item.get("head", {}).get("sha") == details.get("head_sha")
-                and (item.get("head", {}).get("repo") or {}).get("id")
-                == details.get("head_repository_id")
-                for item in template_run.get("pull_requests", [])
-            )
-        )
-    elif template_event == "workflow_dispatch":
-        template_source_valid = (
-            template_run.get("conclusion") == "success"
-            and template_run.get("head_branch") == base
-            and template_run.get("head_sha") == details.get("base_sha")
-            and (template_run.get("head_repository") or {}).get("full_name") == repo
-        )
-if template_run.get("status") != "completed" or not template_source_valid:
-    raise SystemExit(1)
 PY
   then
     return 1
@@ -159,33 +98,6 @@ PY
   final_fingerprint=$(GH_TOKEN="$(gh auth token)" GITHUB_REPOSITORY="$REPO" "$PYTHON" \
     scripts/pr_template_policy.py --check-pr-number "$pull_request") || return 1
   [ "$fingerprint" = "$final_fingerprint" ] || return 1
-  final_statuses=$(gh api "repos/$REPO/commits/$head_sha/status" 2>/dev/null) || return 1
-  if ! GH_STATUSES_INITIAL="$statuses" GH_STATUSES_FINAL="$final_statuses" GH_BASE="$base" "$PYTHON" - <<'PY'
-import json
-import os
-
-context = f"pr-template-{os.environ['GH_BASE']}"
-initial = [
-    status
-    for status in json.loads(os.environ["GH_STATUSES_INITIAL"]).get("statuses", [])
-    if status.get("context") == context
-]
-final = [
-    status
-    for status in json.loads(os.environ["GH_STATUSES_FINAL"]).get("statuses", [])
-    if status.get("context") == context
-]
-if not initial or not final:
-    raise SystemExit(1)
-initial_latest = max(initial, key=lambda status: status.get("created_at") or "")
-final_latest = max(final, key=lambda status: status.get("created_at") or "")
-fields = ("state", "created_at", "description", "target_url")
-if any(initial_latest.get(field) != final_latest.get(field) for field in fields):
-    raise SystemExit(1)
-PY
-  then
-    return 1
-  fi
   final_details=$(gh api "repos/$REPO/pulls/$pull_request" \
     --jq '{base:.base.ref,base_sha:.base.sha,head_repository:.head.repo.full_name,head_repository_id:.head.repo.id,head_ref:.head.ref,head_sha:.head.sha,updated_at:.updated_at}') || return 1
   [ "$details" = "$final_details" ]
@@ -202,7 +114,7 @@ preflight_branch() {
     [ -n "$pull_request" ] || continue
     found=true
     if ! has_successful_contexts "$pull_request" "$base"; then
-      echo "PR #$pull_request to $base is missing current successful CI or template evidence." >&2
+      echo "PR #$pull_request to $base is missing current successful CI or valid description evidence." >&2
       return 1
     fi
     echo "Verified current $base checks on PR #$pull_request."

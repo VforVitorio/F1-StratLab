@@ -73,41 +73,28 @@ The default `.github/pull_request_template.md` is for short-lived branches targe
 `.github/PULL_REQUEST_TEMPLATE/promotion.md` with GitHub's `template` query parameter.
 The promotion form opens directly at
 [the `dev` to `main` comparison](https://github.com/VforVitorio/F1-StratLab/compare/main...dev?quick_pull=1&template=.github%2FPULL_REQUEST_TEMPLATE%2Fpromotion.md).
-The `pr-template-dev` or `pr-template-main` status validates the body against its
-target branch. Normal CI supplies test, lint, and typecheck results under
-`test-dev`/`lint-dev`/`typecheck-dev` or `test-main`/`lint-main`/`typecheck-main`.
-The setup script will configure these contexts as required only after it verifies
-current successful runs on both bases. Dependabot and Release Please use narrowly
-scoped exceptions for template prose only. GitHub may require an owner to approve
-workflows triggered by a `GITHUB_TOKEN`-created or updated PR.
+GitHub inserts the selected Markdown template into the PR body. The repository
+does not run an automated PR-body validation workflow or publish a
+`pr-template-*` status. Normal CI supplies test, lint, and typecheck results
+under `test-dev`/`lint-dev`/`typecheck-dev` or
+`test-main`/`lint-main`/`typecheck-main`. `scripts/setup-github.sh` checks the
+current successful CI contexts and validates open PR bodies locally before changing
+branch protection. The standalone `scripts/pr_template_policy.py` remains available
+for an explicit read-only manual check.
 
-A PR that first adds the base-only template workflow cannot run it from a base
-branch that does not contain that workflow yet. Do not create a substitute status
-or claim enforcement is active. Require the available normal CI checks, document
-the bootstrap limitation, then enable template requirements only after both base
-branches report current successful contexts.
-
-Only `.github/workflows/pr-template.yml` publishes the template status. The
-auto-update and Release Please workflows request a validation run through
-`workflow_dispatch`; they do not publish statuses themselves. Auto-update may
-update same-repository Dependabot PRs with the expected labels, but it never
-updates a human-authored branch.
-
-Template content is checked after rendering it with GitHub's GFM endpoint, so
-empty links, reference definitions, HTML comments, and code examples do not
-count as visible section content.
+Auto-update may update same-repository Dependabot PRs with the expected labels,
+but it never updates a human-authored branch. The workflow does not validate PR
+descriptions.
 
 Run `scripts/setup-github.sh` in preflight mode before changing branch protection.
-It requires recent successful base-specific checks for every open same-repository PR
+It requires recent successful base-specific CI checks for every open same-repository PR
 to both branches. Pass `--apply` only after reviewing the preflight; existing protection
-settings are preserved. Until those checks exist on both branches and the script is
-applied, treat template enforcement as prepared but not active.
+settings are preserved. GitHub currently does not report required status-check contexts
+for `main` or `dev`.
 
-After editing a PR body, wait for the newest template-policy run to finish before
-merging. GitHub schedules body validation asynchronously, so the prior commit status
-can remain visible briefly. Closing a PR also reruns validation for any open PR that
-shares its head commit. If a sibling changes its head and your shared status stays red,
-make the required body edit on your PR and wait for its new check.
+Use the Markdown template for the target base and review that the PR description is
+complete before merging. The repository does not publish an automated template-policy
+status.
 
 The development template records the change, related issue, OpenSpec applicability,
 real-path verification, and known risks. The promotion template records included PRs,
@@ -259,13 +246,15 @@ normal review gets a useful answer quickly without hiding the broader checks.
 See [`documents/dev_docs/testing-guide.md`](documents/dev_docs/testing-guide.md)
 for the full tier policy.
 
-Five jobs are defined in the parent workflow (`.github/workflows/ci.yml`):
+Six jobs are defined in the parent workflow (`.github/workflows/ci.yml`):
 
 | Job | Installs | Runs |
 |---|---|---|
+| `test` | nothing | Requires the test matrix to succeed and publishes the stable CI result. |
+| `test_matrix` | `uv sync --all-extras` | `pytest -v -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src` and, on Python 3.12, a CPU-only install smoke. |
 | `lint` | nothing, ruff via `uvx ruff@$RUFF_VERSION` | `ruff check .` + `ruff format --check .` |
 | `typecheck` | `uv sync --extra dev` (mypy ships in the dev extra) | `mypy src/rag/` |
-| `test` | `uv sync --all-extras` (same set: `dev` is the only extra) | `pytest -v -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src` + collected-test-count floor |
+| `pitwall-ui` | Node and Playwright | UI typecheck, build, and browser smoke when PITWALL files change (advisory). |
 | `pip-audit` | `uv export` to a requirements file | `pip-audit` against the locked deps (advisory, `continue-on-error: true` while baselining) |
 
 `test` and `typecheck` are additionally gated by `dorny/paths-filter`:
@@ -309,29 +298,24 @@ at once and stranded them for 20+ minutes.
 
 ### PR labels
 
-Every pull request gets auto-tagged with one or more `area:` labels by
-`.github/workflows/labeler.yml` (path-based via `actions/labeler@v6`).
-Dependabot PRs additionally get their label set by `dependabot.yml` so
-the tag is in place the moment the PR opens, no need to wait for the
-labeler workflow to run.
+Area labels remain available and are applied manually. Dependabot adds the
+labels declared in `dependabot.yml` to its own pull requests.
 
-| Label | Triggered by | Quick risk read |
+| Label | Use for | Quick risk read |
 |---|---|---|
 | `area: codebase` | `src/`, `scripts/`, `notebooks/` | Default to careful review, touches product code |
 | `area: deps` | `pyproject.toml`, `uv.lock`, pip Dependabot | Low-medium; `test_dep_imports.py` is the safety net |
-| `area: ci-cd` | `.github/workflows/`, `.github/dependabot.yml`, `.github/labeler.yml`, GitHub Actions Dependabot | Low impact on product; max damage is breaking the pipeline |
+| `area: ci-cd` | `.github/workflows/`, `.github/dependabot.yml`, GitHub Actions Dependabot | Low impact on product; max damage is breaking the pipeline |
 | `area: docs` | `docs/`, root `.md` files | Merge and forget |
 | `area: tests` | `tests/` | Low impact on shipping code; useful diff signal |
 
 PRs that combine labels (e.g. `area: codebase` + `area: deps`) get more
 attention than single-area PRs, since they couple a code change with a
-dependency move. The labeler workflow re-evaluates on each push, so
-labels stay in sync with the actual file diff over the life of the PR.
+dependency move. Recheck labels manually if a pull request changes scope.
 
-To add a new label, create it via `gh label create "area: <name>" --color <hex>`
-first, then add a matching block to `.github/labeler.yml`. Labels do
-not auto-create, the workflow silently skips entries pointing to
-non-existent labels.
+To add a new label, create it with `gh label create "area: <name>" --color <hex>`
+or through GitHub's label settings. Update the maintained label list in
+`scripts/setup-github.sh` if the setup helper should create it.
 
 ### Auto-update of dependency PRs
 

@@ -1,4 +1,4 @@
-"""Validate the GFM HTML used by the required pull-request status."""
+"""Validate the GFM HTML used by the optional manual pull-request check."""
 
 import subprocess
 import sys
@@ -14,8 +14,6 @@ import pytest
 import scripts.pr_template_policy as policy
 from scripts.pr_template_policy import (
     REQUIRED_SECTIONS,
-    STATUS_CONTEXTS,
-    _active_template_target,
     _body_fingerprint,
     trusted_bot_reason,
     validate_rendered_body,
@@ -316,7 +314,7 @@ def test_check_only_requires_explicit_opt_in_before_uploading_a_local_body(
     assert "--render-with-github" in capsys.readouterr().err
 
 
-def test_same_head_status_validates_every_sibling_with_github_rendering() -> None:
+def test_same_head_validation_checks_every_sibling_with_github_rendering() -> None:
     current = {
         "number": 10,
         "state": "open",
@@ -361,23 +359,6 @@ def test_body_fingerprint_changes_when_any_shared_pr_body_changes() -> None:
     assert _body_fingerprint(original) != _body_fingerprint(changed)
 
 
-def test_closed_shared_head_pr_refreshes_status_for_an_open_sibling() -> None:
-    closed = {
-        "number": 10,
-        "state": "closed",
-        "base": {"ref": "dev"},
-        "head": {"sha": "same-sha"},
-    }
-    sibling = {
-        "number": 11,
-        "state": "open",
-        "base": {"ref": "dev"},
-        "head": {"sha": "same-sha"},
-    }
-
-    assert _active_template_target(closed, []) is None
-    assert _active_template_target(closed, [sibling]) == sibling
-    assert _active_template_target(sibling, [sibling]) == sibling
 
 
 def test_dependabot_exception_requires_login_id_and_same_repository() -> None:
@@ -411,84 +392,13 @@ def test_release_please_exception_requires_exact_bot_branch_and_base() -> None:
     assert trusted_bot_reason(pull, "VforVitorio/F1-StratLab") is None
 
 
-def test_template_status_context_is_distinct_by_base() -> None:
-    assert STATUS_CONTEXTS == {
-        "dev": "pr-template-dev",
-        "main": "pr-template-main",
-    }
 
 
-def test_dispatched_validation_rejects_a_stale_head_before_publishing(monkeypatch) -> None:
-    requests = []
-    pull = {
-        "number": 10,
-        "state": "open",
-        "base": {"ref": "dev"},
-        "head": {"sha": "current-head"},
-    }
-
-    def fake_request(url, token, method="GET", payload=None):
-        requests.append((url, method, payload))
-        return pull
-
-    monkeypatch.setenv("GITHUB_REPOSITORY", "VforVitorio/F1-StratLab")
-    monkeypatch.setenv("GH_TOKEN", "test-token")
-    monkeypatch.setattr(policy, "_github_request", fake_request)
-    monkeypatch.setattr(
-        policy,
-        "_publish_status",
-        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("stale run published")),
-    )
-
-    result = policy._run_api_check(
-        Namespace(
-            pr_number=10,
-            event_file=None,
-            expected_base_ref="dev",
-            expected_head_sha="stale-head",
-        )
-    )
-
-    assert result == 1
-    assert len(requests) == 1
 
 
-def test_dispatched_validation_rejects_a_stale_base_before_publishing(monkeypatch) -> None:
-    requests = []
-    pull = {
-        "number": 10,
-        "state": "open",
-        "base": {"ref": "main"},
-        "head": {"sha": "current-head"},
-    }
-
-    def fake_request(url, token, method="GET", payload=None):
-        requests.append((url, method, payload))
-        return pull
-
-    monkeypatch.setenv("GITHUB_REPOSITORY", "VforVitorio/F1-StratLab")
-    monkeypatch.setenv("GH_TOKEN", "test-token")
-    monkeypatch.setattr(policy, "_github_request", fake_request)
-    monkeypatch.setattr(
-        policy,
-        "_publish_status",
-        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("stale run published")),
-    )
-
-    result = policy._run_api_check(
-        Namespace(
-            pr_number=10,
-            event_file=None,
-            expected_base_ref="dev",
-            expected_head_sha="current-head",
-        )
-    )
-
-    assert result == 1
-    assert len(requests) == 1
 
 
-def test_success_log_does_not_include_the_body_fingerprint(monkeypatch, capsys) -> None:
+def test_read_only_check_does_not_log_the_pr_body(monkeypatch, capsys) -> None:
     pull = {
         "number": 10,
         "state": "open",
@@ -501,8 +411,6 @@ def test_success_log_does_not_include_the_body_fingerprint(monkeypatch, capsys) 
             "repo": {"full_name": "VforVitorio/F1-StratLab", "id": 5},
         },
     }
-    published = []
-
     def fake_request(url, token, method="GET", payload=None):
         if "/pulls?" in url:
             return [pull]
@@ -510,24 +418,14 @@ def test_success_log_does_not_include_the_body_fingerprint(monkeypatch, capsys) 
 
     monkeypatch.setenv("GITHUB_REPOSITORY", "VforVitorio/F1-StratLab")
     monkeypatch.setenv("GH_TOKEN", "test-token")
-    monkeypatch.setenv("GITHUB_RUN_ID", "123")
     monkeypatch.setattr(policy, "_github_request", fake_request)
     monkeypatch.setattr(
         policy, "_render_gfm", lambda body, repository, token: _rendered_body("dev")
     )
-    monkeypatch.setattr(policy, "_publish_status", lambda *args: published.append(args))
 
-    result = policy._run_api_check(
-        Namespace(
-            pr_number=10,
-            event_file=None,
-            expected_base_ref="dev",
-            expected_head_sha="pr-head",
-        )
-    )
+    result = policy._run_read_only_api_check(Namespace(check_pr_number=10))
 
     assert result == 0
-    assert published[-1][5].startswith("body:")
     output = capsys.readouterr().out
     assert "body:" not in output
     assert "private body marker" not in output
@@ -548,8 +446,6 @@ def test_api_error_does_not_log_the_response_body(monkeypatch, capsys) -> None:
     }
 
     def fake_request(url, token, method="GET", payload=None):
-        if method == "POST":
-            return {}
         if "/pulls?" in url:
             return [pull]
         return pull
@@ -562,14 +458,7 @@ def test_api_error_does_not_log_the_response_body(monkeypatch, capsys) -> None:
     monkeypatch.setattr(policy, "_github_request", fake_request)
     monkeypatch.setattr(policy, "_render_gfm", fail_with_sensitive_response)
 
-    result = policy._run_api_check(
-        Namespace(
-            pr_number=10,
-            event_file=None,
-            expected_base_ref="dev",
-            expected_head_sha="pr-head",
-        )
-    )
+    result = policy._run_read_only_api_check(Namespace(check_pr_number=10))
 
     assert result == 2
     assert "secret-response-body" not in capsys.readouterr().err

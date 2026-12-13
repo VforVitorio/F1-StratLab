@@ -4,8 +4,8 @@
 
 - Read `CONTRIBUTING.md` and the local project guidance before changing code.
 - Use a short-lived branch and target `dev`. Promote reviewed work from `dev` to `main` with the promotion template.
-- Select the template for the actual base branch. The matching `test-dev`/`lint-dev`/`typecheck-dev` or `test-main`/`lint-main`/`typecheck-main` checks and the corresponding `pr-template-dev` or `pr-template-main` status are required on protected branches. Do not bypass or ignore a missing or failing status. Do not assume enforcement is live until GitHub confirms the matching contexts on both branches; use the setup script's read-only preflight before applying rules.
-- A first-time PR that adds the base-only template workflow cannot run that workflow until it exists on the base branch. Do not fabricate or bypass a status. If the matching template context is not yet required, record this bootstrap limitation and require the available normal CI checks. Never claim template enforcement is active until the checks exist on both branches.
+- Select the Markdown template for the actual base branch. The repository does not run automated PR-template body validation or publish a `pr-template-*` status. Normal CI uses `test-dev`/`lint-dev`/`typecheck-dev` or `test-main`/`lint-main`/`typecheck-main`.
+- GitHub currently does not report required status-check contexts for `main` or `dev`. Do not claim CI checks are enforced until GitHub confirms them; use the setup script's read-only preflight before applying branch rules. Never fabricate or bypass a status.
 - Do not commit or push. The repository owner runs those commands.
 - Do not add AI or assistant attribution to GitHub or Git history.
 

@@ -297,35 +297,3 @@ jobs:
           encoded_token=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $encoded_token" \
             push origin "HEAD:$RELEASE_BRANCH"
-  dispatch-pr-template-validation:
-    needs: [release-please, prepare-release-lock, publish-release-lock]
-    if: >-
-      ${{
-        always() &&
-        needs.release-please.result == 'success' &&
-        needs.prepare-release-lock.result == 'success' &&
-        needs.prepare-release-lock.outputs.has_pr == 'true' &&
-        (needs.publish-release-lock.result == 'success' || needs.publish-release-lock.result == 'skipped')
-      }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-      pull-requests: read
-    steps:
-      - name: Request template validation for the current Release Please PR
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ needs.prepare-release-lock.outputs.number }}
-          RELEASE_BRANCH: release-please--branches--main--components--f1-strat-manager
-        run: |
-          set -euo pipefail
-          details=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" \
-            --jq '{state,author:.user.login,author_id:.user.id,base_ref:.base.ref,head_ref:.head.ref,head_repo:.head.repo.full_name,head_sha:.head.sha}')
-          jq -e --arg repo "$GH_REPO" --arg branch "$RELEASE_BRANCH" --argjson bot_id 41898282 \
-            '.state == "open" and .author == "github-actions[bot]" and .author_id == $bot_id and .base_ref == "main" and .head_ref == $branch and .head_repo == $repo' \
-            <<< "$details" >/dev/null
-          head_sha=$(jq -r '.head_sha' <<< "$details")
-          gh workflow run pr-template.yml --repo "$GH_REPO" --ref main \
-            -f pull_request_number="$PR_NUMBER" -f head_sha="$head_sha"
