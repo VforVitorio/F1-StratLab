@@ -11,6 +11,19 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.13](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.12...v2.7.13) (2026-12-13)
+
+
+### Performance
+
+* **cli:** reuse provider-bound worker ([c8b3a82](https://github.com/VforVitorio/F1-StratLab/commit/c8b3a8294e74d0a1d8e9c926f7bd16a87141289b))
+* **cli:** reuse provider-bound worker across simulations ([8e2a461](https://github.com/VforVitorio/F1-StratLab/commit/8e2a461d2db75a0906b76b8e2b44fc0d0dc1c8cd))
+
+
+### Documentation
+
+* **openspec:** archive CLI worker change ([5d8eebe](https://github.com/VforVitorio/F1-StratLab/commit/5d8eebeece5a7a47f5071f009bcc30eb35ca4f85))
+
 ## [2.7.12](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.11...v2.7.12) (2026-12-12)
 
 
