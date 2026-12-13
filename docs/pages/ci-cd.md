@@ -31,7 +31,7 @@ The default flow is `feature branch → dev → main`. Hotfixes go via a `chore/
 
 ## CI workflows
 
-Eight workflows live under `.github/workflows/`. They run independently, on different triggers, and have different blast radii. The three below do the heavy lifting; the rest are listed after them.
+Nine workflows live under `.github/workflows/`. They run independently, on different triggers, and have different blast radii. The three below do the heavy lifting; the rest are listed after them.
 
 | Workflow | What it is for |
 |---|---|
@@ -43,17 +43,20 @@ Eight workflows live under `.github/workflows/`. They run independently, on diff
 | `codeql.yml` | SAST over the project's own code |
 | `osv-scanner.yml` | cross-ecosystem vulnerability scan |
 | `gitleaks.yml` | secret scanning over the repo and its diffs |
-| `labeler.yml` | applies `area:` labels from the changed paths |
 | `auto-update-prs.yml` | rebases low-touch PRs when `dev` moves |
+
+GitHub still inserts the branch-specific Markdown PR templates. Area labels are applied manually, except for labels configured directly in Dependabot. There is no automated PR-body status check.
 
 ### `.github/workflows/ci.yml`
 
-Triggered on push to `main`, `dev`, and `test`, and on pull request targeting `main` or `dev`. Feature branches use the pull-request trigger, so the same commit does not pay for a second push run. Five jobs run in parallel on `ubuntu-latest`:
+Triggered on push to `main` and on pull requests targeting `main` or `dev`. Six jobs are defined on `ubuntu-latest`:
 
-- `test`, path-filter gated on source, scripts, tests, data contracts, documentation, dependency, and workflow paths (via `dorny/paths-filter@v4`). When triggered: `uv sync --all-extras --frozen` (Python 3.12 on pull requests, 3.11 and 3.12 on push to `main`; the root minimum is 3.11.5), then `uv run pytest -v -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src --cov-report=term-missing --junitxml=junit.xml`, then a collected-count floor read from the junit report. The fast gate leaves model-backed measurements and external contracts to scheduled workflows.
-- `lint`, always runs, no `uv sync` needed. `uvx ruff@$RUFF_VERSION check .` and `uvx ruff@$RUFF_VERSION format --check .` as ephemeral tools, so it skips installing the whole ML/torch stack just to lint style. The version comes from the `RUFF_VERSION` variable at the top of the workflow, pinned because an unpinned `uvx ruff` resolves the newest release at run time and can turn every branch red without a commit.
-- `typecheck`, same path-filter gate as `test`. `uv sync --extra dev --frozen` then `uv run mypy src/rag/`. Narrow scope: only production-ready typed modules are checked. Caches `.mypy_cache/` keyed on `pyproject.toml` + `src/rag/**`.
-- `pip-audit`, always runs, no path filter. Exports the locked dependency set with `uv export --frozen --no-emit-project --all-extras --no-hashes` and runs the pinned `pip-audit` tool against it for same-day CVE alerts, independent of whether the diff touches `uv.lock`. Advisory (`continue-on-error: true`) while baselining.
+- `test` publishes the stable CI result after the test matrix succeeds.
+- `test_matrix` runs the path-filtered pytest suite. Pull requests use Python 3.12; pushes to `main` use Python 3.11 and 3.12. The Python 3.12 leg also checks the CPU-only install.
+- `lint` always runs Ruff checks and formatting, without syncing the ML/torch dependencies.
+- `typecheck` uses the path filter and runs `mypy src/rag/`.
+- `pitwall-ui` checks the UI when PITWALL or Arcade paths change. TypeScript, the Vite build, and the browser smoke are advisory.
+- `pip-audit` exports the locked Python dependencies and checks them with the pinned tool. The job is advisory while baselining.
 
 The jobs are deliberately decoupled. A red `lint` does not stop `test` from running. `test` and `typecheck` both checkout with `fetch-depth: 0` **before** the paths-filter step, because the filter falls back to `git diff` on `push` events and needs full history.
 
@@ -110,11 +113,12 @@ suite is 107 passed and 4 skipped.
 
 ### `.github/workflows/release-please.yml`
 
-Triggered on push to `main`. Three jobs:
+Triggered on push to `main` and by manual dispatch with an existing release tag. Four jobs:
 
 1. **release-please**, runs `googleapis/release-please-action@v5` with the built-in `GITHUB_TOKEN` (not a PAT: `main` carries no required status checks on the release PR, so a PAT buys nothing here). Reads commits since the last tag and, if any commit uses a bumpable prefix (`feat:`, `fix:`, `feat!:`), opens or updates a `chore(main): release X.Y.Z` PR on the bot branch. When that PR is merged, the same job creates the tag and the GitHub Release.
 2. **publish-wheel**, gated by `if: needs.release-please.outputs.release_created == 'true'`. Checks out with `submodules: recursive` (so `src/telemetry`, the FastAPI backend, is baked into the wheel, which a prior release shipped without), runs `uv build` to produce a wheel and an sdist, then **smoke-tests the wheel** before uploading: installs it with `--no-deps` into a scratch venv and asserts all five console scripts (`f1-strat`, `f1-sim`, `f1-arcade`, `f1-webapp`, `f1-eval`) resolve and their backing modules shipped. Only then does `gh release upload` attach the wheel and sdist.
-3. **sync-uv-lock**, gated by `if: needs.release-please.outputs.prs_created == 'true'`, so it runs every time release-please opens or updates the release PR (not only on merge). release-please bumps `pyproject.toml`'s version but never `uv.lock`'s own root `version` field, which would otherwise leave the next `uv sync --frozen` CI run red on the mismatch. This job checks out the release PR's branch, runs `uv lock`, and commits the re-locked `uv.lock` back onto that branch if it changed.
+3. **prepare-release-lock** verifies the current Release Please PR and rebuilds `uv.lock` for the bumped package version.
+4. **publish-release-lock** rechecks the PR identity and head before pushing the regenerated lockfile. There is no PR-template validation dispatch job.
 
 ```yaml
 jobs:
@@ -127,9 +131,12 @@ jobs:
   publish-wheel:
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
-  sync-uv-lock:
+  prepare-release-lock:
     needs: release-please
-    if: ${{ needs.release-please.outputs.prs_created == 'true' }}
+    if: ${{ needs.release-please.result == 'success' }}
+  publish-release-lock:
+    needs: prepare-release-lock
+    if: ${{ needs.prepare-release-lock.outputs.has_pr == 'true' }}
 ```
 
 ### `.github/workflows/docs.yml`
@@ -158,7 +165,8 @@ sequenceDiagram
     Repo->>Bot: push trigger on main
     Bot->>Bot: read commits since last tag
     Bot->>Repo: open/update chore(main): release X.Y.Z PR
-    Bot->>Repo: sync-uv-lock: re-lock uv.lock, push to the release PR branch
+    Bot->>Repo: prepare-release-lock: generate a version-matched lockfile
+    Bot->>Repo: publish-release-lock: push the verified lockfile to the release PR
     Dev->>Repo: review and merge release PR
     Repo->>Bot: push trigger on main (again)
     Bot->>Rel: create tag vX.Y.Z + GitHub Release
@@ -212,7 +220,7 @@ gh api -X PUT repos/VforVitorio/F1-StratLab/pages \
 - Allow GitHub Actions to create and approve pull requests. Required for release-please to open release PRs.
 - Allow auto-merge on the repository. Required for `gh pr merge --auto` to be a valid option.
 - GitHub Pages source = `gh-pages` branch. Required for the docs site to publish.
-- Branch protection on `main` and `dev`. Required to ensure CI checks pass before merge.
+- A ruleset protects branch updates through pull requests. GitHub currently does not list required status-check contexts for `main` or `dev`; run `scripts/setup-github.sh` in preflight mode before enabling them.
 
 The release-please job runs on the built-in `GITHUB_TOKEN`, not a repository-secret PAT. An earlier setup used a `RELEASE_PLEASE_TOKEN` fine-grained PAT, but `main` carries no required status checks on the release PR, so the PAT bought nothing and an expired one silently broke the job (a stale-but-truthy secret does not fall back to `GITHUB_TOKEN`). If a future deploy needs the release PR itself to trigger CI checks, reintroducing a PAT is the fix; until then, none is configured.
 

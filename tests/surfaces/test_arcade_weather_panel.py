@@ -6,10 +6,8 @@ under the key when FastF1's sample is NaN, so the default never fired and
 ``f"{None:.1f}"`` raised inside ``on_draw``, killing the pyglet render loop
 rather than degrading one row.
 
-Two things are asserted here and they are different claims. That no input
-raises is the crash guard. That an absent reading renders ``"N/A"`` rather than
-a plausible number is the sentinel guard, and it is the one that would catch a
-"fix" that swapped the crash for an invented 18.0 C.
+The absent-reading assertion checks both failure modes: a formatting exception
+still fails the test, and an invented plausible value fails the ``"N/A"`` check.
 
 The rows are built by ``_weather_rows`` rather than by ``draw`` because
 ``draw`` needs a GL context, and a check that needs a window to run is a check
@@ -65,19 +63,6 @@ def test_a_complete_reading_still_renders_its_numbers() -> None:
     assert values["Rain"] == "DRY"
 
 
-@pytest.mark.parametrize("field", NULLABLE_FIELDS)
-def test_one_null_reading_does_not_raise(field: str) -> None:
-    """The crash guard, one field at a time.
-
-    Against the pre-#1087 code every case except ``wind_direction`` raises
-    ``TypeError: unsupported format string passed to NoneType.__format__``,
-    and ``wind_direction`` passes because ``_wind_dir`` already handled it.
-    That asymmetry is the defect: one field of six carried the fix.
-    """
-    weather = dict(FULL_READING, **{field: None})
-    _weather_rows(weather)
-
-
 @pytest.mark.parametrize(
     ("field", "label"),
     [
@@ -91,11 +76,10 @@ def test_one_null_reading_does_not_raise(field: str) -> None:
 def test_a_null_reading_renders_as_absent(field: str, label: str) -> None:
     """The sentinel guard: absent data has to LOOK absent.
 
-    Asserting ``"N/A"`` appears in the row, not merely that nothing raised.
-    A fix that returned the old 18.0 C constant would satisfy the crash guard
-    above and fail here, which is the point: a display constant the reader
-    cannot tell apart from a measurement is the collision shape that produced
-    the bug in the first place.
+    Asserting ``"N/A"`` appears in the row catches both the old formatting
+    exception and a fallback that returned the plausible but invented 18.0 C
+    constant. A display value the reader cannot tell apart from a measurement
+    is the collision that produced the bug in the first place.
     """
     weather = dict(FULL_READING, **{field: None})
     assert "N/A" in _labelled(_weather_rows(weather))[label]
