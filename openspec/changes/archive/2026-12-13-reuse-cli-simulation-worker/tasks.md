@@ -39,7 +39,7 @@
 
 - [x] 5.1 Run documentation-review against CONTRIBUTING.md, INSTALL.md, docs/pages/arcade-strategy-pipeline.md, docs/pages/getting-started.md, documents/dev_docs/simulation-guide.md, scripts/README.md, scripts/cli/README.md and src/rag/README.md. Check claims against the implementation and verify local links.
 - [x] 5.2 Complete an independent adversarial audit of the final code and recorded real-path evidence. Resolve blocking findings and rerun affected checks.
-- [ ] 5.3 Link the approved OpenSpec change from #237 and the development PR. Archive the completed change and verify the updated strategy-cli-execution and strategy-cli-season-support main specs.
+- [x] 5.3 Link the approved OpenSpec change from #237 and the development PR. Archive the completed change and verify the updated strategy-cli-execution and strategy-cli-season-support main specs.
 
 ## Workflow follow-up
 

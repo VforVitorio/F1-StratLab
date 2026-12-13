@@ -55,7 +55,7 @@ The CLI SHALL also verify the season of the raw race and featured parquet it pas
 
 #### Scenario: Effective data season cannot be verified
 
-- **WHEN** the selected raw race has missing, unreadable, or invalid season metadata, or the featured parquet is unreadable, empty, lacks `Year`, or has a missing `Year` value
+- **WHEN** the selected raw race has missing, unreadable, or invalid season metadata, or the featured parquet is unreadable, empty, lacks Year, or has a missing Year value
 - **THEN** f1-sim SHALL exit with argument-error status 2 and identify the input it could not verify
 - **AND** SHALL reject the run before initializing predictive models or providers
 

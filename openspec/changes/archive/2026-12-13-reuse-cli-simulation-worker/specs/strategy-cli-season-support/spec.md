@@ -6,7 +6,7 @@
 
 The public strategy CLI SHALL reject every requested season other than 2025 before loading race data or initializing predictive models, providers, or strategy inference.
 
-The CLI SHALL also verify the season of the raw race and featured parquet it passes to the runner before the runner initializes predictive models or providers. Before each interactive f1-strat dispatch, including requests sent to a warm worker, the wizard SHALL complete this preflight. The raw race's metadata.json SHALL declare 2025. The featured parquet SHALL have at least one row, and every row SHALL have Year equal to 2025.
+The CLI SHALL also verify the season of the raw race and featured parquet it passes to the runner before the runner initializes predictive models or providers. The raw race's `metadata.json` SHALL declare 2025. The featured parquet SHALL have at least one row, and every row SHALL have `Year` equal to 2025.
 
 #### Scenario: Single-driver strategy launcher
 
