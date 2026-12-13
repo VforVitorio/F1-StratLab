@@ -10,7 +10,8 @@ from types import ModuleType
 
 import pytest
 
-from scripts.cli.setup_run import prewarm_agents, quiet_startup, setup_run
+import scripts.cli.setup_run as setup_run_module
+from scripts.cli.setup_run import RunMode, prewarm_agents, quiet_startup, setup_run
 
 _PROVIDER = "F1_LLM_PROVIDER"
 
@@ -87,7 +88,7 @@ def warmups(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def test_rich_prewarm_order(warmups: list[str], tmp_path: Path) -> None:
     with setup_run(no_llm=False, provider="lmstudio", dotenv_path=tmp_path / ".env") as mode:
-        prewarm_agents(mode)
+        assert prewarm_agents(mode) is True
 
     assert warmups == ["pace", "radio", "situation", "pit", "tire"]
 
@@ -118,12 +119,21 @@ def test_offline_ignores_provider_and_creates_no_clients(
         assert mode.profile == "no-llm"
         assert mode.label == "no-LLM"
         assert os.environ.get(_PROVIDER) == environment
-        prewarm_agents(mode)
+        assert prewarm_agents(mode) is True
         assert os.environ.get(_PROVIDER) == environment
 
     assert warmups == ["pace", "radio"]
     assert client_calls == []
     assert os.environ.get(_PROVIDER) == environment
+
+
+def test_prewarm_failure_is_reported_without_raising(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(_mode: RunMode) -> None:
+        raise RuntimeError("fixture failure")
+
+    monkeypatch.setattr(setup_run_module, "_warm_agents", fail)
+
+    assert prewarm_agents(RunMode(provider=None)) is False
 
 
 def test_restores_terminal_and_startup_state_after_interrupt(

@@ -124,11 +124,20 @@ class RunSummary:
     ) -> int:
         """Print the digest and diagnostics outside Live and return PMV status 0."""
         failures = self._actions["ERROR"]
-        status = (
-            f"[yellow]{self._timed_laps} lap(s) · {failures} error(s)[/yellow]"
-            if failures
-            else f"[green]All {self._timed_laps} lap(s) OK[/green]"
-        )
+        dnfs = self._actions["DNF"]
+        incomplete = self._actions["INCOMPLETE"]
+        non_ok = failures + dnfs + incomplete
+        if non_ok and (dnfs or incomplete):
+            total_laps = sum(self._actions.values())
+            ok_laps = total_laps - non_ok
+            status = (
+                f"[yellow]{total_laps} lap(s) · {ok_laps} OK · {failures} error(s) · "
+                f"{dnfs} DNF · {incomplete} incomplete[/yellow]"
+            )
+        elif failures:
+            status = f"[yellow]{self._timed_laps} lap(s) · {failures} error(s)[/yellow]"
+        else:
+            status = f"[green]All {self._timed_laps} lap(s) OK[/green]"
         action_mix = "  ".join(
             f"[{colour}]{action}[/{colour}]·{self._actions[action]}"
             for action, colour in _ACTION_COLOURS.items()
@@ -156,7 +165,7 @@ class RunSummary:
                 grid,
                 title="[bold]Run complete[/bold]",
                 title_align="center",
-                border_style="yellow" if failures else "green",
+                border_style="yellow" if non_ok else "green",
                 padding=(1, 2),
                 expand=False,
             )

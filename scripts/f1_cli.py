@@ -56,10 +56,6 @@ _REPO_ROOT = next(
     _SCRIPT_DIR.parent,
 )
 
-# Add scripts/ to sys.path so `from cli.*` resolves correctly
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
-
 # Also add the repo root (or tool install parent) so `from src.f1_strat_manager…`
 # resolves when running from a clone. uv tool install already installs src/* as
 # an importable package, so this is a no-op in that case.
@@ -76,10 +72,12 @@ except ImportError:
     pass  # python-dotenv not installed - rely on env vars being set manually
 
 # ── CLI package imports ────────────────────────────────────────────────────────
-from cli.pickers import ask_again, discover_races, pick_mode  # noqa: E402
-from cli.runner import run_h2h, run_single  # noqa: E402
-from cli.theme import F1_GRAY, console, make_banner, package_version  # noqa: E402
 from rich.rule import Rule  # noqa: E402
+
+from scripts.cli.pickers import ask_again, discover_races, pick_mode  # noqa: E402
+from scripts.cli.runner import run_h2h, run_single  # noqa: E402
+from scripts.cli.theme import F1_GRAY, console, make_banner, package_version  # noqa: E402
+from scripts.cli.worker import PersistentSimulationWorker  # noqa: E402
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Main loop
@@ -113,23 +111,24 @@ def _run_wizard() -> None:
         )
         return
 
-    while True:
-        mode = pick_mode()
+    with PersistentSimulationWorker() as worker:
+        while True:
+            mode = pick_mode()
 
-        if mode == "quit":
-            break
-        elif mode == "single":
-            run_single(races, _REPO_ROOT, _SCRIPT_DIR)
-        elif mode == "h2h":
-            run_h2h(races, _REPO_ROOT, _SCRIPT_DIR)
+            if mode == "quit":
+                break
+            elif mode == "single":
+                run_single(races, _REPO_ROOT, _SCRIPT_DIR, worker)
+            elif mode == "h2h":
+                run_h2h(races, _REPO_ROOT, _SCRIPT_DIR, worker)
 
-        if not ask_again():
-            break
+            if not ask_again():
+                break
 
-        console.print()
-        console.print(Rule(style=F1_GRAY))
-        console.print()
-        console.print(make_banner())
+            console.print()
+            console.print(Rule(style=F1_GRAY))
+            console.print()
+            console.print(make_banner())
 
     console.print()
     console.print(f"  [{F1_GRAY}]Goodbye. Chequered flag.[/{F1_GRAY}]")

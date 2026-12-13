@@ -22,6 +22,25 @@ uv run f1-sim Sakhir NOR McLaren --laps 15-25 --provider lmstudio
 
 LM Studio must be serving at the configured local endpoint. `--provider openai` uses the API and requires its key. `--rival VER` adds a rival column. The full option list is available with `uv run f1-sim --help`.
 
+## Interactive worker
+
+The `f1-strat` parent validates the 2025 season, race files and selection
+before dispatch. A live worker serves sequential runs for one provider mode.
+Changing the mode replaces the process. The [worker lifecycle](../../scripts/cli/README.md#worker-lifecycle)
+covers deadlines, failure handling and the one-shot fallback.
+
+The worker returns radio-corpus counts, lap counts, timestamps, fatal error
+type and resource construction counts in `RunResult`. The wizard records
+`t0_ns` after provider selection, before
+preflight. The child records `t1_ns` immediately before the first inference and
+`t2_ns` after rendering the first valid recommendation. The result reports resource
+constructions on each side of `t1_ns`. These are `perf_counter_ns()`
+timestamps. A marker is unset if the run never reaches it. If an exception
+ends a run after completed laps, the result keeps the counts and timestamps
+already collected and reports the error type. A started one-shot fallback
+returns an exit status without lap counts or child timestamps; a fallback
+that cannot start reports that no run took place.
+
 ## Debug one agent
 
 `scripts/debug_agent.py` builds a minimal `lap_state` and calls the selected `*_from_state` entry point. It does not run `RaceReplayEngine`; selecting `orchestrator` still runs N31 for that one state.

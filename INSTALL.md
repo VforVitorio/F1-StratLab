@@ -52,7 +52,7 @@ fails when a value here stops matching the code.
 | Surface | Reads `.env` | Provider when nothing is set | Overridden by | Model |
 |---|---|---|---|---|
 | `f1-sim` | repo root, source checkout only (`scripts/f1_sim.py`, then `scripts/run_simulation_cli.py`) | `lmstudio` (`src/agents/strategy_orchestrator.py`) | `--provider openai\|lmstudio`, or `--no-llm` to skip the step | sub-agents `gpt-4.1-mini` (`F1_LLM_MODEL_AGENTS`), orchestrator `gpt-5.4-mini` (`F1_LLM_MODEL_ORCHESTRATOR`) |
-| `f1-strat` | repo root in a source checkout (`scripts/f1_cli.py`) | the wizard's LLM-mode pick, which highlights "No LLM" | the wizard, always forwarded to `f1-sim` as `--provider` or `--no-llm` (`scripts/cli/runner.py`) | as `f1-sim` |
+| `f1-strat` | repo root in a source checkout (`scripts/f1_cli.py`) | the wizard's LLM-mode pick, which highlights "No LLM" | the wizard selects the worker's mode via `--provider` or `--no-llm` (`scripts/cli/runner.py`) | as `f1-sim` |
 | `f1-arcade`, `f1-pitwall` | `f1-arcade` uses python-dotenv's search from `src/arcade/main.py`; `f1-pitwall` inherits its process environment | `openai` for Arcade (`src/arcade/app.py`); PITWALL has no separate provider | `F1_LLM_PROVIDER`, or `--no-llm` for Arcade | as `f1-sim` for Arcade; none for PITWALL |
 | `f1-webapp` chat tab | repo root, then `src/telemetry/.env` as an override (`src/telemetry/backend/core/config.py`) | `lmstudio` (`src/telemetry/backend/services/chatbot/llm_service.py`) | `F1_LLM_PROVIDER`, then a bare `LLM_PROVIDER` | `gpt-5.4-mini`, or `OPENAI_CHAT_MODEL` |
 | backend `POST /simulate` | repo root, then `src/telemetry/.env` as an override | `F1_LLM_PROVIDER`, then `lmstudio` | `F1_LLM_PROVIDER`; optional request `provider` must match, otherwise HTTP 409 | as `f1-sim` |
@@ -112,9 +112,17 @@ season limit applies. Telemetry queries and replay without strategy can still us
 other seasons when data is available. Custom `--raw-dir` and `--featured` paths
 are accepted when the race metadata and featured parquet both identify 2025.
 
-Use `f1-sim --help` for the public command's options. `f1-sim` delegates to
+Use `f1-sim --help` for the public command's options. The console command maps
+to `scripts.f1_sim:main`, which delegates to
 [`scripts/run_simulation_cli.py`](scripts/run_simulation_cli.py), the protected
 internal runner from the original TFG prototype.
+
+`f1-strat` starts a worker only after the 2025 preflight succeeds in the
+parent. A live worker handles later runs in the same session for the same
+provider mode. A mode change replaces the process. If startup fails before
+`RUN` sending begins, the wizard can invoke `f1-sim` once. If that process
+starts, its exit status is reported and lap outcomes remain unknown to the
+parent. If the process cannot start, the wizard reports that no run took place.
 
 Already installed from a source checkout? `uv sync && uv run f1-strat`
 (or `uv run f1-sim ...`) works too.
