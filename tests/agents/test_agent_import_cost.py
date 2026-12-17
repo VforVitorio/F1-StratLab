@@ -25,8 +25,8 @@ make this file fail for a reason it is not about.
 
 from __future__ import annotations
 
-import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -69,11 +69,6 @@ print("@@" + json.dumps({{
 }}))
 """
 
-skip_no_langchain = pytest.mark.skipif(
-    importlib.util.find_spec("langchain_openai") is None,
-    reason="langchain_openai not installed",
-)
-
 
 @pytest.fixture(scope="module")
 def fresh_import() -> dict:
@@ -83,6 +78,15 @@ def fresh_import() -> dict:
     already imported half the tree by the time this runs and `sys.modules` in
     here answers a different question than the one being asked.
     """
+    configured_root = os.getenv("F1_STRAT_DATA_ROOT")
+    data_root = Path(configured_root).expanduser() if configured_root else ROOT / "data"
+    routing_config = data_root / "models" / "tire_degradation" / "routing_config.json"
+    if not routing_config.is_file():
+        reason = f"model artifacts are not installed; missing {routing_config}"
+        if os.getenv("F1_REQUIRE_DATA_TIER") == "1":
+            pytest.fail(reason, pytrace=False)
+        pytest.skip(reason)
+
     source = _PROBE.format(root=str(ROOT), flags=AVAILABILITY_FLAGS)
     result = subprocess.run(
         [sys.executable, "-c", source],
@@ -91,18 +95,34 @@ def fresh_import() -> dict:
         text=True,
         timeout=600,
     )
+    assert result.returncode == 0, (
+        f"agent import exited with {result.returncode}: {result.stderr[-400:]}"
+    )
     marker = [ln for ln in result.stdout.splitlines() if ln.startswith("@@")]
-    if not marker:
-        pytest.skip(f"agent import failed in a clean interpreter: {result.stderr[-400:]}")
-    return json.loads(marker[-1][2:])
+    assert marker, f"agent import did not produce its result marker: {result.stderr[-400:]}"
+    result_payload = json.loads(marker[-1][2:])
+    assert set(result_payload) == {
+        "loaded",
+        "flags",
+        "radio_pipeline_built",
+        "radio_dead_globals",
+    }
+    assert isinstance(result_payload["loaded"], list)
+    assert set(result_payload["loaded"]) >= {"src", "sys"}
+    assert isinstance(result_payload["flags"], dict)
+    assert isinstance(result_payload["radio_pipeline_built"], bool)
+    assert isinstance(result_payload["radio_dead_globals"], list)
+    return result_payload
 
 
+@pytest.mark.data
 @pytest.mark.parametrize("package", FORBIDDEN)
 def test_the_import_does_not_pull_the_llm_stack(fresh_import: dict, package: str) -> None:
     """One case per package, so a failure names which deferral came undone."""
     assert package not in fresh_import["loaded"]
 
 
+@pytest.mark.data
 def test_the_radio_models_are_not_built_at_import(fresh_import: dict) -> None:
     """Three transformer checkpoints, 17 s measured, on a run that may never
     analyse a radio message. `RadioAgentCFG.pipeline` builds them on first read.
@@ -110,6 +130,7 @@ def test_the_radio_models_are_not_built_at_import(fresh_import: dict) -> None:
     assert fresh_import["radio_pipeline_built"] is False
 
 
+@pytest.mark.data
 def test_the_dead_frame_globals_are_gone(fresh_import: dict) -> None:
     """`LAPS` was a full copy of the race frame, taken per lap and read by
     nothing; `RCM_DF` was never even written. The module docstring said so.
@@ -117,7 +138,7 @@ def test_the_dead_frame_globals_are_gone(fresh_import: dict) -> None:
     assert fresh_import["radio_dead_globals"] == []
 
 
-@skip_no_langchain
+@pytest.mark.data
 @pytest.mark.parametrize("module", sorted(AVAILABILITY_FLAGS))
 def test_the_llm_path_still_reports_itself_available(fresh_import: dict, module: str) -> None:
     """The failure mode of replacing an import with a probe.

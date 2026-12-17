@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-15
+goal: Remove confirmed false-green test behavior and narrowly avoid redundant CI
+  work without reducing the verified test surface.
