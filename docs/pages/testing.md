@@ -120,7 +120,7 @@ not whether the test is less important.
 |---|---|---|
 | `unit` | Pure hermetic logic | Included |
 | `contract` | API, schema, serialization, or fixture boundary | Included |
-| `data` | HF dataset, model weights, or measured tables | Excluded |
+| `data` | HF dataset, model weights, or measured tables | Excluded from the fast gate; optional manual data-tier run |
 | `gpu` | CUDA-dependent execution | Excluded |
 | `llm` | Live or hermetic LLM backend | Excluded until a stubbed tier exists |
 | `slow` | Expensive measurement or real-path check | Excluded |
@@ -131,12 +131,16 @@ artefacts were not present and that measurement did not run.
 
 ## CI and scheduled checks
 
-The `test` job in [`ci.yml`](https://github.com/VforVitorio/F1-StratLab/blob/main/.github/workflows/ci.yml)
+The `test_matrix` job in [`ci.yml`](https://github.com/VforVitorio/F1-StratLab/blob/main/.github/workflows/ci.yml)
 uses four xdist workers, `--dist=loadfile`, coverage, and the fast marker
-expression. Its collection floor uses the same expression, guarding against a
-broken import or accidental mass skip. The push trigger covers `main`, `dev`,
-and `test`; feature branches use the pull-request trigger, so one commit does
-not run both workflows.
+expression. The JUnit floor requires at least 1,689 collected and 1,376
+non-skipped cases, which is 90% of the 1,876-collected / 1,528-executed
+baseline measured at `5036a765`. The 12 model-import probes carry the `data`
+marker, so the current fast selection is 1,864 cases. The `test` job checks
+the matrix result. Pushes run on `main`, while pull requests target `main` or
+`dev`. The scheduled nightly does not download the model assets, so those
+probes skip there. The optional manual nightly data-tier run downloads the
+assets, executes the probes, then runs the real Melbourne CLI smoke.
 
 The excluded checks remain explicit:
 

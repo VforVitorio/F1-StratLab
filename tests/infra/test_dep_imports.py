@@ -17,15 +17,14 @@ introduce:
   ``bool_`` alias). Grows whenever an upstream bump breaks something
   real.
 
-Optional dependency checks skip only when a package is absent. If an installed
-package fails to import, the test fails. SetFit has a separate check because the
-application imports it through `RadioAgentCFG`'s Transformers compatibility shim.
+The supported CI and development environment installs all declared runtime
+dependencies and the dev group. Missing imports therefore fail. The tiktoken
+vocabulary check skips only when its public-file request fails.
 """
 
 from __future__ import annotations
 
 import importlib
-import importlib.util
 import io
 import subprocess
 import sys
@@ -33,6 +32,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+import requests
 
 # ---------------------------------------------------------------------------
 # Tier 1 — Behavioural smoke (calls real API, asserts on output)
@@ -47,7 +47,8 @@ def test_numpy_basic_ops():
     project actually touches: array creation, ``.sum()``, dtype itemsize,
     and NaN sentinel.
     """
-    np = pytest.importorskip("numpy")
+    import numpy as np
+
     arr = np.array([1, 2, 3])
     assert int(arr.sum()) == 6
     assert np.dtype("float64").itemsize == 8
@@ -61,8 +62,8 @@ def test_pandas_parquet_roundtrip():
     rename kwargs or remove implicit behaviour, and indirectly verifies
     the pyarrow link the project relies on for ``laps_featured_*.parquet``.
     """
-    pd = pytest.importorskip("pandas")
-    pytest.importorskip("pyarrow")
+    import pandas as pd
+    import pyarrow  # noqa: F401
 
     df = pd.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
     buf = io.BytesIO()
@@ -88,7 +89,6 @@ def test_scipy_signal_resample():
     Kept because scipy is a declared dependency and this is the environment
     suite, whose job is that the declared stack imports and behaves.
     """
-    pytest.importorskip("scipy")
     import numpy as np
     from scipy.signal import resample
 
@@ -103,7 +103,6 @@ def test_sklearn_pipeline_smoke():
     default kwargs (n_init in KMeans, multi_class in LogReg). This
     exercises the exact two helpers used most across the agent layer.
     """
-    pytest.importorskip("sklearn")
     import numpy as np
     from sklearn.linear_model import LogisticRegression
     from sklearn.preprocessing import StandardScaler
@@ -126,8 +125,6 @@ def test_lightgbm_fit_and_joblib_roundtrip():
     pins both that LightGBM still trains and that the joblib round-trip
     survives whatever the next bump brings.
     """
-    pytest.importorskip("lightgbm")
-    pytest.importorskip("joblib")
     import joblib
     import lightgbm as lgb
     import numpy as np
@@ -152,7 +149,6 @@ def test_xgboost_fit():
     Pins the train + predict surface used by the pace delta lap-time
     notebook; XGBoost has changed several defaults across 1.x → 2.x.
     """
-    pytest.importorskip("xgboost")
     import numpy as np
     import xgboost as xgb
 
@@ -166,7 +162,6 @@ def test_xgboost_fit():
 
 def test_catboost_fit():
     """CatBoostClassifier trains on a tiny matrix without optional GPU."""
-    pytest.importorskip("catboost")
     import numpy as np
     from catboost import CatBoostClassifier
 
@@ -188,7 +183,6 @@ def test_torch_tensor_basic():
     This checks the shared tensor API; CUDA assertions run on the Windows
     development GPU.
     """
-    pytest.importorskip("torch")
     import torch
 
     t = torch.tensor([1.0, 2.0, 3.0])
@@ -202,7 +196,6 @@ def test_transformers_autoclasses_present():
     failure mode this guards against is a major refactor that renames
     the entry points (which has happened across 4.x releases).
     """
-    pytest.importorskip("transformers")
     from transformers import AutoModel, AutoTokenizer  # noqa: F401
 
     assert callable(getattr(AutoTokenizer, "from_pretrained", None))
@@ -219,7 +212,6 @@ def test_huggingface_snapshot_signature():
     names; if a future bump renames them again, this test will catch it
     before the user hits a black screen on first launch.
     """
-    pytest.importorskip("huggingface_hub")
     import inspect
 
     from huggingface_hub import snapshot_download
@@ -240,14 +232,13 @@ def test_tiktoken_encoding_roundtrip():
     (PK-09 #296). A genuine contract break (unknown encoding name ->
     ValueError) still fails; only network errors are skipped.
     """
-    pytest.importorskip("tiktoken")
     import tiktoken
 
     try:
         enc = tiktoken.get_encoding("cl100k_base")
     except ValueError:
         raise  # unknown encoding name = a real contract regression; must fail
-    except Exception as exc:  # noqa: BLE001 - cold-cache vocab fetch is network-bound; an upstream outage must skip, not red the branch
+    except requests.exceptions.RequestException as exc:
         pytest.skip(f"tiktoken vocab fetch failed (environment/network): {exc}")
 
     tokens = enc.encode("hello world")
@@ -262,7 +253,6 @@ def test_httpx_async_client_constructs():
     constructor signature is stable but the import path has shifted
     between 0.x releases — this test pins the public entry point.
     """
-    pytest.importorskip("httpx")
     import httpx
 
     client = httpx.AsyncClient()
@@ -276,7 +266,6 @@ def test_fastapi_route_registration():
     point for every backend endpoint; a refactor that splits it across
     submodules would break the whole ``src/telemetry/backend`` layer.
     """
-    pytest.importorskip("fastapi")
     from fastapi import FastAPI
 
     app = FastAPI()
@@ -296,7 +285,6 @@ def test_langchain_openai_chat_instantiation():
     ``langchain.chat_models``, ``langchain_community.chat_models`` and
     finally ``langchain_openai``. This pins the current canonical path.
     """
-    pytest.importorskip("langchain_openai")
     from langchain_openai import ChatOpenAI
 
     llm = ChatOpenAI(api_key="sk-test-fake", model="gpt-4o-mini")
@@ -365,23 +353,16 @@ _TIER2_IMPORTS = [
 
 @pytest.mark.parametrize("module_name", _TIER2_IMPORTS)
 def test_dependency_imports(module_name):
-    """Every declared dependency must import without raising.
+    """Every declared dependency must import in the full test environment.
 
-    Captures install-time breakage (missing wheels, ABI mismatches,
-    binary conflicts) that a behavioural test would never reach. It skips
-    only when an optional package is absent; import errors from installed
-    packages must remain failures.
+    Captures missing wheels, ABI mismatches, and binary conflicts that a behavioral
+    test may never reach.
     """
-    if importlib.util.find_spec(module_name) is None:
-        pytest.skip(f"{module_name} is not installed")
     importlib.import_module(module_name)
 
 
 def test_setfit_imports_through_the_supported_radio_agent_path():
     """The SetFit compatibility shim must work before its first model load."""
-    if importlib.util.find_spec("setfit") is None:
-        pytest.skip("SetFit is not installed")
-
     script = """
 import os
 from pathlib import Path
@@ -413,7 +394,8 @@ def test_numpy_bool_alias_present():
     after community pushback. A future major could remove it again; this
     test fails loudly when that happens so the notebooks get updated.
     """
-    np = pytest.importorskip("numpy")
+    import numpy as np
+
     assert hasattr(np, "bool_")
     assert np.array([], dtype=np.bool_).dtype == bool
 
@@ -425,7 +407,8 @@ def test_pandas_copy_returns_independent_frame():
     that mutation of the copy does not leak back into the original under
     whatever defaults the installed version ships.
     """
-    pd = pytest.importorskip("pandas")
+    import pandas as pd
+
     src = pd.DataFrame({"a": [1, 2, 3]})
     copy = src.copy()
     copy.loc[0, "a"] = 99
@@ -439,7 +422,6 @@ def test_langchain_core_message_imports():
     ``langchain.schema.messages``, and finally ``langchain_core.messages``
     over a year of releases. The agent layer assumes the current path.
     """
-    pytest.importorskip("langchain_core")
     from langchain_core.messages import AIMessage, HumanMessage  # noqa: F401
 
     assert HumanMessage(content="x").content == "x"
@@ -455,7 +437,8 @@ def test_pyarrow_parquet_engine_available():
     the (much slower) fastparquet engine when present, or raises when
     not. This pins both symbols at the canonical location.
     """
-    pq = pytest.importorskip("pyarrow.parquet")
+    import pyarrow.parquet as pq
+
     assert callable(getattr(pq, "read_table", None))
     assert callable(getattr(pq, "write_table", None))
 
@@ -484,7 +467,8 @@ def test_pypdf_reader_available():
     ``ModuleNotFoundError`` the moment it tried to build the RAG index. Pins
     the entry point the RAG builder actually calls.
     """
-    pypdf = pytest.importorskip("pypdf")
+    import pypdf
+
     assert callable(getattr(pypdf, "PdfReader", None))
 
 
@@ -496,6 +480,7 @@ def test_frozendict_v2_importable():
     ``override-dependencies`` forces >=2.4.0; this pins that a fresh install
     ships an importable frozendict, not the broken 1.2 the raw pin resolves to.
     """
-    frozendict = pytest.importorskip("frozendict")
+    import frozendict
+
     major = int(frozendict.__version__.split(".")[0])
     assert major >= 2, f"frozendict {frozendict.__version__} < 2.0 — the #253 override regressed"

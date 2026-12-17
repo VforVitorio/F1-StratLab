@@ -76,6 +76,10 @@ process environment for a global install; `f1-sim` also accepts `--provider`.
 
 The CLI and backend default to LM Studio. Arcade defaults to OpenAI.
 `F1_LLM_PROVIDER` selects a provider explicitly on surfaces that read it.
+The Telemetry chat backend reads `F1_LLM_TIMEOUT` in seconds. Its default is
+120 seconds for LM Studio and 60 for OpenAI. Set a finite value greater than
+0 and at most 86,400 seconds. An invalid value stops backend startup
+with a configuration error.
 
 The model names in the table are defaults. `F1_LLM_MODEL_AGENTS` and
 `F1_LLM_MODEL_ORCHESTRATOR` override the strategy models. `OPENAI_CHAT_MODEL`

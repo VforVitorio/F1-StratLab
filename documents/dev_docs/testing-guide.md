@@ -43,7 +43,7 @@ expensive or unavailable, not merely what module it imports.
 |---|---|---|
 | `unit` | Pure logic with no external artefact or service | Every PR |
 | `contract` | API, schema, serialization, and fixture-backed boundaries | Every PR |
-| `data` | HF datasets, model weights, or real measured tables | Local data runs |
+| `data` | HF datasets, model weights, or real measured tables | Local runs or optional manual nightly data tier |
 | `gpu` | CUDA-only execution | A matching local machine |
 | `llm` | A live or hermetic LLM backend | Explicitly selected runs |
 | `slow` | Expensive measurements or real-path checks | Focused runs and nightly collection |
@@ -66,7 +66,7 @@ uv run pytest tests/eval/ -v
 # External publication contract
 uv run pytest tests/audit/test_hf_cards_are_published.py -m network -v
 
-# Collection-only guard used by CI
+# Inspect the fast-gate collection locally
 uv run pytest --co -q -m "not data and not slow and not network"
 
 # Shared RAG retrieval evaluation. Requires the local FIA PDFs and Qdrant index
@@ -162,32 +162,41 @@ PR test gate.
 
 ## CI layout
 
-`.github/workflows/ci.yml` has five jobs. `test` uses four xdist workers,
-`--dist=loadfile`, coverage, and the fast marker expression. The collected-node
-floor runs with the same expression, so a broken import or accidental mass
-skip cannot make the fast gate look healthy. `lint`, `typecheck`, and the
-PITWALL UI check remain separate jobs, while `pip-audit` remains advisory while
-its dependency baseline is resolved.
+`.github/workflows/ci.yml` has six jobs. `test_matrix` uses four xdist workers,
+`--dist=loadfile`, coverage, and the fast marker expression. The JUnit-based
+floor checks selected and non-skipped cases. The baseline at `5036a765` was
+1,876 selected and 1,528 executed on both Python versions. Twelve
+model-import probes now carry the `data` marker, reducing the fast selection
+to 1,864. CI keeps thresholds at 90% of the original baseline, which catches
+mass collection loss or an unexpected skip wave.
+`lint`, `typecheck`, and the PITWALL UI check remain separate jobs, while
+`pip-audit` remains advisory while its dependency baseline is resolved.
 
-The push trigger covers `main`, `dev`, and `test`. Feature branches rely on the
-pull-request trigger, avoiding a duplicate push run for the same commit.
-Changes to source, tests, scripts, data contracts, documentation, and workflow
-configuration still activate the Python jobs because those paths can change
-the effective test contract.
+Pushes run on `main`; pull requests target `main` or `dev`. The `test` job
+aggregates the matrix result, and there is no duplicate push run on `dev` or
+`test`.
+The fast test matrix runs for source, test, script, data-contract, documentation,
+and workflow changes because those paths can affect test behavior. Mypy checks
+`src/rag/` and reruns when Python files or stubs under `src/` or `scripts/`,
+dependency configuration, or its workflow change. This broad source filter
+catches local import changes without running for Markdown or UI-only edits.
 
 Two scheduled workflows complement the gate:
 
 - `nightly-tests.yml` runs the complete collected parent suite with four
-  workers and coverage, Monday to Friday at 03:00 UTC and on demand. The
-  repository does not version its HF data or model weights, so data-gated tests
-  still require a machine where those assets have been provisioned.
+  workers and coverage, Monday to Friday at 03:00 UTC and on demand. Scheduled
+  runs do not download HF data or model weights, so data-gated tests may skip.
+  The optional manual data-tier run provisions the assets, runs the model-import
+  probes, and then runs the real Melbourne CLI smoke.
 - `network-contracts.yml` checks that the published Hugging Face cards remain
   reachable, every Monday at 03:30 UTC and on demand.
 
-The submodule has its own CI and now runs 107 tests with 4 expected skips and
-no warnings in the hermetic environment. Its work and webapp workflows run only
-for PRs or `main` pushes, avoiding duplicate feature-branch runs. Parent changes
-must still respect the submodule's commit and pointer rules.
+The submodule has its own CI. The lightweight unit job omits parent-dependent
+checks, while `api-boundaries` checks out the pinned parent `main` commit and
+runs route-scoping and security contracts with a zero-skip assertion. The CI
+and webapp workflows push on `main` and accept pull requests targeting `main`,
+`dev`, `testVictor`, or `testSanti`. Its security scanners use those same four
+branches for pushes and pull requests.
 
 ## Dependency and warning cleanup
 

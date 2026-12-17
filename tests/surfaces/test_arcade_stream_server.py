@@ -62,7 +62,12 @@ def test_broadcast_returns_immediately_even_when_a_client_has_stalled():
     stalled = _StalledClient()
     server = _server_with(stalled)
     try:
-        assert stalled.started.wait(timeout=2.0) or True  # let the sender pick one up
+        first_started = time.perf_counter()
+        server.broadcast(lambda: {"seq": -1})
+        first_elapsed = time.perf_counter() - first_started
+        assert first_elapsed < 0.5, f"initial broadcast blocked for {first_elapsed:.2f}s"
+        assert stalled.started.wait(timeout=2.0), "the sender never entered the blocked write"
+
         started = time.perf_counter()
         for seq in range(20):
             # `seq=seq` is not decoration: the factory runs on another thread
@@ -91,19 +96,18 @@ def test_broadcast_does_not_BUILD_the_payload_on_the_caller_s_thread():
     a seek tick under schema v2 is 32 ms, about two dropped frames at 60 FPS.
     """
     ran_on: list[int] = []
+    factory_ran = threading.Event()
     server = _server_with(type("C", (), {"sendall": lambda self, m: None})())
     try:
         caller = threading.get_ident()
 
         def build() -> dict:
             ran_on.append(threading.get_ident())
+            factory_ran.set()
             return {"seq": 1}
 
         server.broadcast(build)
-        deadline = time.time() + 5
-        while not ran_on and time.time() < deadline:
-            time.sleep(0.01)
-        assert ran_on, "the factory never ran at all"
+        assert factory_ran.wait(timeout=5.0), "the factory never ran at all"
         assert ran_on[0] != caller, "the payload was still built on the caller's thread"
     finally:
         _stop_test_server(server)
@@ -119,21 +123,29 @@ def test_a_factory_that_raises_costs_its_tick_and_not_the_sender_thread():
     `_accept_loop` already pays for this lesson.
     """
     sent: list[bytes] = []
-    server = _server_with(type("C", (), {"sendall": lambda self, m: sent.append(m)})())
+    factory_raised = threading.Event()
+    second_message_sent = threading.Event()
+
+    class _RecordingClient:
+        def sendall(self, message: bytes) -> None:
+            sent.append(message)
+            second_message_sent.set()
+
+    server = _server_with(_RecordingClient())
     try:
 
         def explode() -> dict:
+            factory_raised.set()
             raise ValueError("a model output nobody guarded")
 
         server.broadcast(explode)
-        time.sleep(0.3)
+        assert factory_raised.wait(timeout=2.0), "the failing factory never ran"
         assert sent == [], "the raising tick must not reach a socket"
 
         server.broadcast(lambda: {"seq": 2})
-        deadline = time.time() + 5
-        while not sent and time.time() < deadline:
-            time.sleep(0.01)
-        assert sent, "the sender thread died with the tick that raised"
+        assert second_message_sent.wait(timeout=5.0), (
+            "the sender thread died with the tick that raised"
+        )
         assert json.loads(sent[0])["seq"] == 2
     finally:
         _stop_test_server(server)
@@ -147,24 +159,32 @@ def test_a_consumer_that_falls_behind_loses_the_STALE_payloads():
     """
     sent: list[bytes] = []
     gate = threading.Event()
+    first_write_started = threading.Event()
+    newest_message_sent = threading.Event()
 
     class _SlowClient:
         def sendall(self, message: bytes) -> None:
-            gate.wait(timeout=5.0)
+            first_write_started.set()
+            if not gate.wait(timeout=5.0):
+                return
             sent.append(message)
+            if json.loads(message)["seq"] == 49:
+                newest_message_sent.set()
 
     server = _server_with(_SlowClient())
     try:
-        for seq in range(50):
+        server.broadcast(lambda: {"seq": 0})
+        assert first_write_started.wait(timeout=2.0), "the first write never blocked"
+        for seq in range(1, 50):
             server.broadcast(lambda seq=seq: {"seq": seq})
         gate.set()
-        time.sleep(0.4)
+        assert newest_message_sent.wait(timeout=2.0), "the latest snapshot was discarded"
 
         seqs = [json.loads(m)["seq"] for m in sent]
         assert seqs, "something must reach the socket"
         assert seqs == sorted(seqs), "order must be preserved"
         assert len(seqs) < 50, "a backed-up consumer must not receive every stale payload"
-        assert max(seqs) >= 40, "the payloads kept must be the recent ones"
+        assert seqs[-1] == 49, "the consumer must receive the most recent snapshot"
     finally:
         gate.set()
         _stop_test_server(server)
@@ -173,10 +193,17 @@ def test_a_consumer_that_falls_behind_loses_the_STALE_payloads():
 def test_nothing_non_finite_reaches_a_socket():
     """The encoder is the guarantee; the sanitiser is the policy that feeds it."""
     sent: list[bytes] = []
-    server = _server_with(type("C", (), {"sendall": lambda self, m: sent.append(m)})())
+    message_sent = threading.Event()
+
+    class _RecordingClient:
+        def sendall(self, message: bytes) -> None:
+            sent.append(message)
+            message_sent.set()
+
+    server = _server_with(_RecordingClient())
     try:
         server.broadcast(lambda: {"seq": 1, "model": {"lap_time_s": float("nan")}})
-        time.sleep(0.3)
+        assert message_sent.wait(timeout=5.0), "the sanitized message never reached the socket"
 
         assert sent, "a NaN must cost its field, not the whole message"
         decoded = json.loads(
@@ -255,18 +282,11 @@ def test_the_sanitiser_walks_tuples_like_the_blame_function_does():
     survived sanitising and killed the broadcast. `dataclasses.asdict`
     preserves tuples, so the first tuple-typed model field arms it.
     """
-    import json
-    import math
-
     from src.arcade.stream import _json_safe
 
     cleaned = _json_safe({"quantiles": (1.0, float("nan"), 3.0)})
 
-    assert cleaned == {"quantiles": [1.0, None, 3.0]}, "the NaN became None, the tuple a list"
-    assert json.dumps(cleaned, allow_nan=False), "and the payload now encodes"
-    assert not any(
-        isinstance(v, float) and not math.isfinite(v) for v in cleaned["quantiles"] if v is not None
-    )
+    assert cleaned == {"quantiles": [1.0, None, 3.0]}
 
 
 # --- What happens to a subscriber the server gives up on --------------------
@@ -445,7 +465,6 @@ def test_a_transient_accept_error_does_not_shut_the_door_forever():
     acceptor.start()
 
     try:
-        time.sleep(0.3)  # let the first accept fail and the retry arm
         peer = socket_module.create_connection(("127.0.0.1", port), timeout=5)
         deadline = time.time() + 5
         while server.client_count() == 0 and time.time() < deadline:
