@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       run_data_tier:
-        description: "Download the curated 7-8 GB HF setup and run the real Melbourne CLI smoke."
+        description: "Download the curated 7-8 GB HF setup and run import probes plus the real Melbourne CLI smoke."
         required: false
         type: boolean
         default: false
@@ -71,6 +71,26 @@ jobs:
       - name: Prepare real CLI smoke data
         if: github.event_name == 'workflow_dispatch' && inputs.run_data_tier
         run: uv run python -c "from src.f1_strat_manager.data_cache import ensure_setup; ensure_setup(races=[(2025, 'Melbourne')])"
+
+      - name: Run import-cost data-tier probes
+        if: github.event_name == 'workflow_dispatch' && inputs.run_data_tier
+        env:
+          F1_REQUIRE_DATA_TIER: "1"
+        run: uv run pytest -v tests/agents/test_agent_import_cost.py -m data --junitxml=import-cost-results.xml
+
+      - name: Require all import-cost probes to run
+        if: github.event_name == 'workflow_dispatch' && inputs.run_data_tier
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          suites = list(ET.parse("import-cost-results.xml").getroot().iter("testsuite"))
+          total = sum(int(suite.get("tests", 0)) for suite in suites)
+          skipped = sum(int(suite.get("skipped", 0)) for suite in suites)
+          print(f"import-cost probes: {total} collected, {total - skipped} executed")
+          assert total == 12, f"expected 12 probes, found {total}"
+          assert skipped == 0, f"expected no skips, found {skipped}"
+          PY
 
       - name: Run real CLI data-tier smoke
         if: github.event_name == 'workflow_dispatch' && inputs.run_data_tier

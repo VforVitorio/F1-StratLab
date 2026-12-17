@@ -38,7 +38,7 @@ Nine workflows live under `.github/workflows/`. They run independently, on diffe
 | `ci.yml` | test / lint / typecheck / pip-audit, plus the PITWALL UI job |
 | `release-please.yml` | version bumps, the CHANGELOG and the release PR |
 | `docs.yml` | builds and publishes this site |
-| `nightly-tests.yml` | full data-capable pytest suite, four workers and coverage |
+| `nightly-tests.yml` | full pytest suite, four workers and coverage, plus optional manual data-tier setup |
 | `network-contracts.yml` | scheduled external Hugging Face publication contract |
 | `codeql.yml` | SAST over the project's own code |
 | `osv-scanner.yml` | cross-ecosystem vulnerability scan |
@@ -52,9 +52,9 @@ GitHub still inserts the branch-specific Markdown PR templates. Area labels are 
 Triggered on push to `main` and on pull requests targeting `main` or `dev`. Six jobs are defined on `ubuntu-latest`:
 
 - `test` publishes the stable CI result after the test matrix succeeds.
-- `test_matrix` runs the path-filtered pytest suite. Pull requests use Python 3.12; pushes to `main` use Python 3.11 and 3.12. The Python 3.12 leg also checks the CPU-only install.
+- `test_matrix` runs the path-filtered pytest suite. Pull requests use Python 3.12; pushes to `main` use Python 3.11 and 3.12. The Python 3.12 leg also checks the CPU-only install. Its JUnit floor checks both collected and executed cases against 90% of the recorded 1,876-collected / 1,528-executed baseline. The 12 model-import probes are data-marked, leaving 1,864 fast-gate cases.
 - `lint` always runs Ruff checks and formatting, without syncing the ML/torch dependencies.
-- `typecheck` uses the path filter and runs `mypy src/rag/`.
+- `typecheck` runs `mypy src/rag/` when Python files or stubs under `src/` or `scripts/`, dependency configuration, or the workflow change. Markdown and UI-only changes skip this job.
 - `pitwall-ui` checks the UI when PITWALL or Arcade paths change. TypeScript, the Vite build, and the browser smoke are advisory.
 - `pip-audit` exports the locked Python dependencies and checks them with the pinned tool. The job is advisory while baselining.
 
@@ -68,7 +68,7 @@ The parent pytest configuration registers seven explicit markers:
 |---|---|---|
 | `unit` | pure hermetic logic | included |
 | `contract` | API, schema, or fixture-backed protocol | included |
-| `data` | HF dataset or model artefacts | excluded, nightly or local |
+| `data` | HF dataset or model artefacts | excluded from the fast gate; optional manual data-tier run |
 | `gpu` | CUDA-dependent work | excluded, local hardware |
 | `llm` | live or stubbed LLM backend | excluded until a hermetic stub exists |
 | `slow` | expensive measurement or real-path test | excluded, nightly or focused |
@@ -95,6 +95,9 @@ measurement.
 
 `nightly-tests.yml` runs the full parent suite from a recursive checkout with
 four xdist workers and coverage, Monday to Friday at 03:00 UTC or on demand.
+Scheduled runs do not download the model assets, so model-dependent tests skip.
+The optional manual data-tier run prepares the assets, runs the import-cost
+probes, and then performs the real Melbourne CLI smoke.
 `network-contracts.yml` runs the Hugging Face publication contract every
 Monday at 03:30 UTC or on demand. Keeping these checks outside the PR gate
 shortens reviews without deleting the evidence-producing tests.
@@ -103,13 +106,14 @@ shortens reviews without deleting the evidence-producing tests.
 
 The telemetry submodule has its own CI in the `F1_Telemetry_Manager` repository.
 It uses `astral-sh/setup-uv@v7` with Python 3.11, pins uv to `0.9.13`, and
-caches the submodule `uv.lock`. The lint and test jobs install only the
-lightweight `ci` dependency group with `uv sync --frozen --only-group ci --no-install-project`, then run Ruff and pytest through `uv run --frozen --no-sync`. The full runtime is reserved for Docker, where the backend image
-syncs the project dependencies from the same lockfile. The parent CI checks the
-gitlink but does not replace the submodule workflow. Feature branches trigger
-the submodule workflows through pull requests only; pushes are limited to
-`main`, avoiding duplicate push and PR runs. The current hermetic submodule
-suite is 107 passed and 4 skipped.
+caches the submodule `uv.lock`. The lint and unit-test jobs install only the
+lightweight `ci` dependency group with `uv sync --frozen --only-group ci --no-install-project`.
+The `api-boundaries` job installs the locked runtime, checks out the parent
+repository at a pinned `main` commit, then runs route-scoping, payload, and
+security tests with a zero-skip assertion. The parent CI checks the gitlink but
+does not replace this workflow. The CI and webapp workflows push on `main` and
+run on pull requests targeting `main`, `dev`, `testVictor`, or `testSanti`.
+Code-scanning workflows also scan pushes and pull requests to those branches.
 
 ### `.github/workflows/release-please.yml`
 

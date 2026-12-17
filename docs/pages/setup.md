@@ -69,6 +69,7 @@ Create a `.env` file at the repo root:
 | `F1_HOST` | no | `127.0.0.1` | Host expected by the startup auth guard and used by the backend Dockerfile. It must match any Uvicorn `--host` override |
 | `F1_MCP_ENABLED` | no | `false` | Mount the external `/mcp` Streamable-HTTP endpoint. The chat pipeline uses the same tools in-process regardless |
 | `F1_CHAT_MAX_TOKENS` | no | `2048` | Server-side cap on completion tokens per chat turn |
+| `F1_LLM_TIMEOUT` | no | `120` seconds for LM Studio, `60` for OpenAI | Telemetry chat request timeout. Set a finite value greater than 0 and at most 86,400 seconds. |
 | `F1_RATE_LIMIT_OFF` | no | unset | Set to `1` to disable the per-route rate limiter (load tests only) |
 
 The webapp client does not read `BACKEND_URL`. Its optional `VITE_API_BASE`
