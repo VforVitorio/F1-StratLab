@@ -11,7 +11,7 @@
  * disagree about it on a desk where both are open.
  */
 
-import type { HeaderView } from "../../lib/agents";
+import { MISSING_READOUT, type HeaderView } from "../../lib/agents";
 import { trackStatusTreatment } from "../../lib/trackStatus";
 
 function TrackStatusChip({ header, frozen }: { header: HeaderView; frozen: boolean }) {
@@ -49,7 +49,7 @@ export function HeaderBar({ header, frozen = false }: { header: HeaderView; froz
       {/* A dash, because the last view's speed is not the replay's speed once the
           views stop arriving - `2.00x · PLAYING` is an assertion that it is still
           running. */}
-      <span className="chip">{frozen ? "—" : header.playback}</span>
+      <span className="chip">{frozen ? MISSING_READOUT : header.playback}</span>
       <span className="chip">{header.lap}</span>
     </header>
   );

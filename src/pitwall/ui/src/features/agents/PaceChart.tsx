@@ -19,22 +19,14 @@ import { useChartHover } from "../../lib/chartHover";
 import { ChartReadout, at } from "./ChartReadout";
 import { CHART_BASE, currentLapMark, lapAxis } from "./useEChart";
 
-export function PaceChart({ series, resetKey }: { series: PaceSeries; resetKey: string }) {
-  /**
-   * **The prediction stopped and the actual did not.**
-   *
-   * A tick with no `per_agent` block still carries the lap time, so the solid
-   * line keeps advancing while the dashed one and its band stay where the last
-   * prediction was. Nothing on the chart said so: the reader saw two lines,
-   * one of which had become history.
-   *
-   * Dimmed AND labelled, because dimming alone is ambiguous on a chart that
-   * already draws a translucent band, and a label alone is easy to miss.
-   */
-  const stale =
-    series.prediction_lap !== null &&
-    series.current_lap !== null &&
-    series.prediction_lap < series.current_lap;
+export function PaceChart({ series, resetKey, inactive }: {
+  series: PaceSeries;
+  resetKey: string;
+  inactive: boolean;
+}) {
+  const { prediction_lap: predictionLap, current_lap: currentLap } = series;
+  const stale = predictionLap != null && (inactive || (currentLap != null && predictionLap < currentLap));
+  const historicalLabel = stale ? `Historical prediction to L${predictionLap}` : "";
 
   const option = useMemo<EChartsOption>(
     () => ({
@@ -47,7 +39,7 @@ export function PaceChart({ series, resetKey }: { series: PaceSeries; resetKey: 
               top: 2,
               silent: true,
               style: {
-                text: `prediction to L${series.prediction_lap}`,
+                text: historicalLabel,
                 fill: series.cursor_colour,
                 font: "10px sans-serif",
               },
@@ -104,7 +96,7 @@ export function PaceChart({ series, resetKey }: { series: PaceSeries; resetKey: 
         },
       ],
     }),
-    [series, stale],
+    [series, stale, historicalLabel],
   );
 
   const [ref, instance] = useEChart(option);
@@ -122,7 +114,12 @@ export function PaceChart({ series, resetKey }: { series: PaceSeries; resetKey: 
 
   return (
     <div className="chart-hover">
-      <div className="chart" ref={ref} {...hoverProps} />
+      <div
+        className="chart"
+        ref={ref}
+        {...hoverProps}
+        aria-description={[historicalLabel, hoverProps["aria-description"]].filter(Boolean).join(". ")}
+      />
       {hover !== null ? (
         <div className="chart-hover-cursor" style={{ left: hover.pixelX }} />
       ) : null}

@@ -224,7 +224,7 @@ def build_cards(latest: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
 
 
 def build_status_bar(payload: dict[str, Any]) -> dict[str, Any]:
-    """The bottom line: the pipeline error, or the lap while streaming.
+    """Report strategy availability or the lap while streaming.
 
     `transient` mirrors the 1.5 s timeout Qt's status bar applies to the
     streaming message and not to the error, which is the difference
@@ -233,7 +233,9 @@ def build_status_bar(payload: dict[str, Any]) -> dict[str, Any]:
     strategy = payload.get("strategy") or {}
     error = strategy.get("error")
     if error:
-        return {"text": f"pipeline: {error}", "transient": False}
+        if error in ("Warming up strategy models…", "Loading radio corpus…"):
+            return {"text": error, "transient": False}
+        return {"text": "Strategy unavailable", "transient": False}
     lap = (payload.get("arcade") or {}).get("lap", "?")
     wake_state = strategy.get("wake_state")
     if wake_state:

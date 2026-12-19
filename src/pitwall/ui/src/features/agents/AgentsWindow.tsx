@@ -18,12 +18,8 @@
  *
  * Before the first view arrives the window renders what the Qt window
  * shows at startup, rather than a spinner. That is not the same as
- * `update_from(None)`: the badge is ACCENT purple and the plan line uses
- * em-dashes: `_render_idle` is what Qt paints once a tick with no
- * decision has arrived, a different moment. The scenario scores are the
- * one place that no longer follows Qt: they read `--` rather than the
- * "0%" it painted, because before the first tick nothing has been
- * simulated and 0% is a measurement.
+ * `update_from(None)`: the action is ACCENT purple at startup. Missing
+ * measurements use the same placeholder before and after the first view.
  * The connection chip is the one field taken from Qt's FIRST PAINTED
  * FRAME rather than from its constructor, because the constructor's grey
  * lasts milliseconds and is not a state anybody sees.
@@ -43,7 +39,7 @@ import { PlanPanel } from "./PlanPanel";
 import { HeaderBar } from "./HeaderBar";
 import { PaceChart } from "./PaceChart";
 import { TireChart } from "./TireChart";
-import { useAgentsView, type AgentCardView, type AgentsView } from "../../lib/agents";
+import { MISSING_READOUT, useAgentsView, type AgentCardView, type AgentsView } from "../../lib/agents";
 
 /**
  * The six consoles, for the boot view's own card map.
@@ -62,7 +58,7 @@ const CARDS: ReadonlyArray<readonly [key: string, title: string]> = [
 ];
 
 const IDLE_CARD: AgentCardView = {
-  headline: "--",
+  headline: MISSING_READOUT,
   headline_colour: "#ffffff",
   lines: [],
   status: "IDLE",
@@ -71,14 +67,16 @@ const IDLE_CARD: AgentCardView = {
   tooltip: null,
 };
 
+const IDLE_PLAN = `Pit: ${MISSING_READOUT} · Next: ${MISSING_READOUT} · UCUT: ${MISSING_READOUT}`;
+
 const IDLE_VIEW: AgentsView = {
   view_version: 0,
   seq: null,
   header: {
-    session: "--",
-    driver: "--",
+    session: MISSING_READOUT,
+    driver: MISSING_READOUT,
     lap: "L 0/0",
-    playback: "-- × · --",
+    playback: `${MISSING_READOUT} × · ${MISSING_READOUT}`,
     // `null` before a view arrives, which renders the unknown chip. There is no
     // tick yet, so the window does not know the track status, and
     // "GREEN" here would be a claim it cannot make.
@@ -94,18 +92,18 @@ const IDLE_VIEW: AgentsView = {
     connection_colour: "#9ca3af",
   },
   orchestrator: {
-    action: "--",
+    action: MISSING_READOUT,
     // ACCENT: `orchestrator_card.py:100` styles the badge at construction.
     action_colour: "#a78bfa",
     confidence: null,
     confidence_fill: 0,
-    confidence_text: "--",
+    confidence_text: MISSING_READOUT,
     confidence_colour: "#9ca3af",
-    pace: "Pace: --",
+    pace: `Pace: ${MISSING_READOUT}`,
     pace_colour: "#9ca3af",
-    risk: "Risk: --",
+    risk: `Risk: ${MISSING_READOUT}`,
     risk_colour: "#9ca3af",
-    plan: "Pit: — · Next: — · UCUT: —",
+    plan: IDLE_PLAN,
     why: "",
     why_detail: null,
     changed: "",
@@ -115,16 +113,12 @@ const IDLE_VIEW: AgentsView = {
     ["PIT_NOW", "PIT"],
     ["UNDERCUT", "UCUT"],
     ["OVERCUT", "OCUT"],
-    // `--`, not the `0%` this used to claim. Before the first tick nothing
-    // has been simulated, and "0%" is a measurement (in a unit the live
-    // view never uses), since a live absent scenario prints `--`. The same
-    // window rendered "no data" three different ways.
   ].map(([key, label]) => ({
     key,
     label,
     fill: 0,
     fill_pct: 0,
-    score: "  --",
+    score: MISSING_READOUT,
     is_winner: false,
     is_enacted: false,
     is_scored: false,
@@ -180,7 +174,7 @@ const IDLE_VIEW: AgentsView = {
     current_lap: null,
     current_pct: null,
     empty_state: null,
-    caption: "Pit: — · Next: — · UCUT: —",
+    caption: IDLE_PLAN,
   },
   // Before the first tick there is no call, so the card's own "no call yet"
   // sentence is the honest one - not "no branch plans", which asserts that a
@@ -224,6 +218,7 @@ export function AgentsWindow() {
   const { view } = useAgentsView();
   const shown = view ?? IDLE_VIEW;
   const chartKey = `${shown.header.session}/${shown.header.driver}`;
+  const paceCard = shown.cards.pace ?? IDLE_CARD;
   /**
    * Polled separately, and ONLY while there is no view (#1004).
    *
@@ -313,8 +308,10 @@ export function AgentsWindow() {
           <Console
             slot="pace"
             title="Pace"
-            card={shown.cards.pace ?? IDLE_CARD}
-            chart={<PaceChart resetKey={chartKey} series={shown.charts.pace} />}
+            card={paceCard}
+            chart={
+              <PaceChart resetKey={chartKey} series={shown.charts.pace} inactive={paceCard.status === "IDLE"} />
+            }
           />
           <Console
             slot="tire"

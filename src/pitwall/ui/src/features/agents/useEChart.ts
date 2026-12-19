@@ -8,7 +8,7 @@
  * their labels need, and autorange rather than a locked viewport.
  */
 
-import type { EChartsOption } from "echarts";
+import type { EChartsOption, LineSeriesOption } from "echarts";
 import { valueAxis } from "../../lib/chart";
 
 /**
@@ -70,15 +70,24 @@ export function secondsAxis(range: readonly [number, number]) {
  * a quantity without sharing a landmark: "now" sat at 95% of one plot and
  * 47% of the other with nothing naming it on either.
  */
-export function currentLapMark(lap: number | null | undefined, colour: string) {
+export function currentLapMark(
+  lap: number | null | undefined,
+  colour: string,
+  otherMarks: NonNullable<LineSeriesOption["markLine"]>["data"] = [],
+): LineSeriesOption["markLine"] {
   // `== null` on purpose, covering undefined too. A view built before this
   // field existed carries neither, and `undefined !== null` slipped a mark
   // with no axis position into ECharts, which throws where it renders.
-  if (lap == null) return undefined;
+  const marks = otherMarks ?? [];
+  const data = lap == null ? marks : [
+    ...marks,
+    { xAxis: lap, lineStyle: { color: colour, width: 1, type: "solid" as const } },
+  ];
+  if (!data.length) return undefined;
   return {
     silent: true,
-    symbol: "none" as const,
+    symbol: "none",
     label: { show: false },
-    data: [{ xAxis: lap, lineStyle: { color: colour, width: 1, type: "solid" as const } }],
+    data,
   };
 }
