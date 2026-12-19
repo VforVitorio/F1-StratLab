@@ -190,6 +190,8 @@ class MenuBands(NamedTuple):
     row_offsets: tuple[float, ...]
     hint_y: float
     status_y: float
+    progress_y: float
+    progress_height: float
 
     @property
     def form_bottom(self) -> float:
@@ -253,8 +255,13 @@ def menu_bands(window_height: int, groups: Sequence[str]) -> MenuBands:
     subtitle_y = window_height - MENU_SUBTITLE_TOP * scale
     hint_y = MENU_HINT_BOTTOM * scale
     status_clearance = (MENU_STATUS_FONT + 4) * scale
+    progress_offset = MENU_ROW_HEIGHT * scale * 0.55
+    progress_height = max(3.0, 4.0 * scale)
     space_above = subtitle_y - MENU_SUBTITLE_FONT * scale - centre
-    space_below = centre - hint_y - 2 * status_clearance
+    footer_height = (
+        status_clearance + progress_offset + progress_height / 2 + MENU_HINT_FONT * scale
+    )
+    space_below = centre - hint_y - footer_height
     # Keep text legible in a short window by tightening the spacing first.
     if span > 0 and space_above > 0 and space_below > 0:
         fit = min(1.0, space_above / (span / 2), space_below / (span / 2 + pitch))
@@ -262,6 +269,7 @@ def menu_bands(window_height: int, groups: Sequence[str]) -> MenuBands:
         offsets = menu_row_offsets(groups, pitch, group_gap * fit)
         span = offsets[-1]
     form_bottom_edge = centre - span / 2 - pitch
+    status_y = min(MENU_STATUS_BOTTOM * scale, form_bottom_edge - status_clearance)
     return MenuBands(
         scale=scale,
         title_y=window_height - MENU_TITLE_TOP * scale,
@@ -270,7 +278,9 @@ def menu_bands(window_height: int, groups: Sequence[str]) -> MenuBands:
         row_pitch=pitch,
         row_offsets=offsets,
         hint_y=hint_y,
-        status_y=min(MENU_STATUS_BOTTOM * scale, form_bottom_edge - status_clearance),
+        status_y=status_y,
+        progress_y=status_y - progress_offset,
+        progress_height=progress_height,
     )
 
 
@@ -628,16 +638,17 @@ class MenuView(arcade.View):
             return
         # Sized to the form so the bar reads as part of the same panel.
         half = (self._label_texts[0].content_width + 220) * bands.scale
-        bar_y = bands.status_y - MENU_ROW_HEIGHT * bands.scale * 0.55
-        height = max(3.0, 4.0 * bands.scale)
-        arcade.draw_rect_filled(arcade.XYWH(w / 2, bar_y, half * 2, height), (*CONTENT_BG, 220))
+        arcade.draw_rect_filled(
+            arcade.XYWH(w / 2, bands.progress_y, half * 2, bands.progress_height),
+            (*CONTENT_BG, 220),
+        )
         done = progress.done_fraction
         arcade.draw_rect_filled(
             arcade.XYWH(
                 w / 2 - half + half * done,
-                bar_y,
+                bands.progress_y,
                 half * 2 * done,
-                height,
+                bands.progress_height,
             ),
             ACCENT,
         )

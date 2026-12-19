@@ -485,7 +485,7 @@ def pick_laps(
 
 
 def _offer_provider_save(path: Path, provider: str) -> None:
-    from dotenv import dotenv_values, load_dotenv, set_key
+    from dotenv import dotenv_values, set_key
 
     key = "F1_LLM_PROVIDER"
     try:
@@ -493,12 +493,18 @@ def _offer_provider_save(path: Path, provider: str) -> None:
             return
         if not Confirm.ask(f"Save {provider} in {path} for future launches?", default=False):
             return
-        if key in dotenv_values(path, interpolate=False):
-            console.print("F1_LLM_PROVIDER is already set in .env. Using the choice for this run.")
-            return
-        set_key(path, key, provider, quote_mode="never")
-        # A saved choice also applies to the next run of the current wizard.
-        load_dotenv(path)
+        # Serialize the final check and write across concurrent launchers.
+        lock = path.with_name(".env.provider.lock")
+        with lock.open("x"):
+            pass
+        try:
+            if key in dotenv_values(path, interpolate=False):
+                console.print("Provider already saved. Using the choice for this run.")
+                return
+            set_key(path, key, provider, quote_mode="never")
+            os.environ[key] = provider
+        finally:
+            lock.unlink()
     except (OSError, UnicodeError):
         console.print("Could not save F1_LLM_PROVIDER in .env. Using the choice for this run.")
 

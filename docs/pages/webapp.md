@@ -12,7 +12,7 @@ That wraps `docker compose up` and brings two services online: the FastAPI backe
 
 `f1-webapp --help` works without Docker installed, so the options can be read before committing to a pull.
 
-For chat and LLM simulations, configure `F1_LLM_PROVIDER=lmstudio` or `F1_LLM_PROVIDER=openai` in the backend environment and restart it. OpenAI also requires `OPENAI_API_KEY`. Browsing telemetry needs neither provider.
+For chat and LLM simulations, configure `F1_LLM_PROVIDER=lmstudio` or `F1_LLM_PROVIDER=openai` in the backend environment. Restart a native backend. With Compose, rerun `f1-webapp` or use `docker compose up -d --force-recreate backend` to apply the new environment. OpenAI also requires `OPENAI_API_KEY`. Browsing telemetry needs neither provider.
 
 ## What is in it
 

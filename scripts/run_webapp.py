@@ -82,6 +82,8 @@ def main() -> int:
     parser.add_argument("--provider", metavar="{lmstudio,openai}")
     parser.add_argument("--no-llm", action="store_true")
     args, compose_args = parser.parse_known_args()
+    if any(arg.split("=")[0] == "--no-recreate" for arg in compose_args):
+        parser.error("Remove --no-recreate so Compose can apply the selected provider mode.")
 
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))

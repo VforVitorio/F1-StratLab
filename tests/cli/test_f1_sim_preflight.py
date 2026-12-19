@@ -5,9 +5,11 @@ import os
 import shutil
 import socket
 import sys
+from types import ModuleType
 
 import pandas as pd
 import pytest
+from dotenv import load_dotenv
 from test_menu_input_hardening import strategy_input_paths as strategy_input_paths
 
 from scripts import f1_sim
@@ -88,6 +90,48 @@ def test_headless_rich_launch_requires_provider_before_runner(
     assert exc.value.code == 2
     error = capsys.readouterr().err
     assert "F1_LLM_PROVIDER" in error and "--no-llm" in error
+
+
+def test_invalid_explicit_provider_is_rejected_before_cache_setup(monkeypatch, capsys):
+    monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
+    monkeypatch.setattr(f1_sim, "_prepare_strategy_cache", _unexpected_io)
+
+    with pytest.raises(SystemExit) as exc:
+        parse_and_validate(["Melbourne", "NOR", "McLaren", "--provider", "typo"])
+
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "--provider must be openai or lmstudio" in error
+
+
+def test_no_llm_keeps_provider_unset_during_pmv_import(monkeypatch, tmp_path, local_args):
+    dotenv_path = tmp_path / ".env"
+    dotenv_path.write_text("F1_LLM_PROVIDER=openai\n", encoding="utf-8")
+    monkeypatch.setattr(f1_sim, "_REPO_ROOT", tmp_path)
+    monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
+    monkeypatch.delenv("F1_LLM_PROVIDER")
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "0")
+    monkeypatch.setattr(sys, "argv", ["f1-sim", *local_args, "--provider", "typo"])
+    observed = []
+    pmv = ModuleType("scripts.run_simulation_cli")
+    pmv.main = lambda: observed.append((os.getenv("F1_LLM_PROVIDER"), sys.argv[1:]))
+    original_import = builtins.__import__
+
+    def import_pmv(name, *args, **kwargs):
+        if name == "scripts.run_simulation_cli":
+            load_dotenv(dotenv_path)
+            assert "F1_LLM_PROVIDER" not in os.environ
+            return pmv
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_pmv)
+
+    f1_sim.main()
+
+    [(provider, argv)] = observed
+    assert provider is None
+    assert "--no-llm" in argv and "--provider" not in argv
+    assert os.environ["PYTHON_DOTENV_DISABLED"] == "0"
 
 
 @pytest.mark.parametrize(("choice", "expected"), [(0, None), (2, "lmstudio")])
