@@ -111,6 +111,11 @@ def test_both_serving_paths_use_the_race_year_without_calling_an_llm(monkeypatch
     from src.simulation.replay_engine import RaceReplayEngine
 
     laps = _ensure_timedelta_laps(pd.read_parquet(SC_RATE_RACE_DIR / "laps.parquet"))
+    rates = pd.read_parquet(_SC_RATE_DATA, columns=["year", "event_name", "circuit_sc_rate"])
+    singapore = rates.loc[
+        (rates.year == 2024) & (rates.event_name == "Singapore Grand Prix"), "circuit_sc_rate"
+    ].unique()
+    expected = singapore.item()
     agent = RaceSituationAgent()
     monkeypatch.setattr(agent, "_run_core", lambda *_args: None)
 
@@ -130,16 +135,16 @@ def test_both_serving_paths_use_the_race_year_without_calling_an_llm(monkeypatch
             "year": 2024,
         }
     )
-    assert agent.session_meta["circuit_sc_rate"] == pytest.approx(0.0)
+    assert agent.session_meta["circuit_sc_rate"] == pytest.approx(expected)
     result = _tool(agent, "predict_sc_tool").invoke({"lap_number": 50})
-    assert "circuit_sc_rate=0.00" in result
+    assert f"circuit_sc_rate={expected:.2f}" in result
 
     replay = RaceReplayEngine(SC_RATE_RACE_DIR, driver_code="NOR", team="McLaren")
     lap_state = next(islice(replay.replay(), 49, 50))
     agent.run_from_state(lap_state, laps)
-    assert agent.session_meta["circuit_sc_rate"] == pytest.approx(0.0)
+    assert agent.session_meta["circuit_sc_rate"] == pytest.approx(expected)
     result = _tool(agent, "predict_sc_tool").invoke({"lap_number": 50})
-    assert "circuit_sc_rate=0.00" in result
+    assert f"circuit_sc_rate={expected:.2f}" in result
 
 
 def test_bands_are_never_the_raw_classifier_operating_points():
