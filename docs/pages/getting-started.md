@@ -44,8 +44,8 @@ f1-pitwall     # attach the two PITWALL windows to an arcade already running
 The wheel includes the `f1-webapp` command, but it cannot launch the web app
 by itself because the wheel does not include `docker-compose.yml`. The entry
 point wraps `docker compose up`; `uv run f1-webapp` starts the stack from a
-source checkout with its submodule initialized. Compose also requires the
-repository-root `.env` file; copy `.env.example` before starting the stack.
+source checkout with its submodule initialized. The root `.env` is optional for data browsing.
+Copy `.env.example` to `.env` to persist a provider.
 
 `f1-prefetch` exists because the first launch of any given race builds its replay telemetry, which takes minutes. It runs the same preparation the arcade menu runs, for a whole season or a rounds spec, so the wait can be paid in advance rather than while somebody is waiting to watch:
 

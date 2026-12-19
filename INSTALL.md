@@ -53,7 +53,7 @@ the configured choice for one run. Scripts must set a provider before using an L
 | `f1-strat` | repo root in a source checkout (`scripts/f1_cli.py`) | the wizard's LLM-mode pick, which highlights "No LLM" | the wizard selects the worker's mode via `--provider` or `--no-llm` (`scripts/cli/runner.py`) | as `f1-sim` |
 | `f1-arcade`, `f1-pitwall` | `f1-arcade` uses python-dotenv's search from `src/arcade/main.py`; `f1-pitwall` inherits its process environment | No default | `--provider` or `--no-llm` for Arcade | as `f1-sim` for Arcade; none for PITWALL |
 | `f1-webapp` chat tab | repo root, then `src/telemetry/.env` as an override (`src/telemetry/backend/core/config.py`) | No default | `F1_LLM_PROVIDER`, then a bare `LLM_PROVIDER` | `gpt-5.4-mini`, or `OPENAI_CHAT_MODEL` |
-| backend `POST /simulate` | repo root, then `src/telemetry/.env` as an override | No default | `F1_LLM_PROVIDER`; optional request `provider` must match, otherwise HTTP 409 | as `f1-sim` |
+| backend `POST /simulate` | repo root, then `src/telemetry/.env` as an override | No default | `F1_LLM_PROVIDER`; optional request `provider` must match for LLM runs, otherwise HTTP 409 | as `f1-sim` |
 
 ### Configuration precedence
 
@@ -65,9 +65,9 @@ The alert judge (`f1-eval alert-llm`) requires an explicit environment setting.
 
 The shell takes precedence over the root `.env`. When running the backend
 from source, `src/telemetry/.env` can override both. `POST /simulate` uses the provider configured
-for the backend process. Its optional `provider` field must match that value;
+for the backend process. For LLM runs, its optional `provider` field must match that value;
 a different value returns HTTP 409 before the SSE stream starts. To change the
-provider, update `F1_LLM_PROVIDER` and restart the backend. Requests never change
+provider, update `F1_LLM_PROVIDER` and restart the native backend or recreate the Compose backend with `docker compose up -d --force-recreate backend`. Requests never change
 the process environment or cached strategy clients.
 
 **A global tool install does not read the checkout's `.env`.** In a source

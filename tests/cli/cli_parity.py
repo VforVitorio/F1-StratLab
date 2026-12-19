@@ -32,7 +32,6 @@ from pmv_baseline import (
     input_files,
     install_network_guard,
     normalize_display,
-    pmv_source_hash,
     require_offline,
     tree_hash,
     visible_text,
@@ -290,7 +289,6 @@ def _fingerprint(source_root: Path, data_root: Path) -> dict:
         data_root / "processed" / "laps_featured_2025.parquet",
     )
     hashes = {name: file_hash(path) for name, path in inputs.items()}
-    hashes["pmv"] = pmv_source_hash(inputs["pmv"])
     manifests = {
         "models": tree_hash(
             [path for path in (data_root / "models").rglob("*") if path.is_file()], data_root

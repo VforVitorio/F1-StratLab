@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -309,7 +310,13 @@ def parse_and_validate(
     lap_range = _parse_laps(args.laps, parser)
     from scripts.cli.pickers import resolve_launch_provider
     from scripts.cli.setup_run import load_cli_env
-    from src.f1_strat_manager.provider import ProviderError
+    from src.f1_strat_manager.provider import ProviderError, resolve_provider
+
+    if args.provider is not None:
+        try:
+            args.provider = resolve_provider(args.provider, no_llm=args.no_llm)
+        except ProviderError:
+            parser.error("--provider must be openai or lmstudio. Use --no-llm to skip inference.")
 
     dotenv_path = _REPO_ROOT / ".env"
     load_cli_env(dotenv_path, no_llm=args.no_llm)
@@ -370,7 +377,20 @@ def parse_and_validate(
 def main() -> None:
     """Validate strategy CLI inputs before delegating to the PMV runner."""
     args = parse_and_validate(interactive=True)
-    from scripts.run_simulation_cli import main as simulation_main
+    dotenv_disabled = "PYTHON_DOTENV_DISABLED"
+    previous_dotenv_setting = os.environ.get(dotenv_disabled)
+    if args.no_llm:
+        # Preflight already loaded the data settings. Prevent the PMV's import
+        # from loading the provider that preflight deliberately left out.
+        os.environ[dotenv_disabled] = "1"
+    try:
+        from scripts.run_simulation_cli import main as simulation_main
+    finally:
+        if args.no_llm:
+            if previous_dotenv_setting is None:
+                os.environ.pop(dotenv_disabled, None)
+            else:
+                os.environ[dotenv_disabled] = previous_dotenv_setting
 
     sys.argv = [sys.argv[0], *_runner_arguments(args)]
     simulation_main()

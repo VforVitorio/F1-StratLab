@@ -235,7 +235,7 @@ def test_group_gaps_expand_the_form_around_its_centre() -> None:
 
 @pytest.mark.parametrize("height", HEIGHTS)
 def test_no_band_collides_with_another(height: int) -> None:
-    """Title above subtitle above form above hint, at every reachable height.
+    """Keep the form, status, loading bar and keyboard hint clear at each height.
 
     Clearance is one full font size, which is twice what separating two
     centre-anchored lines strictly needs, so this fails before anything touches.
@@ -243,6 +243,8 @@ def test_no_band_collides_with_another(height: int) -> None:
     bands = menu_bands(height, GROUPS)
     form_top_edge = bands.form_top + bands.row_pitch / 2
     form_bottom_edge = bands.form_bottom - bands.row_pitch / 2
+    progress_top = bands.progress_y + bands.progress_height / 2
+    progress_bottom = bands.progress_y - bands.progress_height / 2
 
     assert bands.title_y > bands.subtitle_y
     assert bands.subtitle_y - form_top_edge >= MENU_SUBTITLE_FONT * bands.scale - 1e-6, (
@@ -252,7 +254,8 @@ def test_no_band_collides_with_another(height: int) -> None:
         f"h={height}: the form sits on the hint"
     )
     assert form_bottom_edge - bands.status_y >= MENU_STATUS_FONT * bands.scale - 1e-6
-    assert bands.status_y - bands.hint_y >= MENU_STATUS_FONT * bands.scale - 1e-6
+    assert bands.status_y - progress_top >= MENU_STATUS_FONT * bands.scale - 1e-6
+    assert progress_bottom - bands.hint_y >= MENU_HINT_FONT * bands.scale - 1e-6
     assert bands.hint_y > 0
 
 

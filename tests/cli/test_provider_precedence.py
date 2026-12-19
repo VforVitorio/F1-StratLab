@@ -148,3 +148,23 @@ def test_webapp_help_does_not_require_docker_or_compose(monkeypatch, capsys):
 
     assert run_webapp.main() == 0
     assert "--no-llm" in capsys.readouterr().out
+
+
+def test_concurrent_save_leaves_the_other_launchers_lock_and_settings_intact(tmp_path, monkeypatch):
+    path = tmp_path / ".env"
+    path.write_text("# existing settings")
+    lock = tmp_path / ".env.provider.lock"
+    lock.touch()
+    monkeypatch.setattr(pickers.Confirm, "ask", lambda *a, **kw: True)
+    pickers._offer_provider_save(path, "openai")
+    assert path.read_text() == "# existing settings"
+    assert lock.exists()
+    assert "F1_LLM_PROVIDER" not in os.environ
+
+
+def test_webapp_cannot_reuse_a_container_with_the_previous_provider(monkeypatch, webapp):
+    monkeypatch.setattr(sys, "argv", ["f1-webapp", "--no-llm", "--no-recreate"])
+    with pytest.raises(SystemExit) as exc:
+        run_webapp.main()
+    assert exc.value.code == 2
+    assert not webapp
