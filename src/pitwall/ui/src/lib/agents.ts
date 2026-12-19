@@ -1,11 +1,7 @@
 /**
  * The AGENTS view, typed, and the hook that polls for it.
  *
- * **There is deliberately no formatting on this side.** Every string,
- * colour and glyph below is computed in Python by the same code that
- * paints the Qt window (`src/pitwall/agents_view/`), so the port is 1:1
- * by construction rather than by inspection. If you find yourself about
- * to write a `toFixed(2)` here, the number belongs in `panels.py`.
+ * Python computes the readout text, colours and glyphs. React presents them.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -14,14 +10,23 @@ import { getAgentsView, whenBridgeReady } from "./bridge";
 /** Matches the producer's own ~10 Hz. Polling faster only returns null more often. */
 const POLL_INTERVAL_MS = 100;
 
-export interface CardLine {
-  /** Qt rich text: `<b>`, `<br>`, `&nbsp;` and the two badge spans. */
+export type ReadoutSegment = string | {
+  kind: "pill" | "flag";
   text: string;
+  bg: string;
+  fg: string;
+};
+
+/** Literal text or an ordered sequence of text and markers. */
+export type Readout = string | ReadoutSegment[];
+
+export interface CardLine {
+  text: Readout;
   colour: string;
 }
 
 export interface AgentCardView {
-  headline: string;
+  headline: Readout;
   headline_colour: string;
   lines: CardLine[];
   status: "OK" | "WATCH" | "ALERT" | "IDLE";
@@ -93,8 +98,7 @@ export interface OrchestratorView {
   pace_colour: string;
   risk: string;
   risk_colour: string;
-  /** Qt rich text: may carry the compound pill. */
-  plan: string;
+  plan: Readout;
   /** The narrative's first sentence, on the glass. Empty before the first call. */
   why: string;
   /** The whole narrative plus the memory block, one hover or keypress away. */
@@ -228,7 +232,7 @@ export interface PlanTimelineView {
   /** Why no future stint is drawn in deterministic mode. */
   empty_state: string | null;
   /** The orchestrator's plan line, verbatim; may carry the compound pill. */
-  caption: string;
+  caption: Readout;
 }
 
 /**

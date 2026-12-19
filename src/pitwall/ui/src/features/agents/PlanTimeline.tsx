@@ -20,6 +20,7 @@
  */
 
 import type { PlanTimelineView } from "../../lib/agents";
+import { ReadoutText } from "./ReadoutText";
 
 export function PlanTimeline({ view }: { view: PlanTimelineView }) {
   // Before the arcade has said how long the race is there is no axis to place
@@ -88,21 +89,9 @@ export function PlanTimeline({ view }: { view: PlanTimelineView }) {
 
       {view.empty_state ? <p className="plan-empty-state">{view.empty_state}</p> : null}
 
-      {/* The orchestrator's own plan line, verbatim, including the compound
-          pill it can carry - an HTML span built and escaped in
-          `src/arcade/palette.py`.
-
-          The pill was escaped; `undercut_target` beside it was not, and it
-          is an unconstrained `Optional[str]` the
-          orchestrator LLM fills - `<img src=x onerror=...>` reached this
-          caption verbatim. `_plan_line` escapes every field it interpolates
-          now, and `test_no_agent_string_can_become_markup` feeds a hostile
-          string through every formatter rather than trusting a list of sites.
-
-          The sink itself is still here, and it is still the reason #1036 wants
-          the pill to become a typed segment: a component that renders HTML is
-          one escape away from this every time somebody adds a field. */}
-      <p className="plan-caption" dangerouslySetInnerHTML={{ __html: view.caption }} />
+      <p className="plan-caption">
+        <ReadoutText value={view.caption} />
+      </p>
     </div>
   );
 }

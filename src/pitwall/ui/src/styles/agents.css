@@ -269,6 +269,22 @@
   color: var(--qt-fg-2);
   font-size: 12px;
 }
+.readout-pill,
+.readout-flag {
+  font-size: 10px;
+}
+.readout-pill {
+  padding: 1px 7px;
+  border-radius: 7px;
+  font-weight: 800;
+  font-family: "FiraCode Nerd Font Mono", "Fira Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+}
+.readout-flag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
 .plan-empty-state {
   margin: 0;
   color: var(--qt-fg-3);

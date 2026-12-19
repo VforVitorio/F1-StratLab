@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.arcade.palette import TEXT_TERTIARY, compound_color, hex_str
+from src.arcade.palette import TEXT_TERTIARY, ReadoutText, compound_color, hex_str
 
 
 def _fraction(lap: float, total_laps: int) -> float:
@@ -65,7 +65,7 @@ def build_plan_timeline(
     current_lap: int | None,
     cliff: dict[str, Any] | None,
     cliff_colour: str,
-    caption: str,
+    caption: ReadoutText,
     no_llm: bool = False,
 ) -> dict[str, Any]:
     """The whole PLAN module, ready to place.

@@ -1,6 +1,6 @@
 """The product's visual vocabulary, with no toolkit attached.
 
-Colours, the compound and flag maps, and the two HTML badge builders that
+Colours, the compound and flag maps, and the two badge builders that
 turn a compound or an alert intent into a coloured pill. Nothing here
 imports Qt, pyglet or pandas, which is what lets it be shared: **PITWALL renders
 the AGENTS window from the same formatters that paint the Qt one**, and
@@ -28,8 +28,7 @@ libEGL.
 
 from __future__ import annotations
 
-import html
-from typing import Final
+from typing import Final, Literal, TypeAlias, TypedDict
 
 # --- Palette (RGB tuples) ------------------------------------------------
 BG_COLOR: Final[tuple[int, int, int]] = (18, 17, 39)  # #121127 PRIMARY_BG
@@ -148,23 +147,25 @@ def legible_fill(
     return fill, text
 
 
-# --- Monospace font chain ------------------------------------------------
-# Fira Code (+ its Nerd Font variant) ships with programming ligatures and
-# a lot of monospace glyphs that align neatly for metric tables. Users
-# who have it installed get the richer look; the Consolas / Courier New
-# fallbacks keep the rendering legible when not.
-MONO_FONT_STACK: Final[str] = (
-    "'FiraCode Nerd Font Mono', 'Fira Code', 'JetBrains Mono', 'Consolas', 'Courier New', monospace"
-)
+class BadgeSegment(TypedDict):
+    """An inline badge with a literal label and hex colours."""
+
+    kind: Literal["pill", "flag"]
+    text: str
+    bg: str
+    fg: str
 
 
-# --- Compound pill HTML (Pirelli-style badge) ---------------------------
+TextSegment: TypeAlias = str | BadgeSegment
+ReadoutText: TypeAlias = str | list[TextSegment]
+
+
+# --- Compound pill (Pirelli-style badge) --------------------------------
 # Compound labels come through the pipeline in several shapes: the
 # friendly agent form ("SOFT", "MEDIUM", "HARD", "INTER", "WET") and the
 # raw Pirelli id ("C1"…"C6"). Both should paint the same pill colour:
 # red for soft, yellow for medium, white for hard, green for inter,
-# blue for wet. The function returns an HTML snippet that a QLabel can
-# render in rich-text mode, and that a browser renders identically.
+# blue for wet.
 
 _COMPOUND_COLOUR_BY_LABEL: Final[dict[str, tuple[int, int, int]]] = {
     "SOFT": (230, 50, 50),
@@ -195,32 +196,11 @@ def compound_color(compound: str) -> tuple[int, int, int]:
     return _COMPOUND_COLOUR_BY_LABEL.get(key, TEXT_SECONDARY)
 
 
-def compound_pill_html(compound: str | None) -> str:
-    """Return a coloured rounded pill as a rich-text span.
-
-    Used inline in a label so the compound always reads as a
-    Pirelli-style badge without having to embed a child widget.
-    Unknown labels collapse to a neutral dash pill to keep the layout
-    aligned.
-
-    The label is HTML-escaped. It comes off the wire, and an unescaped
-    ``<`` broke Qt's rich-text parser long before PITWALL made these
-    strings reach a webview.
-    """
+def compound_pill(compound: str | None) -> BadgeSegment:
+    """Build an inline compound badge using the Pirelli palette."""
     label = (compound or "—").strip() or "—"
-    colour, fg = legible_fill(compound_color(label))
-    # Single quotes in the font stack are fine since the style attribute
-    # uses double quotes.
-    font_stack = MONO_FONT_STACK
-    return (
-        '<span style="'
-        f"background-color: {hex_str(colour)}; "
-        f"color: {hex_str(fg)}; "
-        "padding: 1px 7px; border-radius: 7px; "
-        "font-weight: 800; font-size: 10px; "
-        f"font-family: {font_stack};"
-        f'">{html.escape(label)}</span>'
-    )
+    bg, fg = legible_fill(compound_color(label))
+    return {"kind": "pill", "text": label, "bg": hex_str(bg), "fg": hex_str(fg)}
 
 
 # --- Alert flag chips ---------------------------------------------------
@@ -249,24 +229,9 @@ _FLAG_BG_BY_INTENT: Final[dict[str, tuple[int, int, int]]] = {
 }
 
 
-def flag_chip_html(intent: str | None) -> str:
-    """Coloured pill for a single alert intent or RCM event type.
-
-    The label is HTML-escaped for the same reason as the compound pill:
-    it originates in agent output, not in this file.
-
-    The foreground comes from `readable_on` rather than being fixed to
-    white, which is what made this chip the least legible text in the
-    AGENTS window at 2.54:1 - an alarm nobody can read is not an alarm.
-    """
+def flag_chip(intent: str | None) -> BadgeSegment:
+    """Build an inline flag badge for an alert intent or RCM event."""
     key = (intent or "—").upper().strip() or "—"
     bg, fg = legible_fill(_FLAG_BG_BY_INTENT.get(key, TEXT_TERTIARY))
     label = key.replace("_", " ")
-    return (
-        '<span style="'
-        f"background-color: {hex_str(bg)}; "
-        f"color: {hex_str(fg)}; "
-        "padding: 1px 6px; border-radius: 6px; "
-        "font-weight: 700; font-size: 10px; letter-spacing: 0.3px;"
-        f'">{html.escape(label)}</span>'
-    )
+    return {"kind": "flag", "text": label, "bg": hex_str(bg), "fg": hex_str(fg)}
