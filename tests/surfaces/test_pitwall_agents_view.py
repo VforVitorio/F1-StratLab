@@ -1441,6 +1441,51 @@ def test_orchestrator_view_uses_semantic_action_colour_and_keeps_decision_fields
     assert _plain_text(view["plan"]) == "Pit: L24 · Next: HARD · UCUT: RUS"
 
 
+def test_status_bar_distinguishes_startup_from_unavailable_strategy():
+    from src.pitwall.agents_view.panels import build_status_bar
+
+    for message in ("Warming up strategy models…", "Loading radio corpus…"):
+        assert build_status_bar({"strategy": {"error": message}})["text"] == message
+    assert build_status_bar({"strategy": {"error": "internal detail"}}) == {
+        "text": "Strategy unavailable",
+        "transient": False,
+    }
+
+
+def test_missing_confidence_is_distinct_from_an_explicit_zero():
+    from src.pitwall.agents_view.decision import build_orchestrator
+
+    latest = {"lap_number": 23, "action": "PIT_NOW", "plan_changed": True}
+    previous = {"lap_number": 22, "action": "STAY_OUT"}
+    missing = build_orchestrator(latest, [previous])
+    assert missing["confidence_text"] == "--"
+    assert missing["confidence"] is None
+    assert missing["changed"] == "was STAY OUT · L22"
+    zero = build_orchestrator(dict(latest, confidence=0), [dict(previous, confidence=0)])
+    assert zero["confidence_text"] == "0%"
+    assert zero["changed"] == "was STAY OUT (0.00) · L22"
+
+
+@pytest.mark.parametrize("lap", [23.0, "23", None, True])
+def test_previous_call_never_quotes_the_current_lap(lap):
+    from src.pitwall.agents_view.decision import build_orchestrator
+
+    latest = {"lap_number": lap, "action": "PIT_NOW", "plan_changed": True}
+    assert build_orchestrator(latest, [{"lap_number": 23, "action": "PIT_NOW"}])["changed"] == ""
+
+
+def test_pace_prediction_preceding_first_observation_stays_on_both_axes():
+    from src.pitwall.agents_view.builder import AgentsViewBuilder
+
+    builder = AgentsViewBuilder()
+    early = dict(_latest(8), lap_time_s=None)
+    builder.build(_payload(seq=1, lap=8, latest=early), "Connected")
+    charts = builder.build(_payload(seq=2, lap=9), "Connected")["charts"]
+    assert charts["pace"]["pred"][0][0] == 8
+    assert charts["pace"]["x_range"] == charts["tire"]["x_range"]
+    assert charts["pace"]["x_range"][0] <= 8
+
+
 def test_the_lap_the_call_moves_says_what_it_moved_from():
     """The window's only first-class answer to "what changed" (#968).
 
@@ -1622,7 +1667,7 @@ def test_a_scenario_the_orchestrator_did_not_score_draws_nothing_and_prints_dash
 
     rows = {row["key"]: row for row in build_scenarios({"PIT_NOW": 0.7, "STAY_OUT": 0.2})}
 
-    assert rows["OVERCUT"]["score"] == "  --"
+    assert rows["OVERCUT"]["score"] == "--"
     assert rows["OVERCUT"]["fill"] == 0.0
     assert rows["OVERCUT"]["is_winner"] is False
     assert [row["key"] for row in build_scenarios(None)] == [
@@ -1654,7 +1699,7 @@ def test_a_scored_last_place_is_distinguishable_from_a_scenario_nobody_scored():
     assert scored_last["fill_pct"] > never_scored["fill_pct"], (
         "a candidate the simulation scored must draw ink a candidate it never considered does not"
     )
-    assert scored_last["score"] == "+0.29" and never_scored["score"] == "  --"
+    assert scored_last["score"] == "+0.29" and never_scored["score"] == "--"
 
 
 def test_an_unenacted_winner_loses_the_crown_and_says_so():

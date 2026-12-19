@@ -43,9 +43,7 @@ export function OrchestratorCard({ view }: { view: OrchestratorView }) {
         <span className="orch-conf-value" style={{ color: view.confidence_colour }}>
           {view.confidence_text}
         </span>
-        {/* A div rather than <progress>: Qt paints a flat two-stop bar and
-            the native element brings a platform look that is not it. */}
-        <div className="orch-bar">
+        <div className="orch-bar" aria-hidden="true">
           <div
             className="orch-bar-fill"
             style={{ width: `${view.confidence_fill}%`, background: view.confidence_colour }}

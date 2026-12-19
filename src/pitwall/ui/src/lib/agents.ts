@@ -25,6 +25,8 @@ export interface CardLine {
   colour: string;
 }
 
+export const MISSING_READOUT = "--";
+
 export interface AgentCardView {
   headline: Readout;
   headline_colour: string;

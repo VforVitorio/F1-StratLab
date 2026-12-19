@@ -245,7 +245,11 @@ def _rolling_mean(values: list[float], window: int = 3) -> list[float]:
 
 
 def build_tire_series(
-    rows: list[dict[str, Any]], current_lap: int | None, tire_out: dict[str, Any] | None
+    rows: list[dict[str, Any]],
+    current_lap: int | None,
+    tire_out: dict[str, Any] | None,
+    *,
+    pace_points: list[list[float]] | None = None,
 ) -> dict[str, Any]:
     """Per-stint segments, the smoothing overlay, and the cliff annotations.
 
@@ -253,6 +257,8 @@ def build_tire_series(
     stint is its own series, so nothing is drawn through the in-lap and
     the out-lap, which are neither the same length as each other nor as a
     racing lap.
+
+    Rendered pace points extend the common lap axis without affecting tyre times.
     """
     stints = _build_stints(rows)
     flat = [point for stint in stints for point in stint.points]
@@ -275,7 +281,7 @@ def build_tire_series(
         "cliff": cliff,
         "cliff_colour": CLIFF_COLOUR,
         "boundary_opacity": BOUNDARY_OPACITY,
-        "x_range": _x_range(flat, current_lap, cliff),
+        "x_range": _x_range(flat + (pace_points or []), current_lap, cliff),
         "y_range": _y_range(flat + trend),
         "current_lap": None if current_lap is None else float(current_lap),
         "cursor_colour": CURSOR_COLOUR,

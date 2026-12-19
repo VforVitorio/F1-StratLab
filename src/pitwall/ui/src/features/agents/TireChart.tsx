@@ -20,7 +20,7 @@ import type { TireSeries } from "../../lib/agents";
 import { useEChart } from "../../lib/chart";
 import { useChartHover } from "../../lib/chartHover";
 import { ChartReadout, at } from "./ChartReadout";
-import { CHART_BASE, lapAxis, secondsAxis } from "./useEChart";
+import { CHART_BASE, currentLapMark, lapAxis, secondsAxis } from "./useEChart";
 
 export function TireChart({ series, resetKey }: { series: TireSeries; resetKey: string }) {
   const option = useMemo<EChartsOption>(() => {
@@ -67,20 +67,8 @@ export function TireChart({ series, resetKey }: { series: TireSeries; resetKey: 
           type: "dashed" as const,
         },
       })),
-      // Where the car is now. Solid, because dashed is already taken twice
-      // over on this chart - the cliff median and the compound boundaries.
-      ...(series.current_lap == null
-        ? []
-        : [
-            {
-              xAxis: series.current_lap,
-              lineStyle: { color: series.cursor_colour, width: 1, type: "solid" as const },
-            },
-          ]),
     ];
-    const markLine = marks.length
-      ? { silent: true, symbol: "none" as const, label: { show: false }, data: marks }
-      : undefined;
+    const markLine = currentLapMark(series.current_lap, series.cursor_colour, marks);
 
     const trend = {
       type: "line" as const,

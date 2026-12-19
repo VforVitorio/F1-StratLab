@@ -1,9 +1,8 @@
 /**
  * Four horizontal bars: STAY / PIT / UCUT / OCUT.
  *
- * The normalisation, the winner, the enacted plan and the `--` for an
- * absent scenario are all decided host side: the Monte Carlo scores are
- * signed and often all negative, and getting the shift or the tie-break
+ * The normalisation, the winner and the enacted plan are decided host side:
+ * the Monte Carlo scores are signed and often all negative. Getting the shift or the tie-break
  * wrong changes which row reads as the winner, which is not something a
  * renderer should be able to do.
  *
@@ -16,7 +15,7 @@
  * the call.
  */
 
-import type { ScenarioRow } from "../../lib/agents";
+import { MISSING_READOUT, type ScenarioRow } from "../../lib/agents";
 
 export function ScenarioBars({ rows }: { rows: ScenarioRow[] }) {
   return (
@@ -39,7 +38,7 @@ export function ScenarioBars({ rows }: { rows: ScenarioRow[] }) {
               compare them. */}
           <span className="scenario-note">{row.note}</span>
           <span className="scenario-score" style={{ color: row.score_colour }}>
-            {row.score}
+            {row.is_scored ? row.score : MISSING_READOUT}
           </span>
         </div>
       ))}
