@@ -103,6 +103,26 @@ ascending, and within the driver's recorded race data. The headless entry
 checks lap syntax and range before loading the simulation runner. Both commands
 support `--version`.
 
+### Check the installation
+
+Run `f1-strat --doctor` before opening the wizard. In a checkout, use
+`uv run --no-sync f1-strat --doctor` after installing the dependencies.
+The check reports missing packages, local data, disk space and CPU or CUDA
+availability. A checkout also needs the telemetry submodule.
+
+An empty data directory gives exit code 1. To download the data and test
+three laps without a model provider, run the following commands.
+
+```bash
+f1-sim Melbourne NOR McLaren --year 2025 --laps 5-7 --no-real-radios --no-llm
+f1-strat --doctor
+```
+
+Look for `All 3 lap(s) OK` and a diagnostic exit code of 0. The diagnostic
+itself never downloads assets or calls a model. It checks for a key when
+OpenAI is selected and can probe a local LM Studio port. Neither check
+confirms that a model can answer. An unset provider is fine for `--no-llm`.
+
 Prefer the scripted form for demos and CI:
 
 ```bash

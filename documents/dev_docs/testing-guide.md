@@ -192,6 +192,8 @@ Two scheduled workflows complement the gate:
   runs do not download HF data or model weights, so data-gated tests may skip.
   The optional manual data-tier run provisions the assets, runs the model-import
   probes, and then runs the real Melbourne CLI smoke.
+  Select `clean_install` for the installed CLI instead of the full suite.
+  Combining it with `run_data_tier` reuses the downloaded data for the probes.
 - `network-contracts.yml` checks that the published Hugging Face cards remain
   reachable, every Monday at 03:30 UTC and on demand.
 

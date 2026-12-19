@@ -68,6 +68,8 @@ if "--doctor" not in sys.argv[1:]:
     from scripts.cli.runner import run_h2h, run_single
     from scripts.cli.theme import F1_GRAY, console, make_banner
     from scripts.cli.worker import PersistentSimulationWorker
+
+
 def package_version() -> str:
     """Read the launcher version even when Rich is unavailable."""
     try:
