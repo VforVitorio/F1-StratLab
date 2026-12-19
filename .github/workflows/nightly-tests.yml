@@ -109,7 +109,7 @@ jobs:
           if [[ "$RUN_DATA_TIER" == true ]]; then
             probe_dependencies=(--with 'pytest>=9.0.3' --with 'pytest-asyncio>=0.21.0')
           fi
-          uv tool install --python 3.12 --no-python-downloads \
+          uv tool install --python 3.12 \
             --index https://download.pytorch.org/whl/cpu \
             --overrides "$GITHUB_WORKSPACE/uv-overrides.txt" "${probe_dependencies[@]}" \
             "git+${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git@${GITHUB_SHA}"
