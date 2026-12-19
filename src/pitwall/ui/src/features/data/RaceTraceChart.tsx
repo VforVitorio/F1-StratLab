@@ -47,6 +47,7 @@ import { raceTrace } from "../../lib/raceTrace";
 import type { RaceTrace, TraceReference } from "../../lib/raceTrace";
 import type { ArcadeState, Bulk } from "../../lib/bridge";
 import { driverColour } from "../../lib/driverColour";
+import { ChartReadoutAnnouncement } from "../agents/ChartReadout";
 
 /** The own car is drawn heavier than the nineteen it has to be picked out of. */
 const OWN_WIDTH = 2;
@@ -107,6 +108,7 @@ function traceReadout(trace: RaceTrace, x: number): { lap: number; rows: Readout
 export function RaceTraceChart({ bulk, arcade }: { bulk: Bulk | null; arcade: ArcadeState }) {
   const [reference, setReference] = useState<TraceReference>("leader");
   const own = arcade.driver_main;
+  const resetKey = `${arcade.year}|${arcade.gp_name}|${arcade.location}|${own}|${reference}`;
 
   // **The signature, not the objects, and this is the plan's directive rather
   // than a micro-optimisation.** `arcade` is a fresh object ten times a
@@ -121,7 +123,7 @@ export function RaceTraceChart({ bulk, arcade }: { bulk: Bulk | null; arcade: Ar
       return car === undefined || driverStatus(car) === "out";
     })
     .join(",");
-  const signature = `${bulk?.rev ?? -1}|${reference}|${own}|${arcade.race_order.join(",")}|${stopped}`;
+  const signature = `${resetKey}|${bulk?.rev ?? -1}|${arcade.race_order.join(",")}|${stopped}`;
 
   const trace = useMemo(
     () => raceTrace(bulk, arcade, reference),
@@ -262,8 +264,13 @@ export function RaceTraceChart({ bulk, arcade }: { bulk: Bulk | null; arcade: Ar
   const lapDomain: [number, number] | null = trace.laps.length
     ? [trace.laps[0], trace.laps[trace.laps.length - 1]]
     : null;
-  const [hover, hoverProps] = useChartHover(instance, lapDomain);
+  const [hover, hoverProps] = useChartHover(instance, lapDomain, {
+    label: "Race trace",
+    unit: "lap",
+    resetKey,
+  });
   const readout = hover === null ? null : traceReadout(trace, hover.dataX);
+  const selectedLap = hover?.keyboard ? Math.round(hover.dataX) : null;
 
   return (
     <section className="card trace-band">
@@ -296,7 +303,17 @@ export function RaceTraceChart({ bulk, arcade }: { bulk: Bulk | null; arcade: Ar
       {trace.lines.length ? (
         <div className="trace-band-hover">
           <div className="trace-band-plot" ref={host} {...hoverProps} />
-          {/* The vertical cut, made with the mouse. Twenty lines is the one case
+          <ChartReadoutAnnouncement
+            lap={selectedLap}
+            describe={() => {
+              if (readout === null) return "No data";
+              const gaps = readout.rows.map(({ code, value }) =>
+                `${code}, ${value === null ? "no data" : signedSeconds(value)}`,
+              );
+              return `Gaps in seconds, ${trace.zero}. ${gaps.join(". ")}`;
+            }}
+          />
+          {/* Twenty lines is the one case
               on either window where a floating list is the right shape: the
               values are spread over the whole plot height and no per-line label
               could hold them.
@@ -305,7 +322,7 @@ export function RaceTraceChart({ bulk, arcade }: { bulk: Bulk | null; arcade: Ar
               absolutely positioned inside the card - never fixed, because
               `.data-main.is-frozen`'s filter would become its containing block
               and move it 50 px the moment the feed froze. */}
-          {hover !== null && readout !== null ? (
+          {hover !== null && (readout !== null || hover.keyboard) ? (
             <>
               <div className="trace-band-cursor" style={{ left: hover.pixelX }} />
               <div
@@ -316,8 +333,9 @@ export function RaceTraceChart({ bulk, arcade }: { bulk: Bulk | null; arcade: Ar
                     : { left: hover.pixelX + 8 }
                 }
               >
-                <span className="trace-band-box-lap">LAP {readout.lap}</span>
-                {readout.rows.map((row) => (
+                <span className="trace-band-box-lap">LAP {readout?.lap ?? selectedLap}</span>
+                {readout === null ? <span>No data</span> : null}
+                {readout?.rows.map((row) => (
                   <span key={row.code} className="trace-band-box-row">
                     {/* The CODE identifies the car, not the colour: ten team
                         colours cover twenty drivers, so every hue here is shared

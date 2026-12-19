@@ -3306,18 +3306,16 @@ for (const [width, height] of [
   );
 
   // **A reveal must NOT take the scroll back.**
-  await page.evaluate(() => {
+  const beforeReveal = await page.evaluate(() => {
+    const count = document.querySelectorAll(".pace-table tbody tr:not(.is-future)").length;
     window.__advance = true;
+    return count;
   });
   await page.waitForFunction(
     (before) =>
       document.querySelectorAll(".pace-table tbody tr:not(.is-future)").length >
       before,
-    await page.evaluate(
-      () =>
-        document.querySelectorAll(".pace-table tbody tr:not(.is-future)")
-          .length,
-    ),
+    beforeReveal,
     { timeout: 8000 },
   );
   await page.waitForTimeout(500);
@@ -5655,6 +5653,102 @@ check(
     document.querySelector(".data-main").classList.remove("is-frozen"),
   );
 
+  await hoverPage.mouse.move(2, 2);
+  // Keyboard inspection shares the visible readout and announces only its own selections.
+  const liveText = async (container) =>
+    (await hoverPage.locator(`${container} [aria-live="polite"]`).allTextContents()).join("").trim();
+  const traces = hoverPage.getByLabel("Telemetry traces", { exact: true });
+  const distance = async () =>
+    (await hoverPage.locator(".trace-hover-dist").allInnerTexts())[0] ?? "";
+  const key = (name) => hoverPage.keyboard.press(name);
+  const waitForTraceEnd = (metres) =>
+    hoverPage.waitForFunction(
+      (end) => {
+        const chart = document.querySelector(".trace-stack-plot")?.__pitwallChart;
+        const speed = chart?.getOption().series.find((series) => series.name === "speed-main");
+        return speed?.data.at(-1)?.[0] === end;
+      },
+      metres,
+      { timeout: 5000 },
+    );
+  await traces.focus({ timeout: 5000 });
+  check(
+    (await traces.evaluate((host) => host.tabIndex)) === 0 &&
+      (await distance()) === "" && (await values(hoverPage))[0] === "300" &&
+      (await liveText(".trace-stack")) === "",
+    "keyboard TRACES: focus leaves the live lanes untouched",
+  );
+  for (const [press, metres] of [
+    ["Home", 0], ["ArrowRight", 1], ["Shift+ArrowRight", 101], ["Shift+ArrowLeft", 1], ["End", 300],
+  ]) {
+    await key(press);
+    const reading = await distance();
+    check(reading === `${metres} m`, `keyboard TRACES: ${press} selects ${metres} m (${reading})`);
+  }
+  const announcement = await liveText(".trace-stack");
+  check(/\b300 metres\b.*\bSPEED 300\b/i.test(announcement), "keyboard TRACES: announces distance and speed");
+
+  // The next sample updates the selected metre and extends the trace beyond it.
+  const last = STEP_SPAN_LONG.at(-1);
+  await hoverPage.evaluate(
+    (next) => window.__ticks.push(next),
+    tick(3, {
+      main: [{ ...last, speed: 302 }, { ...last, t: 14, dist: 400, speed: 320 }],
+      rivalSpan: STEP_SPAN,
+      drivers: paceField(),
+      order: TOWER_ORDER,
+    }),
+  );
+  await waitForTraceEnd(400);
+  check(
+    (await distance()) === "300 m" && (await values(hoverPage))[0]?.startsWith("302") &&
+      (await liveText(".trace-stack")) === announcement,
+    "keyboard TRACES: a new tick refreshes the selected metre without changing the announcement",
+  );
+  await key("Escape");
+  check(
+    (await traces.evaluate((host) => host === document.activeElement)) &&
+      (await distance()) === "" && (await values(hoverPage))[0] === "320" &&
+      (await liveText(".trace-stack")) === "",
+    "keyboard TRACES: Escape restores the latest sample and keeps focus",
+  );
+  await key("End");
+  check((await distance()) === "400 m", "keyboard TRACES: End follows the extended data range");
+  await park(hoverPage, ".trace-stack-plot", 150);
+  const pointerDistance = await distance();
+  check(
+    /^\d+ m$/.test(pointerDistance) && Math.abs(Number.parseInt(pointerDistance, 10) - 150) <= 3 &&
+      (await values(hoverPage))[0]?.startsWith("215") && (await liveText(".trace-stack")) === "",
+    `keyboard TRACES: moving the pointer takes over without an announcement (${pointerDistance})`,
+  );
+  await key("Home");
+  await hoverPage.mouse.move(2, 2);
+  check((await distance()) === "0 m", "keyboard TRACES: pointer exit leaves a keyboard selection in place");
+  await key("Tab");
+  check(
+    !(await traces.evaluate((host) => host === document.activeElement)) &&
+      (await distance()) === "" && (await liveText(".trace-stack")) === "",
+    "keyboard TRACES: Tab leaves the chart and clears the selection",
+  );
+  await traces.focus({ timeout: 5000 });
+  await key("End");
+  await hoverPage.evaluate(
+    (next) => window.__ticks.push(next),
+    tick(4, {
+      main: STEP_SPAN,
+      rivalSpan: STEP_SPAN,
+      drivers: paceField(),
+      order: TOWER_ORDER,
+      rewound: true,
+    }),
+  );
+  await waitForTraceEnd(200);
+  check(
+    (await distance()) === "" && (await values(hoverPage))[0] === "220" &&
+      (await liveText(".trace-stack")) === "",
+    "keyboard TRACES: rewinding past the selected distance clears it",
+  );
+
   // --- GUARD 4: a rival that never reached this distance --------------------
   // The #1066 state, on its OWN page, and that is the whole difficulty. The
   // buffer ACCUMULATES: pushing a later tick whose rival span is shorter does
@@ -5774,6 +5868,32 @@ check(
     "hover: the race trace box and cursor go together when the pointer leaves",
   );
 
+  const raceTrace = hoverPage.getByLabel("Race trace", { exact: true });
+  const raceLap = async () => (await hoverPage.locator(".trace-band-box-lap").allInnerTexts())[0] ?? "";
+  await hoverPage.getByRole("tab", { name: "NOR", exact: true }).focus({ timeout: 5000 });
+  await key("Tab");
+  check(
+    (await raceTrace.evaluate((host) => host === document.activeElement)) &&
+      (await raceLap()) === "" && (await liveText(".trace-band-hover")) === "",
+    "keyboard RACE TRACE: Tab reaches the plot and leaves the readout closed",
+  );
+  await key("Home");
+  check((await raceLap()) === "LAP 1", "keyboard RACE TRACE: Home selects the first lap");
+  await key("ArrowRight");
+  const gaps = await hoverPage.locator(".trace-band-box-row").allInnerTexts();
+  check(
+    (await raceLap()) === "LAP 2" && gaps.some((row) => /^SAI\s*—$/.test(row)) &&
+      /\bLap 2\b.*\bSAI, no data\b/i.test(await liveText(".trace-band-hover")),
+    "keyboard RACE TRACE: a one-lap step keeps unavailable gaps in the readout",
+  );
+  await key("End");
+  check((await raceLap()) === `LAP ${PACE_LAPPED.laps}`, "keyboard RACE TRACE: End reaches the last shared lap");
+  await key("Escape");
+  check(
+    (await raceLap()) === "" && (await liveText(".trace-band-hover")) === "",
+    "keyboard RACE TRACE: Escape clears the lap and announcement",
+  );
+
   // --- GUARD 7: the pace grid's cross ---------------------------------------
   // A cell that is NOT in the first row or the first column, because the lap
   // header is cell 0 and the head row is row 0, so an off-by-one on either axis
@@ -5819,6 +5939,53 @@ check(
   check(
     (await hoverPage.locator(".pace-table th.is-cross").count()) === 0,
     "hover: the cross clears when the pointer leaves the grid",
+  );
+
+  const paceGrid = hoverPage.getByLabel(/^Race pace by lap\b/i);
+  const selectedCell = hoverPage.locator(".pace-table td.is-crosshair");
+  await paceGrid.focus({ timeout: 5000 });
+  check(
+    (await paceGrid.evaluate((host) => host.tabIndex)) === 0 &&
+      (await selectedCell.count()) === 0 && (await liveText(".pace-scroll")) === "",
+    "keyboard RACE PACE: focus alone does not select a cell",
+  );
+  await key("Home");
+  await key("ArrowDown");
+  await key("ArrowRight");
+  const secondDriver = expectHead.trim();
+  const gridReading = await liveText(".pace-scroll");
+  check(
+    (await hoverPage.locator(".pace-table tbody th.is-cross").allInnerTexts()).join() === "2" &&
+      (await hoverPage.locator(".pace-table thead th.is-cross").allInnerTexts()).join() === secondDriver &&
+      (await selectedCell.count()) === 1 && gridReading.startsWith(`Lap 2, ${secondDriver}, `),
+    `keyboard RACE PACE: Down and Right move along separate axes (${gridReading})`,
+  );
+  await key("End");
+  const headers = await hoverPage.locator(".pace-table thead th").allInnerTexts();
+  const lappedColumn = headers.indexOf(PACE_LAPPED.code);
+  for (let column = targetCol; column < lappedColumn; column += 1) await key("ArrowRight");
+  const endCellInView = await paceGrid.evaluate((box) => {
+    const cell = box.querySelector("td.is-crosshair")?.getBoundingClientRect();
+    const header = box.querySelector("thead th")?.getBoundingClientRect();
+    const top = box.getBoundingClientRect().top + box.clientTop;
+    return cell && header && cell.top >= header.bottom - 1 && cell.bottom <= top + box.clientHeight + 1;
+  });
+  check(
+    endCellInView && (await liveText(".pace-scroll")) === `Lap ${PACE_LAPS}, ${PACE_LAPPED.code}, No lap time`,
+    `keyboard RACE PACE: End shows the last lap and announces missing time (visible=${endCellInView}, ${await liveText(".pace-scroll")})`,
+  );
+  await key("Escape");
+  check(
+    (await paceGrid.evaluate((host) => host === document.activeElement)) &&
+      (await selectedCell.count()) === 0 && (await liveText(".pace-scroll")) === "",
+    "keyboard RACE PACE: Escape clears the cross and keeps focus",
+  );
+  await key("Home");
+  await key("Tab");
+  check(
+    !(await paceGrid.evaluate((host) => host === document.activeElement)) &&
+      (await selectedCell.count()) === 0 && (await liveText(".pace-scroll")) === "",
+    "keyboard RACE PACE: Tab leaves the grid and clears the cross",
   );
 
   await hoverCtx.close();

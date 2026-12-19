@@ -19,7 +19,7 @@ import { useChartHover } from "../../lib/chartHover";
 import { ChartReadout, at } from "./ChartReadout";
 import { CHART_BASE, currentLapMark, lapAxis } from "./useEChart";
 
-export function PaceChart({ series }: { series: PaceSeries }) {
+export function PaceChart({ series, resetKey }: { series: PaceSeries; resetKey: string }) {
   /**
    * **The prediction stopped and the actual did not.**
    *
@@ -108,35 +108,37 @@ export function PaceChart({ series }: { series: PaceSeries }) {
   );
 
   const [ref, instance] = useEChart(option);
-  const [hover, hoverProps] = useChartHover(instance, series.x_range);
+  const hasData = series.actual.length > 0 || series.pred.length > 0 || series.band.length > 0;
+  const [hover, hoverProps] = useChartHover(instance, series.x_range, {
+    label: "Pace prediction",
+    unit: "lap",
+    resetKey,
+    keyboardDomain: hasData && series.x_range
+      ? [Math.ceil(series.x_range[0]), Math.floor(series.x_range[1])]
+      : null,
+  });
   const lap = hover === null ? null : Math.round(hover.dataX);
   const band = lap === null ? undefined : series.band.find(([at]) => at === lap);
 
   return (
     <div className="chart-hover">
       <div className="chart" ref={ref} {...hoverProps} />
-      {hover !== null && lap !== null ? (
-        <>
-          <div className="chart-hover-cursor" style={{ left: hover.pixelX }} />
-          <ChartReadout
-            hover={hover}
-            lap={lap}
-            rows={[
-              // Each field is independently absent at a lap: a tick can carry a
-              // lap time with no `per_agent` block, which is the whole reason
-              // this card dims and labels a stale prediction. So every row prints
-              // its own em dash rather than the box hiding when one is missing.
-              { label: "actual", value: at(series.actual, lap), colour: series.actual_colour },
-              { label: "pred", value: at(series.pred, lap), colour: series.pred_colour },
-              {
-                label: "P10-P90",
-                value: band ? `${band[1].toFixed(1)}-${band[2].toFixed(1)}` : null,
-                colour: series.band_colour,
-              },
-            ]}
-          />
-        </>
+      {hover !== null ? (
+        <div className="chart-hover-cursor" style={{ left: hover.pixelX }} />
       ) : null}
+      <ChartReadout
+        hover={hover}
+        lap={lap}
+        rows={lap === null ? [] : [
+          { label: "actual", value: at(series.actual, lap), colour: series.actual_colour },
+          { label: "pred", value: at(series.pred, lap), colour: series.pred_colour },
+          {
+            label: "P10-P90",
+            value: band ? `${band[1].toFixed(1)}-${band[2].toFixed(1)}` : null,
+            colour: series.band_colour,
+          },
+        ]}
+      />
     </div>
   );
 }

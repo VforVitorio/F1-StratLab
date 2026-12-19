@@ -116,7 +116,12 @@ export function AgentCard({
           />
         ))}
 
-        {children ? <div className="agent-chart">{children}</div> : null}
+        {/* Chart focus should not open the card's separate reasoning popup. */}
+        {children ? (
+          <div className="agent-chart" onFocus={(event) => event.stopPropagation()}>
+            {children}
+          </div>
+        ) : null}
       </div>
     </section>
   );
