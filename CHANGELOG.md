@@ -11,6 +11,30 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.8.0](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.14...v2.8.0) (2026-12-19)
+
+
+### Features
+
+* **cli:** diagnose installation and exercise a cold start in CI ([aa0585b](https://github.com/VforVitorio/F1-StratLab/commit/aa0585b01cc7a3380485febebc7c0095673be464))
+* **pitwall:** inspect telemetry and predictions with the keyboard ([0933e49](https://github.com/VforVitorio/F1-StratLab/commit/0933e491cbc7c661ec21b57db226aff201f3c0b2))
+
+
+### Bug Fixes
+
+* **cli:** check missing race assets and use package-specific Torch sources ([edae0ce](https://github.com/VforVitorio/F1-StratLab/commit/edae0cedbea2befa86df5720db2dd92683ae1dab))
+* **cli:** keep configured paths private and verify the requested race ([cdc8c5d](https://github.com/VforVitorio/F1-StratLab/commit/cdc8c5d006177585cbccf1ae2d40218705fdcb6a))
+* **pitwall:** keep the inspected lap under the pointer ([a4430a6](https://github.com/VforVitorio/F1-StratLab/commit/a4430a6075f0f7f1e8cf18429c9877cbfa79ec41))
+* **pitwall:** show observed tyre compounds before the first completed lap ([227c648](https://github.com/VforVitorio/F1-StratLab/commit/227c64803862eb3b5339a4fedc8c8f2748c5f383))
+* **provider:** require explicit selection before LLM inference ([05e4efb](https://github.com/VforVitorio/F1-StratLab/commit/05e4efba1643c5c1f5030be15ab5307c3c75441e))
+* **provider:** validate launch settings before setup and preserve the PMV runner ([4ec3515](https://github.com/VforVitorio/F1-StratLab/commit/4ec3515ca39fc75ab7c51dec9e979a7378491a82))
+
+
+### Documentation
+
+* explain first-run diagnostics and the offline replay ([3c42f3e](https://github.com/VforVitorio/F1-StratLab/commit/3c42f3e30ad7eb2a0594dc9927b31f1c6d2ea441))
+* **spec:** record explicit provider selection and archive the rollout ([5f91416](https://github.com/VforVitorio/F1-StratLab/commit/5f91416004a889df9501924622b7bbd501b0e2ca))
+
 ## [2.7.14](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.13...v2.7.14) (2026-12-13)
 
 
