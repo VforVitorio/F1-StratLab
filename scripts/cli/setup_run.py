@@ -13,8 +13,9 @@ from typing import Literal, TextIO
 
 from dotenv import load_dotenv
 
+from src.f1_strat_manager.provider import resolve_provider
+
 _PROVIDER = "F1_LLM_PROVIDER"
-_DEFAULT_PROVIDER = "lmstudio"
 _DOTENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 
 
@@ -40,6 +41,16 @@ def _restore_env(key: str, previous: str | None) -> None:
         os.environ.pop(key, None)
     else:
         os.environ[key] = previous
+
+
+def load_cli_env(path: Path, *, no_llm: bool) -> None:
+    """Load CLI settings while preserving the previous provider in no-LLM mode."""
+    previous_provider = os.environ.get(_PROVIDER)
+    try:
+        load_dotenv(path)
+    finally:
+        if no_llm:
+            _restore_env(_PROVIDER, previous_provider)
 
 
 def _set_utf8(stream: TextIO, cleanup: ExitStack) -> None:
@@ -88,9 +99,10 @@ def setup_run(
 
         cleanup.callback(_restore_env, _PROVIDER, os.environ.get(_PROVIDER))
         load_dotenv(dotenv_path, override=False)
-        if provider is not None:
-            os.environ[_PROVIDER] = provider
-        yield RunMode(provider=os.environ.get(_PROVIDER, _DEFAULT_PROVIDER))
+        selected = resolve_provider(provider)
+        assert selected is not None  # Rich runs require a provider.
+        os.environ[_PROVIDER] = selected
+        yield RunMode(provider=selected)
 
 
 @contextmanager

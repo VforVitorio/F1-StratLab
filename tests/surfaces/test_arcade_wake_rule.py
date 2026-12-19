@@ -24,6 +24,7 @@ def _connector(*, current_lap_provider=None, lap_range=None, no_llm=True) -> Sim
         team="McLaren",
         lap_range=lap_range,
         no_llm=no_llm,
+        provider=None if no_llm else "lmstudio",
     )
     return SimConnector(
         request=request,

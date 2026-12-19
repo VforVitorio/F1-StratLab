@@ -61,7 +61,7 @@ def _configure_single(monkeypatch, *, output: StringIO, worker: _Worker) -> None
         runner, "_load_driver_data", lambda *_args: {"NOR": ("McLaren", frozenset({5, 6}))}
     )
     monkeypatch.setattr(runner, "pick_laps", lambda *_args: "5-6")
-    monkeypatch.setattr(runner, "pick_provider", lambda: "openai")
+    monkeypatch.setattr(runner, "pick_provider", lambda _dotenv_path: "openai")
     monkeypatch.setattr(time, "perf_counter_ns", lambda: 100)
 
 

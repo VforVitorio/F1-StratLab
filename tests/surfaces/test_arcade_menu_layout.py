@@ -24,6 +24,7 @@ from src.arcade.config import (
     MENU_ROW_HEIGHT,
     MENU_SCALE_MAX,
     MENU_SCALE_MIN,
+    MENU_STATUS_FONT,
     MENU_SUBTITLE_FONT,
     SCREEN_HEIGHT,
 )
@@ -175,7 +176,7 @@ def test_a_symmetric_form_needs_no_axis_shift() -> None:
 
 # --- The form scales with the window (#1100) -------------------------------
 
-# The real seven rows, read off the table the view draws rather than restated
+# The rich strategy menu's rows, read off the table the view draws rather than restated
 # here, so a group reassigned in views.py reaches every assertion below.
 FIELDS = build_menu_fields(lambda: None)
 GROUPS = tuple(f.group for f in FIELDS)
@@ -219,22 +220,22 @@ def test_the_default_window_keeps_the_anchors_the_scaling_did_not_move() -> None
     assert bands.row_pitch == 40
 
 
-def test_the_group_gaps_are_the_only_thing_that_moved_the_form() -> None:
+def test_group_gaps_expand_the_form_around_its_centre() -> None:
     """The block is taller by exactly the gaps, and still centred where it was.
 
-    Before either change the first row sat at 460 with a 280 px block. The block
-    grows by one `MENU_GROUP_GAP` per boundary and stays centred half a row below
-    the window's middle, so the first row rises by half of what was added.
+    The block grows by one `MENU_GROUP_GAP` per boundary and stays centred half
+    a row below the window's middle.
     """
     bands = menu_bands(SCREEN_HEIGHT, GROUPS)
     added = GROUP_BREAKS * MENU_GROUP_GAP
     assert bands.form_height == ROW_COUNT * MENU_ROW_HEIGHT + added
-    assert bands.form_top == 460 + added / 2
+    ungrouped = menu_bands(SCREEN_HEIGHT, ("race",) * ROW_COUNT)
+    assert bands.form_top == ungrouped.form_top + added / 2
 
 
 @pytest.mark.parametrize("height", HEIGHTS)
 def test_no_band_collides_with_another(height: int) -> None:
-    """Title above subtitle above form above hint, at every reachable height.
+    """Keep the form, status, loading bar and keyboard hint clear at each height.
 
     Clearance is one full font size, which is twice what separating two
     centre-anchored lines strictly needs, so this fails before anything touches.
@@ -242,14 +243,19 @@ def test_no_band_collides_with_another(height: int) -> None:
     bands = menu_bands(height, GROUPS)
     form_top_edge = bands.form_top + bands.row_pitch / 2
     form_bottom_edge = bands.form_bottom - bands.row_pitch / 2
+    progress_top = bands.progress_y + bands.progress_height / 2
+    progress_bottom = bands.progress_y - bands.progress_height / 2
 
     assert bands.title_y > bands.subtitle_y
-    assert bands.subtitle_y - form_top_edge >= MENU_SUBTITLE_FONT * bands.scale, (
+    assert bands.subtitle_y - form_top_edge >= MENU_SUBTITLE_FONT * bands.scale - 1e-6, (
         f"h={height}: the subtitle sits on the form"
     )
     assert form_bottom_edge - bands.hint_y >= MENU_HINT_FONT * bands.scale, (
         f"h={height}: the form sits on the hint"
     )
+    assert form_bottom_edge - bands.status_y >= MENU_STATUS_FONT * bands.scale - 1e-6
+    assert bands.status_y - progress_top >= MENU_STATUS_FONT * bands.scale - 1e-6
+    assert progress_bottom - bands.hint_y >= MENU_HINT_FONT * bands.scale - 1e-6
     assert bands.hint_y > 0
 
 
@@ -295,8 +301,9 @@ def test_beyond_the_ceiling_the_void_returns_and_says_so(height: int) -> None:
     """
     bands = menu_bands(height, GROUPS)
     assert bands.scale in (MENU_SCALE_MIN, MENU_SCALE_MAX)
+    default_form_height = ROW_COUNT * MENU_ROW_HEIGHT + GROUP_BREAKS * MENU_GROUP_GAP
     assert bands.form_height == pytest.approx(
-        (ROW_COUNT * MENU_ROW_HEIGHT + GROUP_BREAKS * MENU_GROUP_GAP) * bands.scale
+        default_form_height * bands.row_pitch / MENU_ROW_HEIGHT
     )
 
 
@@ -329,7 +336,7 @@ def test_the_form_block_keeps_its_place_whatever_the_row_count(rows: int) -> Non
 # --- The rows are grouped and one of them carries weight (#1101) -----------
 
 
-def test_the_seven_rows_fall_into_the_three_decisions_they_are() -> None:
+def test_rows_fall_into_the_three_decisions_they_are() -> None:
     """Which race, which cars, whether the agents run.
 
     Named here so a row added to the wrong group fails rather than quietly
@@ -344,6 +351,7 @@ def test_the_seven_rows_fall_into_the_three_decisions_they_are() -> None:
         "driver_rival": "cars",
         "team": "cars",
         "strategy": "pipeline",
+        "provider": "pipeline",
     }
 
 
@@ -373,10 +381,10 @@ def test_a_gap_sits_at_every_boundary_and_nowhere_else() -> None:
 def test_one_driver_mode_loses_a_row_but_not_a_boundary() -> None:
     """Hiding the rival row must not merge the cars group into its neighbours.
 
-    The rival row is the only one with a `visible` predicate and it sits inside
-    its own group, so the form gets shorter by one row and keeps both gaps.
+    The rival row sits inside its own group, so the form gets shorter by one
+    row and keeps both gaps. Rich strategy shows the additional provider row.
     """
-    one_driver = LaunchConfig(mode_two_drivers=False)
+    one_driver = LaunchConfig(mode_two_drivers=False, strategy_mode=True)
     visible = tuple(f.group for f in FIELDS if f.visible(one_driver))
 
     assert len(visible) == ROW_COUNT - 1

@@ -163,7 +163,7 @@ def test_single_and_h2h_runs_keep_fresh_state_in_one_worker(monkeypatch, tmp_pat
     monkeypatch.setattr(runner, "pick_driver", lambda *_args: (selection[1], "McLaren"))
     monkeypatch.setattr(runner, "pick_rival_code", lambda *_args: selection[2])
     monkeypatch.setattr(runner, "pick_laps", lambda *_args: selection[3])
-    monkeypatch.setattr(runner, "pick_provider", lambda: "no-llm")
+    monkeypatch.setattr(runner, "pick_provider", lambda _dotenv_path: "no-llm")
 
     baseline = {}
     captures = []

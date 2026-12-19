@@ -21,11 +21,14 @@ Falls back to numbered Prompt.ask when stdin is not a tty.
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
 
 from rich.prompt import Confirm, Prompt
+
+from src.f1_strat_manager.provider import ProviderError, resolve_provider
 
 from .theme import F1_AMBER, F1_RED, F1_WHITE, console
 
@@ -481,17 +484,83 @@ def pick_laps(
         return f"{start}-{end}" if match.group(2) else str(start)
 
 
-def pick_provider() -> str:
-    """Arrow-key LLM provider selector. Returns 'no-llm', 'openai', or 'lmstudio'."""
+def _offer_provider_save(path: Path, provider: str) -> None:
+    from dotenv import dotenv_values, set_key
+
+    key = "F1_LLM_PROVIDER"
+    try:
+        if os.getenv(key) is not None or key in dotenv_values(path, interpolate=False):
+            return
+        if not Confirm.ask(f"Save {provider} in {path} for future launches?", default=False):
+            return
+        # Serialize the final check and write across concurrent launchers.
+        lock = path.with_name(".env.provider.lock")
+        with lock.open("x"):
+            pass
+        try:
+            if key in dotenv_values(path, interpolate=False):
+                console.print("Provider already saved. Using the choice for this run.")
+                return
+            set_key(path, key, provider, quote_mode="never")
+            os.environ[key] = provider
+        finally:
+            lock.unlink()
+    except (OSError, UnicodeError):
+        console.print("Could not save F1_LLM_PROVIDER in .env. Using the choice for this run.")
+
+
+def pick_provider(
+    dotenv_path: Path, *, no_llm_label: str = "No LLM      Run with deterministic scores"
+) -> str:
+    """Choose a run mode, highlighting the configured provider if available."""
+    try:
+        configured = resolve_provider()
+    except ProviderError:
+        configured = None
+
+    providers = ["no-llm", "openai", "lmstudio"]
+    options = [
+        no_llm_label,
+        "OpenAI      Requires an OpenAI API key",
+        "LM Studio   Uses a local model server",
+    ]
+    default = 0
+    if configured is not None:
+        default = providers.index(configured)
+        options[default] += " (configured)"
     sel = _arrow_pick(
-        "LLM mode:",
-        [
-            "No LLM      Fast · ML models only, no synthesis  [recommended]",
-            "OpenAI      GPT-4.1-mini · needs OPENAI_API_KEY in .env",
-            "LM Studio   Local model at localhost:1234",
-        ],
+        "Choose an LLM mode",
+        options,
+        default=default,
     )
-    return ["no-llm", "openai", "lmstudio"][sel]
+    provider = providers[sel]
+    if configured is None and provider != "no-llm":
+        _offer_provider_save(dotenv_path, provider)
+    return provider
+
+
+def resolve_launch_provider(
+    explicit: str | None,
+    *,
+    no_llm: bool,
+    dotenv_path: Path,
+    interactive: bool = True,
+    no_llm_label: str = "No LLM      Run with deterministic scores",
+) -> str | None:
+    """Use a terminal picker only when an interactive launch lacks a valid setting."""
+    try:
+        return resolve_provider(explicit, no_llm=no_llm)
+    except ProviderError:
+        if (
+            explicit is not None
+            or not interactive
+            or not sys.stdin.isatty()
+            or not sys.stdout.isatty()
+        ):
+            raise
+
+    provider = pick_provider(dotenv_path, no_llm_label=no_llm_label)
+    return None if provider == "no-llm" else provider
 
 
 def ask_again() -> bool:

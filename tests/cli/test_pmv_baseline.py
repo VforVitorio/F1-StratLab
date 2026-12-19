@@ -450,7 +450,7 @@ def test_wizard_dispatches_validated_run_to_worker(monkeypatch, rival):
     monkeypatch.setattr(runner, "pick_driver", lambda *_: ("NOR", "McLaren"))
     monkeypatch.setattr(runner, "_load_driver_data", lambda *_: {"NOR": ("McLaren", [5, 6, 7])})
     monkeypatch.setattr(runner, "pick_laps", lambda *_: "5-7")
-    monkeypatch.setattr(runner, "pick_provider", lambda: "no-llm")
+    monkeypatch.setattr(runner, "pick_provider", lambda _dotenv_path: "no-llm")
     monkeypatch.setattr(runner, "pick_rival_code", lambda *_: rival)
     validated = Namespace(no_llm=True, provider=None, gp_name="Melbourne", driver="NOR")
     parsed = []

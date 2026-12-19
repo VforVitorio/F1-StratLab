@@ -44,8 +44,8 @@ f1-pitwall     # attach the two PITWALL windows to an arcade already running
 The wheel includes the `f1-webapp` command, but it cannot launch the web app
 by itself because the wheel does not include `docker-compose.yml`. The entry
 point wraps `docker compose up`; `uv run f1-webapp` starts the stack from a
-source checkout with its submodule initialized. Compose also requires the
-repository-root `.env` file; copy `.env.example` before starting the stack.
+source checkout with its submodule initialized. The root `.env` is optional for data browsing.
+Copy `.env.example` to `.env` to persist a provider.
 
 `f1-prefetch` exists because the first launch of any given race builds its replay telemetry, which takes minutes. It runs the same preparation the arcade menu runs, for a whole season or a rounds spec, so the wait can be paid in advance rather than while somebody is waiting to watch:
 
@@ -102,7 +102,7 @@ Telemetry queries and replay without strategy can still use other seasons when
 data is available. Custom `--raw-dir` and `--featured` paths must also identify
 the 2025 season.
 
-Drop `--no-llm` once an LLM provider is configured. Without `--provider`, `f1-sim` reads `F1_LLM_PROVIDER` from a repo-root `.env` and falls back to LM Studio at `http://localhost:1234/v1`; `--provider openai` selects OpenAI, which needs `OPENAI_API_KEY`.
+For an LLM run, choose `--provider lmstudio` or `--provider openai`. Set `F1_LLM_PROVIDER` in the checkout’s `.env` to reuse that choice. OpenAI also requires `OPENAI_API_KEY`.
 
 Both `f1-sim` and `f1-strat` support `--version`. Lap selections must be
 positive and ascending. The CLI rejects a range beyond the selected driver's
@@ -140,7 +140,7 @@ the same. A provider mode change starts a new worker after preflight.
 
 ### Which LLM providers are supported?
 
-OpenAI and LM Studio are supported, and the default differs by surface. The `f1-strat` wizard highlights **No LLM** and passes the selected mode to its worker. Other surfaces resolve `F1_LLM_PROVIDER` according to their own configuration. The per-surface defaults and overrides are listed in [INSTALL.md](https://github.com/VforVitorio/F1-StratLab/blob/main/INSTALL.md#llm-provider-per-surface).
+OpenAI and LM Studio both require explicit selection. The `f1-strat` wizard also offers **No LLM**. See [provider configuration](#/setup).
 
 ### Do I need an API key?
 

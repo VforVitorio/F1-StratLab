@@ -29,6 +29,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from src.f1_strat_manager.provider import resolve_provider
 from src.agents._shared_defaults import (
     DEFAULT_AIR_TEMP_C,
     DEFAULT_TOTAL_LAPS,
@@ -1134,6 +1135,7 @@ class RaceSituationAgent:
         self.laps_df: pd.DataFrame = pd.DataFrame()
         self.session_meta: dict = {}
         self._react_agent = None
+        self._react_provider = None
         self._tools: list = self._build_tools()
 
     # ── Feature builders (instance methods: use self.cfg) ─────────────────────
@@ -1532,7 +1534,7 @@ class RaceSituationAgent:
         a test actually invokes the agent.
 
         Args:
-            provider: 'lmstudio' (default) or 'openai'.
+            provider: 'lmstudio' or 'openai', otherwise read F1_LLM_PROVIDER.
             model_name: Model identifier for ChatOpenAI. Defaults to
                 ``subagent_model()``, which reads ``F1_LLM_MODEL_AGENTS``.
             base_url: Optional base URL for LM Studio. Defaults to ``LM_STUDIO_HOST``.
@@ -1547,16 +1549,16 @@ class RaceSituationAgent:
         if not _LANGGRAPH_AVAILABLE:
             raise ImportError("LangGraph / LangChain not installed.")
 
-        if self._react_agent is not None:
+        # The deterministic engine injects a tool runner with no provider.
+        if self._react_agent is not None and self._react_provider is None:
             return self._react_agent
-
-        import os
+        provider = resolve_provider(provider)
+        if self._react_agent is not None and self._react_provider == provider:
+            return self._react_agent
 
         from langchain.agents import create_agent
         from langchain_openai import ChatOpenAI
 
-        if provider is None:
-            provider = os.environ.get("F1_LLM_PROVIDER", "lmstudio")
         if model_name is None:
             model_name = subagent_model()
 
@@ -1579,6 +1581,7 @@ class RaceSituationAgent:
             tools=self._tools,
             system_prompt=_RACE_SITUATION_SYSTEM_PROMPT,
         )
+        self._react_provider = provider
         return self._react_agent
 
     # ── Entry point methods ───────────────────────────────────────────────────

@@ -156,9 +156,13 @@ class SimulateRequest(BaseModel):
     lap_range: Optional[tuple[int, int]] = None
     risk_tolerance: float = 0.5  # 0-1
     no_llm: bool = False
-    provider: str = "lmstudio"  # "lmstudio" | "openai"
+    provider: Optional[str] = (
+        None  # Ignored for no_llm. Otherwise must match the configured provider.
+    )
     interval_s: float = 0.0  # 0-10, artificial delay between laps
 ```
+
+Without a configured provider, LLM simulations return HTTP 503. Deterministic runs report `provider: null` in the start event.
 
 Event stream: one `start` event, then one `lap` (or `error`) event per processed lap, closed with a `summary` event. A blank SSE comment (`:\n\n`) is sent every 15 `lap` events as a heartbeat so long runs survive proxy idle timeouts.
 

@@ -21,7 +21,6 @@ LLM provider follows ``F1_LLM_PROVIDER`` (openai / lmstudio), never Anthropic.
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -54,19 +53,26 @@ class AlertLLMResult:
     detail: str
 
 
+def _judge_provider() -> str:
+    from dotenv import find_dotenv, load_dotenv
+
+    from src.f1_strat_manager.provider import resolve_provider
+
+    load_dotenv(find_dotenv())
+    return resolve_provider()
+
+
 def _make_judge_llm() -> Any:
-    """Instantiate the judge LLM per ``F1_LLM_PROVIDER`` (openai default here, or lmstudio).
+    """Instantiate the judge LLM per ``F1_LLM_PROVIDER``.
 
     Mirrors the provider switch in ``radio_agent`` so the harness reaches the same
     backend the agents use. Temperature 0 for as-deterministic-as-possible verdicts.
     Loads ``.env`` so OPENAI_API_KEY / F1_LLM_PROVIDER are available when invoked
     outside the CLI that normally loads them.
     """
-    from dotenv import find_dotenv, load_dotenv
+    provider = _judge_provider()
     from langchain_openai import ChatOpenAI
 
-    load_dotenv(find_dotenv())
-    provider = os.environ.get("F1_LLM_PROVIDER", "openai")
     if provider == "lmstudio":
         return ChatOpenAI(
             model="local-model",
@@ -178,8 +184,8 @@ def _render(result: AlertLLMResult) -> str:
 
 def build_alert_llm_report() -> dict[str, Any]:
     """Regenerate the proxy alert-precision report (spends API calls)."""
+    provider = _judge_provider()
     result = run_alert_precision_llm()
-    provider = os.environ.get("F1_LLM_PROVIDER", "openai")
     header = build_header(
         dataset="radios_raw.csv unlabeled subset", llm=f"{provider}/{_JUDGE_MODEL}"
     )

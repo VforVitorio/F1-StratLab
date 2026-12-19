@@ -15,7 +15,6 @@ same code path production uses, which is the whole point of this module.
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -70,13 +69,13 @@ def load_env() -> str:
 
     ``load_dotenv()`` with no argument searches upward from the CALLING FILE, and
     this file lives inside the repo but a caller may not, so the path is explicit.
-    Getting this wrong is silent: the provider falls back to LM Studio and every
-    call dies against ``localhost:1234``.
     """
     from dotenv import load_dotenv
 
+    from src.f1_strat_manager.provider import resolve_provider
+
     load_dotenv(REPO_ROOT / ".env")
-    return os.environ.get("F1_LLM_PROVIDER", "lmstudio")
+    return resolve_provider()
 
 
 class Usage:

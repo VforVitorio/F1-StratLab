@@ -53,6 +53,7 @@ from src.arcade.config import (
     get_gp_names,
 )
 from src.arcade.prepare import PrepareProgress, prepare_race
+from src.f1_strat_manager.provider import ProviderError, resolve_provider
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ class _FormField:
 
     key: str
     label: str
-    kind: str  # "int", "round", "mode", "text", "bool"
+    kind: str  # "int", "round", "mode", "text", "bool", "provider"
     # Which of the three decisions this row belongs to: "race" picks the event,
     # "cars" picks who is followed, "pipeline" decides whether the agents run.
     # Rows are drawn in group order and a gap separates one group from the next.
@@ -189,6 +190,8 @@ class MenuBands(NamedTuple):
     row_offsets: tuple[float, ...]
     hint_y: float
     status_y: float
+    progress_y: float
+    progress_height: float
 
     @property
     def form_bottom(self) -> float:
@@ -245,17 +248,39 @@ def menu_bands(window_height: int, groups: Sequence[str]) -> MenuBands:
     """
     scale = menu_scale(window_height)
     pitch = MENU_ROW_HEIGHT * scale
-    offsets = menu_row_offsets(groups, pitch, MENU_GROUP_GAP * scale)
+    group_gap = MENU_GROUP_GAP * scale
+    offsets = menu_row_offsets(groups, pitch, group_gap)
     span = offsets[-1] if offsets else 0.0
+    centre = window_height / 2
+    subtitle_y = window_height - MENU_SUBTITLE_TOP * scale
+    hint_y = MENU_HINT_BOTTOM * scale
+    status_clearance = (MENU_STATUS_FONT + 4) * scale
+    progress_offset = MENU_ROW_HEIGHT * scale * 0.55
+    progress_height = max(3.0, 4.0 * scale)
+    space_above = subtitle_y - MENU_SUBTITLE_FONT * scale - centre
+    footer_height = (
+        status_clearance + progress_offset + progress_height / 2 + MENU_HINT_FONT * scale
+    )
+    space_below = centre - hint_y - footer_height
+    # Keep text legible in a short window by tightening the spacing first.
+    if span > 0 and space_above > 0 and space_below > 0:
+        fit = min(1.0, space_above / (span / 2), space_below / (span / 2 + pitch))
+        pitch *= fit
+        offsets = menu_row_offsets(groups, pitch, group_gap * fit)
+        span = offsets[-1]
+    form_bottom_edge = centre - span / 2 - pitch
+    status_y = min(MENU_STATUS_BOTTOM * scale, form_bottom_edge - status_clearance)
     return MenuBands(
         scale=scale,
         title_y=window_height - MENU_TITLE_TOP * scale,
-        subtitle_y=window_height - MENU_SUBTITLE_TOP * scale,
-        form_top=window_height / 2 - pitch / 2 + span / 2,
+        subtitle_y=subtitle_y,
+        form_top=centre - pitch / 2 + span / 2,
         row_pitch=pitch,
         row_offsets=offsets,
-        hint_y=MENU_HINT_BOTTOM * scale,
-        status_y=MENU_STATUS_BOTTOM * scale,
+        hint_y=hint_y,
+        status_y=status_y,
+        progress_y=status_y - progress_offset,
+        progress_height=progress_height,
     )
 
 
@@ -344,8 +369,16 @@ def _step_year(cfg: LaunchConfig, delta: int) -> None:
     cfg.round_ = min(cfg.round_, last_round(cfg.year))
 
 
+def _provider_value(cfg: LaunchConfig) -> str:
+    try:
+        provider = resolve_provider(cfg.provider)
+    except ProviderError:
+        return "Choose with LEFT/RIGHT"
+    return "OpenAI (paid API)" if provider == "openai" else "LM Studio"
+
+
 def build_menu_fields(toggle_strategy: Callable[[], None]) -> list[_FormField]:
-    """The seven rows the menu draws, in draw order.
+    """Return the rows the menu can draw, in draw order.
 
     Module level rather than a method so the table can be read without a window
     (`arcade.View.__init__` needs one), which is what lets the group assignment,
@@ -416,6 +449,16 @@ def build_menu_fields(toggle_strategy: Callable[[], None]) -> list[_FormField]:
             step_right=lambda c: toggle_strategy(),
             emphasis=True,
         ),
+        _FormField(
+            key="provider",
+            label="Provider",
+            kind="provider",
+            group="pipeline",
+            get_value=_provider_value,
+            step_left=lambda c: setattr(c, "provider", "lmstudio"),
+            step_right=lambda c: setattr(c, "provider", "openai"),
+            visible=lambda c: c.strategy_mode and not c.no_llm,
+        ),
     ]
 
 
@@ -427,6 +470,7 @@ class MenuView(arcade.View):
         super().__init__(window=window)
         arcade.set_background_color(BG_COLOR)
         self._cfg = LaunchConfig(provider=provider)
+        self._launch_provider: str | None = None
         self._error: str = ""
         self._loading: bool = False
         # Written by the preparation worker, read by on_draw and on_update.
@@ -594,16 +638,17 @@ class MenuView(arcade.View):
             return
         # Sized to the form so the bar reads as part of the same panel.
         half = (self._label_texts[0].content_width + 220) * bands.scale
-        bar_y = bands.status_y - MENU_ROW_HEIGHT * bands.scale * 0.55
-        height = max(3.0, 4.0 * bands.scale)
-        arcade.draw_rect_filled(arcade.XYWH(w / 2, bar_y, half * 2, height), (*CONTENT_BG, 220))
+        arcade.draw_rect_filled(
+            arcade.XYWH(w / 2, bands.progress_y, half * 2, bands.progress_height),
+            (*CONTENT_BG, 220),
+        )
         done = progress.done_fraction
         arcade.draw_rect_filled(
             arcade.XYWH(
                 w / 2 - half + half * done,
-                bar_y,
+                bands.progress_y,
                 half * 2 * done,
-                height,
+                bands.progress_height,
             ),
             ACCENT,
         )
@@ -788,6 +833,17 @@ class MenuView(arcade.View):
             return
         if self._prep_thread is not None and self._prep_thread.is_alive():
             return
+        if self._cfg.strategy_mode:
+            try:
+                self._launch_provider = resolve_provider(
+                    self._cfg.provider, no_llm=self._cfg.no_llm
+                )
+            except ProviderError:
+                self._focus_idx = next(i for i, f in enumerate(self._fields) if f.key == "provider")
+                self._error = "Choose LM Studio (LEFT) or OpenAI (RIGHT) to start strategy."
+                return
+        else:
+            self._launch_provider = None
         self._error = ""
         self._loading = True
         with self._prep_lock:
@@ -916,6 +972,6 @@ class MenuView(arcade.View):
             strategy_enabled=self._cfg.strategy_mode,
             team=self._cfg.team,
             no_llm=self._cfg.no_llm,
-            provider=self._cfg.provider,
+            provider=self._launch_provider,
         )
         self.window.show_view(view)

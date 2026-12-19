@@ -47,6 +47,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.f1_strat_manager.provider import resolve_provider
 from src.agents._shared_defaults import LLM_MAX_RETRIES, lm_studio_base_url, orchestrator_model
 
 logger = logging.getLogger(__name__)
@@ -157,6 +158,7 @@ CFG = OrchestratorCFG()
 
 # Lazy LLM singleton, created on first call to avoid connection at import time
 _orchestrator_llm = None
+_orchestrator_llm_provider = None
 
 
 def _temperature_was_dropped(llm, requested: float | None) -> bool:
@@ -190,7 +192,7 @@ def _get_orchestrator_llm():
     """Return the cached structured-output LLM, creating it on first call.
 
     Checks F1_LLM_PROVIDER env var: 'openai' uses the real OpenAI API
-    (requires OPENAI_API_KEY); anything else defaults to LM Studio at CFG.base_url.
+    (requires OPENAI_API_KEY); lmstudio selects LM Studio at CFG.base_url.
 
     Warns once, on creation, when CFG.temperature does not survive into the
     client (see OrchestratorCFG). The warning is deliberately not a raise: the
@@ -200,9 +202,9 @@ def _get_orchestrator_llm():
     Returns a Runnable from rendered prompt text to an ``_LLMSynthesis`` object.
     Raises ImportError when langchain_openai is not installed.
     """
-    import os
-    global _orchestrator_llm
-    if _orchestrator_llm is None:
+    global _orchestrator_llm, _orchestrator_llm_provider
+    provider = resolve_provider()
+    if _orchestrator_llm is None or _orchestrator_llm_provider != provider:
         if not _LC_OK:
             raise ImportError(
                 "langchain_openai is not installed. "
@@ -211,7 +213,6 @@ def _get_orchestrator_llm():
         from langchain_core.messages import HumanMessage, SystemMessage
         from langchain_core.runnables import RunnableLambda
         from langchain_openai import ChatOpenAI
-        provider = os.environ.get("F1_LLM_PROVIDER", "lmstudio")
         model_name = CFG.model_name or orchestrator_model()
         if provider == "openai":
             # No parallel_tool_calls: OpenAI rejects it when no tools are specified
@@ -244,6 +245,7 @@ def _get_orchestrator_llm():
                 HumanMessage(content=prompt),
             ])
         )
+        _orchestrator_llm_provider = provider
     return _orchestrator_llm
 
 
