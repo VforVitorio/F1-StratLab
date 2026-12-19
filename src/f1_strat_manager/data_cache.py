@@ -53,11 +53,9 @@ COL_DIM = "grey50"
 COL_HEADLINE = "bright_white"
 
 # ── HuggingFace dataset identity ───────────────────────────────────────────────
-# The canonical remote where race data and model weights live. Kept as a
-# module-level constant so tests can monkey-patch it and advanced users can
-# point to a fork by editing a single line.
+# Race data and model weights ship together. Update this commit as a single unit.
 HF_DATASET_REPO_ID: str = "VforVitorio/f1-strategy-dataset"
-HF_DATASET_REVISION: str = "main"
+HF_DATASET_REVISION: str = "7cc88c9ddfc8ab164f24257dca64c7e0253834d2"
 
 # ── Sentinel race for first-run smoke tests ────────────────────────────────────
 # We always pull at least one full GP folder during the default setup so the
@@ -379,11 +377,13 @@ def _resolve_repo() -> None:
     """
     from huggingface_hub import HfApi
 
-    HfApi().repo_info(
+    info = HfApi().repo_info(
         repo_id=HF_DATASET_REPO_ID,
         repo_type="dataset",
         revision=HF_DATASET_REVISION,
     )
+    if info.sha != HF_DATASET_REVISION:
+        raise RuntimeError("The Hub returned a different dataset revision than this release pins.")
 
 
 def _render_header(console, data_root: Path) -> None:
