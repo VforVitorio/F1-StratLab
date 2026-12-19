@@ -121,7 +121,7 @@ _DEFAULT_MODEL_PATTERNS: tuple[str, ...] = (
     # Featured parquet + supporting configs: the CLI loads these directly.
     #
     # ALL FOUR, not just 2025. The per-year 2023/2024 files are what
-    # `pace_agent._load_circuit_mean_sector_speed` reads to build its (Year, GP) speed map,
+    # `PaceAgent._load_circuit_maps` reads to build its seasonal speed and cluster maps,
     # and the combined file is what N07 trained the tyre TCN on. A clean install pulled only
     # the 2025 one, so those two lookups silently resolved against nothing on exactly the
     # machines that had never run the notebooks — invisible to every developer whose disk

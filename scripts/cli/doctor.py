@@ -39,7 +39,6 @@ _REQUIRED_DISTRIBUTIONS = (
 _REQUIRED_ASSETS = (
     *(f"models/{name}" for name in _CRITICAL_MODEL_FILES),
     "processed/laps_featured_2025.parquet",
-    "processed/circuit_clustering/circuit_clusters_k4_2025.parquet",
     "processed/circuit_clustering/circuit_clusters_k4.parquet",
     "processed/sc_labeled/sc_labeled_2023_2025.parquet",
     "models/lap_time/xgb_laptime_delta_final.json",
