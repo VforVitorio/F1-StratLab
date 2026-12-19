@@ -1,5 +1,30 @@
 # PITWALL data window design gate
 
+## Follow-up for [#986](https://github.com/VforVitorio/F1-StratLab/issues/986)
+
+The findings below describe the August build. PR #1001 added race-control
+chips and grouped repeats. The 2025 radio feed reproduced three consecutive
+double yellows at Jeddah on lap 2 and two at Zandvoort on lap 55.
+
+For D14, Arcade records the original compound for each driver's lap interval
+before stint repair. The interval includes its start and excludes its end.
+The nullable tick field `compound_name` distinguishes a missing observation
+from the legacy numeric medium fallback. The DATA tower uses the name until
+a completed row is available, then uses the repaired history. At the start
+of Melbourne 2025 the extra field increased one TCP message from 6,737 to
+7,357 bytes. Message size varies with the field and telemetry span.
+
+The bulk interface stays compatible. DATA derives positions from race order,
+counts tyre changes independently of stint labels, and calculates bests
+from visible laps. The session data tests also check the public position
+and stint values. Removing `position`, `stint`, `pb` and per-driver
+`theoretical` would change the HTTP and desktop bridge contracts. Across
+24 end-of-race 2025 snapshots (26,692 rows, uncompressed UTF-8 JSON with
+radio), omitting all four would save 1,088,059 of 10,422,111 bytes.
+Keep them until a versioned change can migrate consumers.
+
+## Original audit
+
 Audit date: 2026-08-18. Repository: `dev` at `d4ef7cf` (merge of PR #977). The audit ran before Sprint 9 work.
 
 The live loopback server served `dist/assets/data-DWGt9GtQ.js` (24.6 KB), `data-DAzFNt-6.css` (9.6 KB), and `qt-base-86dNR9Zk.css`. No rebuild ran during measurement. The session was Melbourne 2025 at about lap 24, produced by `scripts/dev_pitwall_producer.py`, and served at `http://127.0.0.1:62712/data.html`.

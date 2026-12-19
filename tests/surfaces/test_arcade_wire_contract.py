@@ -230,6 +230,7 @@ def _payload() -> dict:
         circuit_length_m=CIRCUIT_LENGTH_M,
         total_frames=40,
         global_t_min=4260.355,
+        compound_windows={"NOR": [(4260.355, 4262.0, "MEDIUM")]},
     )
     state = StrategyState()
     state.start = StartEventDTO(
@@ -268,6 +269,7 @@ GOLDEN_SHAPE = {
             "NOR": {
                 "active": "bool",
                 "compound": "int",
+                "compound_name": "str",
                 "dist": "float",
                 "has_finished": "bool",
                 "has_position": "bool",
@@ -281,6 +283,7 @@ GOLDEN_SHAPE = {
             "PIA": {
                 "active": "bool",
                 "compound": "int",
+                "compound_name": "NoneType",
                 "dist": "float",
                 "has_finished": "bool",
                 "has_position": "bool",
@@ -482,12 +485,10 @@ def _minimal_payload() -> dict:
 
 
 # What the same payload looks like before the first decision exists, with no
-# rival pinned and an error set. Frozen separately rather than unioned into
-# GOLDEN_SHAPE, because a union hides WHICH state makes a field null and a
-# consumer needs exactly that. Five fields differ, and they are the five a
-# type generated from the rich shape alone would get wrong.
+# rival pinned, no observed compound and an error set.
 GOLDEN_MINIMAL_DIFFS = {
     "arcade.driver_rival": "NoneType",
+    "arcade.drivers.NOR.compound_name": "NoneType",
     # `arcade.telemetry.rival: []` used to sit here, and its absence is the
     # point of #1048: with a span per driver the telemetry block is identical
     # whether or not a rival is pinned, because the key set is the grid rather
@@ -533,13 +534,7 @@ def test_the_payload_shape_is_the_frozen_one():
 
 
 def test_the_states_that_make_a_field_null_are_frozen_too():
-    """A consumer typed off the rich shape alone gets five wrong non-nullables.
-
-    Before the first lap the pipeline decides, with no rival pinned and an
-    error set, these five fields differ from the rich payload. Everything
-    else must be identical: if a sixth field starts varying, that is a new
-    optionality nobody declared.
-    """
+    """Pin the wire fields that can be absent or null."""
     diffs = _highest_diffs(_shape(_payload()), _shape(_minimal_payload()))
 
     assert diffs == GOLDEN_MINIMAL_DIFFS
