@@ -318,14 +318,9 @@ class PaceAgent:
         processed_dir: Path = _PROCESSED,
     ) -> None:
         self.model, self.features = self._load_model(models_dir)
-        self.compound_id: dict = {}
-        self.circuit_cluster: dict = {}
-        self.team_id: dict = {}
-        self.compound_id, self.circuit_cluster, self.team_id = self._load_encoding_maps(
+        self.compound_id, self.team_id = self._load_encoding_maps(processed_dir)
+        self.circuit_mean_sector_speed, self.circuit_cluster = self._load_circuit_maps(
             processed_dir
-        )
-        self.circuit_mean_sector_speed: dict[tuple[int, str], float] = (
-            self._load_circuit_mean_sector_speed(processed_dir)
         )
         self.laps_ref: pd.DataFrame = self._load_reference_laps(processed_dir)
         # Cached because `_session_median` resolves the caller's spelling against it on
@@ -355,13 +350,8 @@ class PaceAgent:
         model.load_model(models_dir / "xgb_laptime_delta_final.json")
         return model, features
 
-    def _load_encoding_maps(self, processed_dir: Path) -> tuple[dict, dict, dict]:
-        """Load compound, circuit-cluster, and team label-encoding maps.
-
-        The compound codes are N01's, the circuit clusters come from the k=4 clustering
-        parquet (N05), and the team map is derived from the laps_featured parquet. All
-        three are static training artifacts: they must not be recomputed at inference
-        time to avoid encoding drift between train and serve.
+    def _load_encoding_maps(self, processed_dir: Path) -> tuple[dict, dict]:
+        """Load N01 compound codes and the existing team label map.
 
         NOT the manifest's `categorical_encoding.Compound` block, which is what this used
         to read. That block is 0-based and describes N06's `encode_features` step, whose
@@ -374,26 +364,21 @@ class PaceAgent:
             processed_dir: Root of the processed data directory.
 
         Returns:
-            Tuple (compound_id, circuit_cluster, team_id) dicts.
+            Tuple of compound and team maps.
         """
         compound_id = dict(_N01_COMPOUND_ID)
-
-        clusters_df = pd.read_parquet(
-            processed_dir / "circuit_clustering" / "circuit_clusters_k4_2025.parquet",
-            columns=["GP_Name", "Cluster"],
-        )
-        circuit_cluster = dict(zip(clusters_df["GP_Name"], clusters_df["Cluster"].astype(int)))
-
         laps = pd.read_parquet(
             processed_dir / "laps_featured_2025.parquet",
             columns=["Team", "TeamID"],
         ).dropna()
         team_id = laps.drop_duplicates("Team").set_index("Team")["TeamID"].astype(int).to_dict()
-        return compound_id, circuit_cluster, team_id
+        return compound_id, team_id
 
     @staticmethod
-    def _load_circuit_mean_sector_speed(processed_dir: Path) -> dict[tuple[int, str], float]:
-        """``mean_sector_speed`` per ``(Year, GP_Name)``, from the combined featured parquet.
+    def _load_circuit_maps(
+        processed_dir: Path,
+    ) -> tuple[dict[tuple[int, str], float], dict[int, dict[str, int]]]:
+        """Load speed and cluster from the same N06 frame for each season.
 
         This feature is a property of the CIRCUIT, not of the lap: the parquet holds
         exactly one distinct value per (year, GP), the mean of the three speed traps.
@@ -438,14 +423,20 @@ class PaceAgent:
         2025 at 317.24 against a fitted maximum of 314.97 is exactly that, and the only one.
         """
         by_race: dict[tuple[int, str], float] = {}
+        clusters: dict[int, dict[str, int]] = {}
         for year in _FEATURED_SEASONS:
             parquet = processed_dir / f"laps_featured_{year}.parquet"
             if not parquet.exists():
                 continue
-            speeds = pd.read_parquet(parquet, columns=["GP_Name", "mean_sector_speed"]).dropna()
+            frame = pd.read_parquet(parquet, columns=["GP_Name", "mean_sector_speed", "Cluster"])
+            labels = frame[["GP_Name", "Cluster"]].dropna().drop_duplicates()
+            clusters[year] = (
+                labels.set_index("GP_Name", verify_integrity=True)["Cluster"].astype(int).to_dict()
+            )
+            speeds = frame.dropna(subset=["GP_Name", "mean_sector_speed"])
             for row in speeds.drop_duplicates("GP_Name").itertuples():
                 by_race[(year, _normalise_gp_key(str(row.GP_Name)))] = float(row.mean_sector_speed)
-        return by_race
+        return by_race, clusters
 
     def _resolve_mean_sector_speed(self, gp_name: str, year: int) -> float:
         """This race's trained mean sector speed, or NaN when it does not resolve.
@@ -502,29 +493,17 @@ class PaceAgent:
 
     # ── Encoding helpers ──────────────────────────────────────────────────────
 
-    def _encode_categorical(self, compound: str, team: str, gp_name: str) -> tuple[int, int, int]:
-        """Map compound, team, and circuit to their integer label encodings.
-
-        Unknown categories degrade gracefully to the most common training
-        value rather than raising an error: compound→1, team→0, cluster→1.
-
-        Args:
-            compound: Pirelli compound string ('SOFT', 'MEDIUM', 'HARD', etc.).
-            team: Team name matching self.team_id keys (e.g. 'McLaren').
-            gp_name: GP name matching self.circuit_cluster keys.
-
-        Returns:
-            Tuple (compound_id_int, team_id_int, cluster_int).
-        """
+    def _encode_categorical(
+        self, compound: str, team: str, gp_name: str, year: int = 2025
+    ) -> tuple[int, int, int]:
+        """Encode a lap using only its season's circuit labels. Unknown circuits use -1."""
         # The unknown code, not 1: 1 is SOFT on the trained scale, so an unrecognised
         # compound string must resolve to the absent reading N01 encoded it as, not to
         # a specific tyre.
         c_id = self.compound_id.get(compound, _COMPOUND_ID_UNKNOWN)
         t_id = self.team_id.get(team, 0)
-        # `circuit_cluster` is keyed by the parquet slug; the replay path queries with the
-        # metadata name. Miami 2025 missed and took the default, which happens to be its
-        # real cluster - a coincidence, not correctness (../../documents/audits/implementation/pr3-gp-keyspace-sweep.md).
-        cluster = self.circuit_cluster.get(resolve_gp_key(self.circuit_cluster, gp_name), -1)
+        season = self.circuit_cluster.get(year, {})
+        cluster = season.get(resolve_gp_key(season, gp_name), -1)
         return c_id, t_id, cluster
 
     def _compute_derived(
@@ -643,7 +622,7 @@ class PaceAgent:
         Returns:
             Single-row pd.DataFrame with columns in self.features order.
         """
-        c_id, t_id, cluster = self._encode_categorical(compound, team, gp_name)
+        c_id, t_id, cluster = self._encode_categorical(compound, team, gp_name, year)
         # An explicit argument still wins, so a caller that genuinely measured this lap's
         # mean sector speed is not overridden by the circuit constant. Nothing in the
         # repo passes one today; the RaceStateManager path is exactly the caller that
