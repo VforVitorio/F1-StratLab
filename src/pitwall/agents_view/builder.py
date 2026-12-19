@@ -70,26 +70,19 @@ class AgentsViewBuilder:
         self._reset_if_the_producer_restarted(strategy.get("start"), payload.get("seq"))
         self._accumulate(strategy, latest)
 
-        # The tyre chart owns the lap axis, because only it knows how far
-        # ahead the cliff band reaches, and the pace chart borrows it. Two
-        # charts of the same quantity side by side with different scales is
-        # a comparison a reader cannot make, and neither of them said which
-        # column was the current lap.
         current_lap = latest.get("lap_number") if latest else None
+        pace = build_pace_series(
+            self._history.pace,
+            current_lap=current_lap,
+            actual_colour=own_car_colour(payload.get("arcade") or {}),
+        )
         tire = build_tire_series(
             self._history.tire_rows(),
             current_lap,
             (latest.get("per_agent") or {}).get("tire") if latest else None,
+            pace_points=pace["actual"] + pace["pred"] + pace["band"],
         )
-        charts = {
-            "pace": build_pace_series(
-                self._history.pace,
-                tire["x_range"],
-                current_lap,
-                own_car_colour(payload.get("arcade") or {}),
-            ),
-            "tire": tire,
-        }
+        pace["x_range"] = tire["x_range"]
 
         orchestrator = build_orchestrator(latest or None, strategy.get("history_tail"))
 
@@ -134,7 +127,7 @@ class AgentsViewBuilder:
             ),
             "reasoning": build_reasoning(latest or None),
             "cards": build_cards(latest or None),
-            "charts": charts,
+            "charts": {"pace": pace, "tire": tire},
             # The raw stores stay on the view as well: the charts are a
             # rendering of them, and a test that could only see the drawn
             # series could not tell an accumulator bug from a plotting one.

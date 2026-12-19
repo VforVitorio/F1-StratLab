@@ -16,6 +16,7 @@ changes which scenario reads as the winner.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -62,6 +63,17 @@ SCENARIO_LABELS: dict[str, str] = {
     "UNDERCUT": "UCUT",
     "OVERCUT": "OCUT",
 }
+_MISSING_VALUE = "--"
+
+
+def _read_confidence(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        confidence = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return confidence if math.isfinite(confidence) else None
 
 
 def _confidence_colour(confidence: float) -> tuple[int, int, int]:
@@ -88,10 +100,10 @@ def _plan_line(latest: dict[str, Any], action: str) -> ReadoutText:
         if action.upper() == "STAY_OUT":
             return "stint continues · no pit window yet"
         return "Pit plan pending"
-    pit = f"Pit: L{pit_target}" if pit_target else "Pit: —"
-    undercut = f"UCUT: {undercut_target}" if undercut_target else "UCUT: —"
+    pit = f"Pit: L{pit_target}" if pit_target else f"Pit: {_MISSING_VALUE}"
+    undercut = f"UCUT: {undercut_target or _MISSING_VALUE}"
     if not compound_next:
-        return f"{pit} · Next: — · {undercut}"
+        return f"{pit} · Next: {_MISSING_VALUE} · {undercut}"
     return [f"{pit} · Next: ", compound_pill(compound_next), f" · {undercut}"]
 
 
@@ -122,18 +134,18 @@ def _previous_call(latest: dict[str, Any], tail: list[dict[str, Any]] | None) ->
     if not latest.get("plan_changed") or not tail:
         return ""
     lap = latest.get("lap_number")
-    earlier = [row for row in tail if isinstance(row.get("lap_number"), int)]
-    if isinstance(lap, int):
-        earlier = [row for row in earlier if row["lap_number"] < lap]
+    if type(lap) is not int or lap < 1:
+        return ""
+    earlier = [
+        row for row in tail if type(row.get("lap_number")) is int and 0 < row["lap_number"] < lap
+    ]
     if not earlier:
         return ""
     previous = max(earlier, key=lambda row: row["lap_number"])
     _, label = classify_action(str(previous.get("action") or "--"))
-    try:
-        confidence = f" ({float(previous.get('confidence') or 0.0):.2f})"
-    except (TypeError, ValueError):
-        confidence = ""
-    return f"was {label}{confidence} · L{previous['lap_number']}"
+    confidence = _read_confidence(previous.get("confidence"))
+    suffix = f" ({confidence:.2f})" if confidence is not None else ""
+    return f"was {label}{suffix} · L{previous['lap_number']}"
 
 
 # A sentence ends at `. ` followed by a CAPITAL or an opening quote - never by
@@ -328,7 +340,7 @@ def build_orchestrator(
             "action_colour": hex_str(TEXT_TERTIARY),
             "confidence": None,
             "confidence_fill": 0.0,
-            "confidence_text": "--",
+            "confidence_text": _MISSING_VALUE,
             "confidence_colour": hex_str(TEXT_TERTIARY),
             "pace": "Pace: --",
             "pace_colour": hex_str(TEXT_TERTIARY),
@@ -341,7 +353,8 @@ def build_orchestrator(
         }
 
     action = str(latest.get("action") or "--")
-    confidence = float(latest.get("confidence") or 0.0)
+    confidence = _read_confidence(latest.get("confidence"))
+    confidence_colour = TEXT_TERTIARY if confidence is None else _confidence_colour(confidence)
     pace_mode = latest.get("pace_mode")
     risk_posture = latest.get("risk_posture")
     badge_colour, badge_label = classify_action(action)
@@ -360,13 +373,13 @@ def build_orchestrator(
         # The client used to do this with `Math.round`, which is both
         # coarser and the exact kind of arithmetic the view exists to
         # keep out of the renderer.
-        "confidence_fill": round(min(1.0, max(0.0, confidence)) * 100, 1),
+        "confidence_fill": round(min(1.0, max(0.0, confidence or 0.0)) * 100, 1),
         # The numeral alone. It used to ship as `Confidence: 71%`, one string
         # carrying a caption and a measurement, which the band renders at two
         # different sizes: the caption is chrome and belongs to the stylesheet,
         # the number is data and belongs here.
-        "confidence_text": f"{confidence * 100:.0f}%",
-        "confidence_colour": hex_str(_confidence_colour(confidence)),
+        "confidence_text": _MISSING_VALUE if confidence is None else f"{confidence * 100:.0f}%",
+        "confidence_colour": hex_str(confidence_colour),
         "pace": f"Pace: {pace_mode or '--'}",
         "pace_colour": hex_str(_PACE_COLOURS.get(str(pace_mode or "").upper(), TEXT_TERTIARY)),
         "risk": f"Risk: {risk_posture or '--'}",
@@ -489,7 +502,7 @@ def build_scenarios(
                 # unrounded, which is the arithmetic the view exists to
                 # keep out of it.
                 "fill_pct": round(fill * 100, 1),
-                "score": f"{value:+.2f}" if present else "  --",
+                "score": f"{value:+.2f}" if present else _MISSING_VALUE,
                 # `is_winner` still means what it always meant - the top
                 # Monte Carlo score - so a consumer asking "what did the
                 # simulation prefer" still gets an honest answer. Whether

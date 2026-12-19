@@ -8,7 +8,7 @@ export function ReadoutText({ value }: { value: Readout }) {
     typeof segment === "string" ? segment : (
       <span
         key={index}
-        className={segment.kind === "pill" ? "readout-pill" : "readout-flag"}
+        className={segment.kind === "flag" ? "readout-pill readout-flag" : "readout-pill"}
         style={{ backgroundColor: segment.bg, color: segment.fg }}
       >
         {segment.text}

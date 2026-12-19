@@ -791,12 +791,6 @@ def format_rag(rag: dict[str, Any] | str | None, active: bool) -> Formatted:
     radio ticker so the two cards read as a balanced pair; the full answer
     text and every retrieved chunk live in the tooltip (``rag_tooltip``).
 
-    **That last sentence was false until the sprint-10 exit gate.** The
-    tooltip carried the question and the chunks and never the answer, so an
-    answer longer than 70 characters existed nowhere the reader could get to
-    it - and the function that says otherwise is this one. It also named
-    ``rag_tooltip_html``, which no longer exists.
-
     A missing result is distinct from an inactive route. Retrieved passages
     without an answer remain available in the tooltip but are marked WATCH.
     A legacy string is shown as unstructured context because it has no source
@@ -804,7 +798,7 @@ def format_rag(rag: dict[str, Any] | str | None, active: bool) -> Formatted:
     """
     if not active:
         return (
-            "wakes on compound change, SC risk above 30%, or an FIA warning",
+            "wakes on compound change, safety car risk above 30%, or an FIA warning",
             TEXT_TERTIARY,
             [],
             STATUS_IDLE,

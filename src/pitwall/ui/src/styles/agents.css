@@ -269,19 +269,15 @@
   color: var(--qt-fg-2);
   font-size: 12px;
 }
-.readout-pill,
-.readout-flag {
-  font-size: 10px;
-}
 .readout-pill {
+  font-size: 10px;
   padding: 1px 7px;
   border-radius: 7px;
   font-weight: 800;
   font-family: "FiraCode Nerd Font Mono", "Fira Code", "JetBrains Mono", Consolas, "Courier New", monospace;
 }
 .readout-flag {
-  padding: 1px 6px;
-  border-radius: 6px;
+  font-family: inherit;
   font-weight: 700;
   letter-spacing: 0.3px;
 }
@@ -435,8 +431,9 @@
    * system carries the state and the opacity only softens the frame. */
   border-color: color-mix(in srgb, var(--qt-border) 45%, transparent);
 }
+/* PACE keeps observed laps readable while de-emphasising the prediction itself. */
 .agent-card.is-idle .agent-glyph,
-.agent-card.is-idle .agent-chart {
+.agent-card.is-idle:not(.slot-pace) .agent-chart {
   opacity: 0.45;
 }
 .agent-card-body {

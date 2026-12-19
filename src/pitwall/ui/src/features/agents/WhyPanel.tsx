@@ -18,7 +18,7 @@
  * already closed once.
  */
 
-import type { OrchestratorView } from "../../lib/agents";
+import { MISSING_READOUT, type OrchestratorView } from "../../lib/agents";
 import { Tooltip, useTooltipTarget } from "./Tooltip";
 
 const TOOLTIP_ID = "tip-why";
@@ -43,9 +43,7 @@ export function WhyPanel({ view }: { view: OrchestratorView }) {
         <Tooltip view={view.why_detail} anchor={anchor} id={TOOLTIP_ID} hold={hold} />
       ) : null}
 
-      {/* An em dash, not an empty box. Before the first decision there is no
-          narrative, and a blank module reads as one that failed to render. */}
-      <p className="why-narrative">{view.why || "—"}</p>
+      <p className="why-narrative">{view.why || MISSING_READOUT}</p>
 
       {/* What changed since the last lap, which this window had no
           first-class answer to: everything else overwrites in place ten times

@@ -379,9 +379,13 @@ const page = await ctx.newPage();
 watchPage(page, failures);
 
 await page.addInitScript((view) => {
+  window.__agentsSmokeView = view;
   window.pywebview = {
     api: {
-      get_agents_view: async (sinceSeq) => (sinceSeq >= view.seq ? null : view),
+      get_agents_view: async (sinceSeq) => {
+        const current = window.__agentsSmokeView;
+        return sinceSeq >= current.seq ? null : current;
+      },
       get_tick: async () => null,
       // Stubbed since #1004: `getConnection` falls back to `fetch("/api/connection")`
       // when the injected api has no such method, and the static server answers 404.
@@ -418,7 +422,7 @@ for (const [selector, expected] of [
 }
 
 for (const [selector, background, radius, padding, weight] of [
-  [".slot-radio .agent-headline span", "rgb(239, 68, 68)", "6px", "1px 6px", "700"],
+  [".slot-radio .agent-headline span", "rgb(239, 68, 68)", "7px", "1px 7px", "700"],
   [".slot-tire .agent-line span", "rgb(230, 230, 230)", "7px", "1px 7px", "800"],
   [".plan-caption span", "rgb(230, 230, 230)", "7px", "1px 7px", "800"],
 ]) {
@@ -477,7 +481,7 @@ check(barWidths[1] > barWidths[0] && barWidths[0] > 0, `the bars carry their fil
 // the reader a tag saying where. Asserted on the RENDERED chart rather than on
 // the option object: `graphic` is a config, and a config that never reaches the
 // canvas is exactly the mechanism-instead-of-effect trap this file keeps.
-const staleTag = await page.evaluate(() => {
+const paceChartText = () => page.evaluate(() => {
   const el = document.querySelector(".slot-pace .chart");
   const chart = el && el.__pitwallChart;
   if (!chart) return null;
@@ -487,11 +491,17 @@ const staleTag = await page.evaluate(() => {
   });
   return texts;
 });
+const staleTag = await paceChartText();
 check(
-  Array.isArray(staleTag) && staleTag.some((t) => t.includes("prediction to L22")),
+  staleTag?.includes("Historical prediction to L22"),
   `the pace chart names the lap its prediction stopped at (${JSON.stringify(staleTag)})`,
 );
 check(await page.locator(".orchestrator").isVisible(), "the orchestrator card");
+check(
+  (await page.locator(".orch-bar").getAttribute("aria-hidden")) === "true" &&
+    (await page.locator(".orch-conf-value").textContent()) === "71%",
+  "confidence is exposed as text and its duplicate meter is decorative",
+);
 
 // --- The four strata -------------------------------------------------------
 //
@@ -1070,6 +1080,35 @@ check(
   "Escape closes it without moving focus away",
 );
 
+// Drop and restore PACE on the same lap, keeping its last prediction in view.
+const historicalLabel = "Historical prediction to L23";
+const pace = page.getByLabel("Pace prediction", { exact: true });
+for (const status of ["OK", "IDLE", "WATCH"]) {
+  await page.evaluate((status) => {
+    const view = window.__agentsSmokeView;
+    view.seq += 1;
+    view.cards.pace.status = status;
+    view.cards.pace.headline = status === "IDLE" ? "no reading this lap" : `Pace ${status}`;
+    view.charts.pace.prediction_lap = 23;
+    view.charts.pace.pred = [[22, 81.1], [23, 81.0]];
+    Object.assign(view.scenarios[0], { is_scored: false, score: "  --" });
+    view.scenarios[1].score = "+0.00";
+  }, status);
+  const headline = status === "IDLE" ? "no reading this lap" : `Pace ${status}`;
+  await page.getByText(headline, { exact: true }).waitFor({ timeout: 5000 });
+  const description = await pace.getAttribute("aria-description");
+  const texts = await paceChartText();
+  const chartOpacity = await pace.evaluate((node) => getComputedStyle(node.closest(".agent-chart")).opacity);
+  check(
+    texts !== null && texts.some((text) => text.startsWith("Historical prediction")) === (status === "IDLE") &&
+      description?.includes(historicalLabel) === (status === "IDLE"),
+    `same-lap ${status}: the chart marks only the inactive prediction as historical, including its accessible description`,
+  );
+  check(chartOpacity === "1", `same-lap ${status}: the chart keeps full opacity (${chartOpacity})`);
+}
+const scores = await page.locator(".scenario-score").allTextContents();
+check(scores[0] === "--" && scores[1] === "+0.00", "an absent score and a scored zero render differently");
+
 await ctx.close();
 
 // --- and it must NOT clear while the producer is still talking --------------
@@ -1448,8 +1487,8 @@ check(
     `agents hover: the actual still reads at lap 21 (${partial[0]})`,
   );
   check(
-    (partial[0].match(/—/g) ?? []).length === 2,
-    `agents hover: the prediction and the band print an em dash each, not the previous lap's value (${partial[0]})`,
+    (partial[0].match(/--/g) ?? []).length === 2,
+    `agents hover: the missing prediction and band each print -- (${partial[0]})`,
   );
 
   // --- the tyre card --------------------------------------------------------

@@ -11,9 +11,10 @@
  */
 
 import { useState } from "react";
+import { MISSING_READOUT } from "../../lib/agents";
 import type { ChartHover } from "../../lib/chartHover";
 
-/** One quantity at the hovered lap. `null` prints an em dash. */
+/** One quantity at the hovered lap. `null` denotes missing data. */
 export interface ReadoutRow {
   label: string;
   value: string | null;
@@ -92,7 +93,7 @@ export function ChartReadout({
               <span className="chart-readout-label" style={{ color: row.colour }}>
                 {row.label}
               </span>
-              <span className="chart-readout-value">{row.value ?? "—"}</span>
+              <span className="chart-readout-value">{row.value ?? MISSING_READOUT}</span>
             </span>
           ))}
         </div>
