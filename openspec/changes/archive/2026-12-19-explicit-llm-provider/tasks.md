@@ -5,4 +5,4 @@
 - [x] 2.2 Enforce explicit Telemetry configuration and preserve deterministic and unrelated routes.
 ## 3. Verification
 - [x] 3.1 Update setup guidance and test real entry points offline, including persistence and disabled inference.
-- [ ] 3.2 Verify integration and CI for both repositories.
+- [x] 3.2 Verify integration and CI for both repositories.
