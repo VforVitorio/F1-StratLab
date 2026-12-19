@@ -10,11 +10,17 @@ from __future__ import annotations
 
 import argparse
 import logging
+import sys
+from typing import TYPE_CHECKING
 
 from dotenv import load_dotenv
 
 import arcade
 from src.arcade.config import SCREEN_HEIGHT, SCREEN_WIDTH, WINDOW_TITLE
+from src.f1_strat_manager.provider import ProviderError, resolve_provider
+
+if TYPE_CHECKING:
+    from src.arcade.views import LaunchConfig
 
 # Load repo-root ``.env`` so OPENAI_API_KEY / F1_LLM_PROVIDER / HF_TOKEN are
 # available to the agents spawned by the local strategy pipeline: the CLI
@@ -30,9 +36,10 @@ logger = logging.getLogger(__name__)
 def main() -> None:
     """Parse CLI, create the Window, dispatch to menu (default) or --viewer shortcut."""
     args = _parse_args()
+    viewer_config = _viewer_config(args) if args.viewer else None
     window = arcade.Window(SCREEN_WIDTH, SCREEN_HEIGHT, WINDOW_TITLE, resizable=True)
-    if args.viewer:
-        _show_viewer_directly(window, args)
+    if viewer_config is not None:
+        _show_viewer_directly(window, viewer_config)
     else:
         _show_menu(window, provider=args.provider)
     arcade.run()
@@ -54,7 +61,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--strategy", action="store_true", help="Enable strategy overlay (requires year 2025)."
     )
-    parser.add_argument("--provider", choices=("lmstudio", "openai"), default=None)
+    parser.add_argument(
+        "--provider",
+        metavar="{lmstudio,openai}",
+        help="Choose the strategy provider for this run. Set F1_LLM_PROVIDER in .env to persist it.",
+    )
     parser.add_argument(
         "--no-llm",
         action="store_true",
@@ -74,16 +85,7 @@ def _show_menu(window: arcade.Window, *, provider: str | None = None) -> None:
     window.show_view(MenuView(window, provider=provider))
 
 
-def _show_viewer_directly(window: arcade.Window, args: argparse.Namespace) -> None:
-    """Boot straight into the replay, through the menu's own launch path.
-
-    This used to be a second implementation: its own `SessionLoader().load`, its
-    own driver fallback, its own `F1ArcadeView`. The menu grew a lazy per-race
-    fetch and a worker thread so the window keeps drawing through a download and
-    a telemetry build of several minutes; this path would not have grown either, because
-    nothing here shared a line with it. It now fills a `LaunchConfig` and hands
-    it over, so `--viewer` and the menu can only ever behave the same (#1115).
-    """
+def _viewer_config(args: argparse.Namespace) -> LaunchConfig:
     from src.arcade.views import LaunchConfig, MenuView
 
     # Only the flags that were actually passed override the defaults. An empty
@@ -100,6 +102,42 @@ def _show_viewer_directly(window: arcade.Window, args: argparse.Namespace) -> No
         cfg.driver_rival = args.driver2.upper()
     cfg.strategy_mode = args.strategy
     cfg.no_llm = args.no_llm
+    if cfg.strategy_mode and not MenuView._validate(cfg):
+        try:
+            cfg.provider = resolve_provider(cfg.provider, no_llm=cfg.no_llm)
+        except ProviderError as exc:
+            if cfg.provider is not None or not sys.stdin or not sys.stdin.isatty():
+                raise SystemExit(
+                    f"f1-arcade: {exc} Or pass --provider lmstudio, --provider openai, or --no-llm."
+                ) from exc
+            cfg.provider = _prompt_provider()
+    return cfg
+
+
+def _prompt_provider() -> str:
+    print("Choose a provider for this replay. Set F1_LLM_PROVIDER in .env for future launches.")
+    while True:
+        try:
+            choice = input(
+                "Enter lmstudio or openai (API usage charges), or press Enter to cancel: "
+            )
+        except (EOFError, KeyboardInterrupt) as exc:
+            raise SystemExit("f1-arcade: Strategy launch cancelled.") from exc
+        choice = choice.strip().lower()
+        if not choice:
+            raise SystemExit("f1-arcade: Strategy launch cancelled.")
+        try:
+            resolve_provider(choice)
+        except ProviderError:
+            print("Enter lmstudio or openai.")
+        else:
+            return choice
+
+
+def _show_viewer_directly(window: arcade.Window, cfg: LaunchConfig) -> None:
+    """Use the menu's preparation path for a direct replay launch."""
+    from src.arcade.views import MenuView
+
     view = MenuView(window)
     window.show_view(view)
     view.launch_with(cfg)

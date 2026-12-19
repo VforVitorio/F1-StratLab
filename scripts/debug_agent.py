@@ -382,7 +382,7 @@ def _parse_args() -> argparse.Namespace:
         "--provider",
         default=None,
         choices=["lmstudio", "openai"],
-        help="Override the provider; if omitted, use F1_LLM_PROVIDER or the orchestrator's lmstudio default",
+        help="Override the provider; if omitted, use F1_LLM_PROVIDER from the environment",
     )
     return p.parse_args()
 
@@ -394,6 +394,14 @@ def main() -> None:
     # (singletons like _get_orchestrator_llm check this on first call)
     if args.provider is not None:
         os.environ["F1_LLM_PROVIDER"] = args.provider
+
+    if args.agent != "pace":
+        from src.f1_strat_manager.provider import ProviderError, resolve_provider
+
+        try:
+            resolve_provider()
+        except ProviderError as exc:
+            raise SystemExit(str(exc)) from exc
 
     _header(
         f"Debug — {args.agent.upper()} agent  |  "

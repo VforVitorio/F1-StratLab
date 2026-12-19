@@ -200,7 +200,7 @@ def test_simulate_endpoint_streams_sse_frames(monkeypatch):
 
     first = json.loads(data_frames[0])
     assert first.get("type") == "start"
-    assert first["data"]["provider"] == "lmstudio"
+    assert first["data"]["provider"] is None
     assert os.environ["F1_LLM_PROVIDER"] == "lmstudio"
     last = json.loads(data_frames[-1])
     assert last.get("type") == "summary"

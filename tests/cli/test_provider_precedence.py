@@ -1,63 +1,150 @@
-"""`--provider` overrides `.env`; its absence must not (#805).
+"""Exercise provider choice, persistence, and Compose handoff offline."""
 
-`.env.example` ships `F1_LLM_PROVIDER=openai` and `INSTALL.md` tells users to copy it,
-but the CLI wrote `os.environ["F1_LLM_PROVIDER"] = args.provider` unconditionally and the
-flag defaulted to `"lmstudio"`. So a correctly configured `.env` was ignored on every run,
-every lap failed with `APIConnectionError`, and the process still exited 0.
+import os
+import sys
 
-An argparse default is indistinguishable from an explicit value at the call site, which is
-the whole mechanism: the fix is that the flag defaults to None and the write only happens
-when it was actually passed.
-"""
+import pytest
 
-from __future__ import annotations
-
-from pathlib import Path
-
-ROOT = Path(__file__).parent.parent.parent
-_CLI = ROOT / "scripts" / "run_simulation_cli.py"
+from scripts import run_webapp
+from scripts.cli import pickers
 
 
-def _provider_block() -> str:
-    """The `--provider` argument declaration, as source.
-
-    Asserted on the text rather than by importing the CLI, because `_parse_args` builds
-    its parser inline and importing `run_simulation_cli` reads model weights, so a unit
-    test cannot construct the parser. What is in question is not how argparse treats
-    `default=None`, it is whether the code says it.
-    """
-    source = _CLI.read_text(encoding="utf-8")
-    start = source.index('"--provider",')
-    return source[start : source.index('p.add_argument(\n        "--interval"', start)]
+@pytest.fixture(autouse=True)
+def unset_provider(monkeypatch):
+    monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
+    monkeypatch.delenv("F1_LLM_PROVIDER")
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
 
 
-def test_the_flag_defaults_to_unset_not_to_a_provider():
-    """A default here outranks `.env`, which is exactly the bug."""
-    block = _provider_block()
+@pytest.mark.parametrize("save", [False, True])
+def test_picker_saves_only_with_explicit_confirmation(monkeypatch, tmp_path, save):
+    dotenv_path = tmp_path / ".env"
+    dotenv_path.write_text("# local settings\nF1_MCP_ENABLED=false", encoding="utf-8")
+    monkeypatch.setattr(pickers, "_arrow_pick", lambda *args, **kwargs: 2)
 
-    assert "default=None," in block, (
-        "an argparse default cannot be told apart from an explicit choice, so any "
-        f"default here silently wins over the .env the project asks users to configure. "
-        f"Block reads:\n{block}"
-    )
+    def confirm(message, *, default):
+        assert "lmstudio" in message and ".env" in message
+        assert default is False
+        return save
+
+    monkeypatch.setattr(pickers.Confirm, "ask", confirm)
+
+    assert pickers.pick_provider(dotenv_path) == "lmstudio"
+    expected = "# local settings\nF1_MCP_ENABLED=false"
+    if save:
+        expected += "\nF1_LLM_PROVIDER=lmstudio\n"
+    assert dotenv_path.read_text(encoding="utf-8") == expected
+    assert os.getenv("F1_LLM_PROVIDER") == ("lmstudio" if save else None)
 
 
-def test_the_env_is_only_written_when_the_flag_was_passed():
-    """The guard, asserted on the source rather than by importing the whole CLI.
+@pytest.mark.parametrize("setting", ["", "typo", "openai"])
+def test_picker_keeps_existing_dotenv_assignment(monkeypatch, tmp_path, setting):
+    dotenv_path = tmp_path / ".env"
+    original = f"F1_LLM_PROVIDER={setting}\n"
+    dotenv_path.write_text(original, encoding="utf-8")
+    monkeypatch.setenv("F1_LLM_PROVIDER", setting)
 
-    Importing `run_simulation_cli` builds the agent stack and reads model weights, so a
-    unit test cannot call the function this guard lives in. What matters is the relation:
-    the write must be conditional on the flag being set, not merely on LLM mode.
-    """
-    source = _CLI.read_text(encoding="utf-8")
+    def choose(_title, options, *, default):
+        assert default == (1 if setting == "openai" else 0)
+        assert "LM Studio" in options[2]
+        return 2
 
-    assert 'os.environ["F1_LLM_PROVIDER"] = args.provider' in source, (
-        "the write moved or was renamed; this test is describing code that no longer exists"
-    )
-    write_at = source.index('os.environ["F1_LLM_PROVIDER"] = args.provider')
-    guard = source[:write_at].rsplit("if ", 1)[-1]
+    monkeypatch.setattr(pickers, "_arrow_pick", choose)
+    monkeypatch.setattr(pickers.Confirm, "ask", lambda *a, **kw: pytest.fail("Unexpected save"))
 
-    assert "args.provider is not None" in guard, (
-        f"the env write is guarded by {guard.splitlines()[0]!r}, which does not check "
-        f"whether --provider was actually passed"
-    )
+    assert pickers.pick_provider(dotenv_path) == "lmstudio"
+    assert dotenv_path.read_text(encoding="utf-8") == original
+    assert os.getenv("F1_LLM_PROVIDER") == setting
+
+
+@pytest.fixture
+def webapp(monkeypatch, tmp_path):
+    calls = []
+
+    def compose(command, *, cwd, env):
+        calls.append((command, cwd, env.get("F1_LLM_PROVIDER")))
+        return 7
+
+    monkeypatch.setattr(run_webapp, "__file__", str(tmp_path / "scripts" / "run_webapp.py"))
+    monkeypatch.setattr(run_webapp.shutil, "which", lambda _name: "docker")
+    monkeypatch.setattr(run_webapp.subprocess, "call", compose)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    (tmp_path / "docker-compose.yml").touch()
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("config", "flags", "selected"),
+    [
+        (None, [], None),
+        ("openai", [], "openai"),
+        ("openai", ["--provider=lmstudio"], "lmstudio"),
+        ("openai", ["--provider", "typo", "--no-llm"], ""),
+    ],
+)
+def test_webapp_headless_hands_provider_to_compose(
+    monkeypatch, tmp_path, capsys, webapp, config, flags, selected
+):
+    if config is not None:
+        (tmp_path / ".env").write_text(f"F1_LLM_PROVIDER={config}\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["f1-webapp", *flags, "--build", "-d"])
+    monkeypatch.setattr(pickers, "_arrow_pick", lambda *a, **kw: pytest.fail("Unexpected prompt"))
+
+    assert run_webapp.main() == 7
+    assert webapp == [(["docker", "compose", "up", "--build", "-d"], tmp_path, selected)]
+    if config is None:
+        assert "F1_LLM_PROVIDER" in capsys.readouterr().err
+        assert not (tmp_path / ".env").exists()
+
+
+@pytest.mark.parametrize(("choice", "selected"), [(0, ""), (2, "lmstudio")])
+def test_webapp_prompts_for_provider_or_browsing(monkeypatch, tmp_path, webapp, choice, selected):
+    monkeypatch.setattr(sys, "argv", ["f1-webapp", "-d"])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+
+    def pick(_title, options, *, default):
+        assert default == 0
+        assert options[0] == "Browse data with inference disabled"
+        return choice
+
+    monkeypatch.setattr(pickers, "_arrow_pick", pick)
+    monkeypatch.setattr(pickers.Confirm, "ask", lambda *a, **kw: False)
+
+    assert run_webapp.main() == 7
+    assert webapp == [(["docker", "compose", "up", "-d"], tmp_path, selected)]
+    assert not (tmp_path / ".env").exists()
+
+
+def test_webapp_no_llm_masks_legacy_chat_and_preserves_dotenv(monkeypatch, tmp_path, webapp):
+    dotenv_path = tmp_path / ".env"
+    original = b"F1_LLM_PROVIDER=openai\r\nLLM_PROVIDER=lmstudio\r\n"
+    dotenv_path.write_bytes(original)
+    monkeypatch.setenv("LLM_PROVIDER", "lmstudio")
+    monkeypatch.setattr(sys, "argv", ["f1-webapp", "--no-llm"])
+    monkeypatch.setattr(pickers, "_arrow_pick", lambda *a, **kw: pytest.fail("Unexpected prompt"))
+
+    assert run_webapp.main() == 7
+    assert webapp == [(["docker", "compose", "up"], tmp_path, "")]
+    assert dotenv_path.read_bytes() == original
+    assert "F1_LLM_PROVIDER" not in os.environ
+
+
+def test_webapp_rejects_invalid_flag_before_compose(monkeypatch, capsys, webapp):
+    monkeypatch.setattr(sys, "argv", ["f1-webapp", "--provider", "typo"])
+
+    with pytest.raises(SystemExit) as exc:
+        run_webapp.main()
+
+    assert exc.value.code == 2
+    assert "--provider openai" in capsys.readouterr().err
+    assert not webapp
+
+
+def test_webapp_help_does_not_require_docker_or_compose(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["f1-webapp", "--help"])
+    monkeypatch.setattr(run_webapp.shutil, "which", lambda *_: pytest.fail("Looked for Docker"))
+
+    assert run_webapp.main() == 0
+    assert "--no-llm" in capsys.readouterr().out

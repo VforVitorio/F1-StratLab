@@ -64,6 +64,7 @@ from src.arcade.overlays import (
     track_status_label,
 )
 from src.arcade.track import Track, track_viewport
+from src.f1_strat_manager.provider import resolve_provider
 
 logger = logging.getLogger(__name__)
 
@@ -422,8 +423,7 @@ class F1ArcadeView(arcade.View):
         from src.arcade.stream import TelemetryStreamServer
 
         gp_name = self._resolve_gp_name()
-        # Keep an omitted CLI flag distinct from an explicit provider override.
-        provider = self._provider or os.environ.get("F1_LLM_PROVIDER") or "openai"
+        provider = resolve_provider(self._provider, no_llm=self._no_llm)
         request = SimulateRequestDTO(
             year=self._year,
             gp=gp_name,

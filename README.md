@@ -129,11 +129,11 @@ For a scripted, no-menu run use `f1-sim <gp_name> <driver> <team> --year <yyyy>`
 
 ```bash
 git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git && cd F1-StratLab
-cp .env.example .env          # add OPENAI_API_KEY, or set F1_LLM_PROVIDER=lmstudio
+cp .env.example .env          # choose F1_LLM_PROVIDER for chat
 docker compose up
 ```
 
-Requires Python `>=3.11.5,<3.13` and an `OPENAI_API_KEY` (or `F1_LLM_PROVIDER=lmstudio`). Full options (pip fallback, local web-app dev server, data bootstrap) in [`INSTALL.md`](INSTALL.md).
+Requires Python `>=3.11.5,<3.13` and an explicit provider for LLM runs (`F1_LLM_PROVIDER=lmstudio` or `F1_LLM_PROVIDER=openai` with `OPENAI_API_KEY`). Full options (pip fallback, local web-app dev server, data bootstrap) in [`INSTALL.md`](INSTALL.md).
 
 ## Project layout
 

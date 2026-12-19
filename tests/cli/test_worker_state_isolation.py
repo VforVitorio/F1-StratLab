@@ -16,8 +16,8 @@ from pmv_baseline import (
     PMV_SCRIPT,
     PMV_SHA256,
     BaselineConsole,
-    file_hash,
     install_network_guard,
+    pmv_source_hash,
     require_offline,
 )
 from rich.console import Console
@@ -146,7 +146,7 @@ def test_single_and_h2h_runs_keep_fresh_state_in_one_worker(monkeypatch, tmp_pat
     missing = next((path for path in required if not path.is_file()), None)
     if missing is not None:
         pytest.skip(f"Local 2025 simulation asset missing: {missing.relative_to(DATA_ROOT)}")
-    assert file_hash(ROOT / PMV_SCRIPT) == PMV_SHA256
+    assert pmv_source_hash(ROOT / PMV_SCRIPT) == PMV_SHA256
 
     monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(DATA_ROOT))
     monkeypatch.setenv("F1_STRAT_OFFLINE", "1")
@@ -163,7 +163,7 @@ def test_single_and_h2h_runs_keep_fresh_state_in_one_worker(monkeypatch, tmp_pat
     monkeypatch.setattr(runner, "pick_driver", lambda *_args: (selection[1], "McLaren"))
     monkeypatch.setattr(runner, "pick_rival_code", lambda *_args: selection[2])
     monkeypatch.setattr(runner, "pick_laps", lambda *_args: selection[3])
-    monkeypatch.setattr(runner, "pick_provider", lambda: "no-llm")
+    monkeypatch.setattr(runner, "pick_provider", lambda _dotenv_path: "no-llm")
 
     baseline = {}
     captures = []

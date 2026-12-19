@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import threading
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
@@ -35,6 +34,7 @@ from src.arcade.config import (
     WARNING,
 )
 from src.f1_strat_manager.laps_augment import augment_featured_laps
+from src.f1_strat_manager.provider import resolve_provider
 from src.strategy.inference.guard_rails import stop_is_admissible
 
 logger = logging.getLogger(__name__)
@@ -57,11 +57,7 @@ class SimulateRequestDTO:
     lap_range: tuple[int, int] | None = None
     risk_tolerance: float = 0.5
     no_llm: bool = False
-    # Matches the agents' own preference: ChatOpenAI with the canonical
-    # gpt-4.1-mini / orchestrator model names when ``F1_LLM_PROVIDER=openai``
-    # (the documented TFG setup). Override to "lmstudio" for local dev
-    # against an LM Studio server at ``http://localhost:1234/v1``.
-    provider: str = "openai"
+    provider: str | None = None
     interval_s: float = 0.0
 
 
@@ -283,6 +279,7 @@ class SimConnector(threading.Thread):
     ) -> None:
         super().__init__(name="SimConnector")
         self._request = request
+        self._provider = request.provider
         self._state = state
         self._stop_event = threading.Event()
         self._manual_wake_event = threading.Event()
@@ -478,7 +475,7 @@ class SimConnector(threading.Thread):
 
     def _drive_pipeline(self) -> None:
         """One-shot replay loop: load data, emit start, iterate laps."""
-        os.environ["F1_LLM_PROVIDER"] = self._request.provider
+        self._provider = resolve_provider(self._request.provider, no_llm=self._request.no_llm)
 
         laps_df = self._load_laps_df(self._request.year)
         if laps_df is None:
@@ -607,7 +604,12 @@ class SimConnector(threading.Thread):
         # instead of the plan the model was given.
         memory_block = self._memory.block()
         rec, agent_outputs = run_strategy_pipeline(
-            race_state, laps_df, lap_state, memory=self._memory, no_llm=self._request.no_llm
+            race_state,
+            laps_df,
+            lap_state,
+            memory=self._memory,
+            no_llm=self._request.no_llm,
+            provider=self._provider,
         )
         self._memory.record(race_state.lap, rec)
         plan_changed = self._memory.last_call_changed()
@@ -723,7 +725,7 @@ class SimConnector(threading.Thread):
                 lap_end=lap_end,
                 total_laps=total_laps,
                 no_llm=self._request.no_llm,
-                provider=self._request.provider,
+                provider=self._provider or "",
             )
             self._state.wake_state = "inactive · starting"
             self._state.error = None

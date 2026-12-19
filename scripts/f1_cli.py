@@ -62,15 +62,6 @@ _REPO_ROOT = next(
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-try:
-    from dotenv import load_dotenv
-
-    _env = _REPO_ROOT / ".env"
-    if _env.exists():
-        load_dotenv(_env)
-except ImportError:
-    pass  # python-dotenv not installed - rely on env vars being set manually
-
 # ── CLI package imports ────────────────────────────────────────────────────────
 from rich.rule import Rule  # noqa: E402
 
@@ -86,6 +77,9 @@ from scripts.cli.worker import PersistentSimulationWorker  # noqa: E402
 
 def _run_wizard() -> None:
     """Inner wizard loop. Wrapped by :func:`main` for Ctrl+C handling."""
+    from dotenv import load_dotenv
+
+    load_dotenv(_REPO_ROOT / ".env")
     console.print()
     console.print(make_banner())
 

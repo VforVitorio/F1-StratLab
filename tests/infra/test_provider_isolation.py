@@ -56,7 +56,7 @@ def test_matching_provider_is_returned_in_the_start_event(monkeypatch):
                 "gp": "Melbourne",
                 "driver": "NOR",
                 "team": "McLaren",
-                "no_llm": True,
+                "no_llm": False,
                 "provider": "openai",
             },
         )
@@ -79,6 +79,7 @@ def test_provider_conflict_is_rejected_while_chat_is_in_flight(monkeypatch):
     from starlette.testclient import TestClient
 
     monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
+    monkeypatch.setattr(llm_service, "LLM_PROVIDER", "lmstudio")
     chat_provider = llm_service.LLM_PROVIDER
     chat_started = Event()
     finish_chat = Event()
@@ -117,7 +118,7 @@ def test_provider_conflict_is_rejected_while_chat_is_in_flight(monkeypatch):
                     "gp": "Melbourne",
                     "driver": "NOR",
                     "team": "McLaren",
-                    "no_llm": True,
+                    "no_llm": False,
                     "provider": "openai",
                 },
             )

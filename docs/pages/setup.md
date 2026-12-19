@@ -62,7 +62,7 @@ Create a `.env` file at the repo root:
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `FRONTEND_URL` | no | `http://localhost:8501` | Frontend URL, read by the backend for CORS |
-| `F1_LLM_PROVIDER` | no | per surface, see [INSTALL.md](https://github.com/VforVitorio/F1-StratLab/blob/main/INSTALL.md#llm-provider-per-surface) | Set to `openai` for OpenAI API |
+| `F1_LLM_PROVIDER` | for LLM runs | unset | Choose `openai` or `lmstudio`. |
 | `OPENAI_API_KEY` | if provider=openai |, | OpenAI API key |
 | `F1_STRAT_DATA_ROOT` | no | repo `data/` | Override the data directory. For first-run Hub downloads, the directory must end in `data/` because downloaded paths retain that prefix. |
 | `F1_API_KEY` | no | unset | Shared secret for the `X-API-Key` header. Unset = unauthenticated (safe only on a loopback bind, see `F1_HOST` below) |
@@ -108,7 +108,7 @@ through nginx on `:8501` (see Docker below), launched with `f1-webapp`.
 
 ### 6. LM Studio (for LLM agents)
 
-Start LM Studio with a model loaded, serving on `http://localhost:1234/v1`. The CLI and the backend fall back to this endpoint when `F1_LLM_PROVIDER` is unset; the arcade falls back to OpenAI instead ([INSTALL.md](https://github.com/VforVitorio/F1-StratLab/blob/main/INSTALL.md#llm-provider-per-surface)). Sub-agents use `gpt-4.1-mini`; the orchestrator uses `gpt-5.4-mini`.
+Set `F1_LLM_PROVIDER=lmstudio` and serve a model at `http://localhost:1234/v1`. For OpenAI, set `F1_LLM_PROVIDER=openai` and supply `OPENAI_API_KEY`.
 
 ## Docker deployment
 

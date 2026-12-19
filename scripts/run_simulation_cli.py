@@ -16,9 +16,8 @@ Examples
     # No LLM — prints MC scores only (fast, no LM Studio required)
     python scripts/run_simulation_cli.py Melbourne NOR McLaren --no-llm
 
-    # Laps 15-25 with LLM synthesis (LM Studio must be running, unless
-    # .env or --provider selects openai)
-    python scripts/run_simulation_cli.py Sakhir NOR McLaren --laps 15-25
+    # Laps 15-25 with a local LM Studio model
+    python scripts/run_simulation_cli.py Sakhir NOR McLaren --laps 15-25 --provider lmstudio
 
     # Custom data paths
     python scripts/run_simulation_cli.py Monaco LEC Ferrari \\
@@ -122,16 +121,7 @@ _REPO_ROOT = next(
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-# Load .env for both LLM settings it can carry: OPENAI_API_KEY, and since #805
-# F1_LLM_PROVIDER itself, which applies whenever --provider is not passed.
-try:
-    from dotenv import load_dotenv
-
-    _env = _REPO_ROOT / ".env"
-    if _env.exists():
-        load_dotenv(_env)
-except ImportError:
-    pass  # python-dotenv not installed - rely on env vars being set manually
+from src.f1_strat_manager.provider import ProviderError  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Imports — NLP models load eagerly when strategy_orchestrator imports radio_agent
@@ -1343,19 +1333,14 @@ def _build_race_state(
 
 
 def run(args: argparse.Namespace) -> None:
-    # Set provider before any agent singleton is created. Only when an LLM is
-    # actually used: --no-llm builds zero LLM clients (engine no-llm profile),
-    # so leaving the env untouched keeps that mode truly offline instead of
-    # silently becoming LLM mode if LM Studio happens to be up (audit C-06).
-    #
-    # Only when the flag was actually PASSED, so precedence runs
-    # flag > .env > built-in default. Writing it unconditionally made the flag's
-    # own default clobber a correctly configured `.env`: `.env.example` ships
-    # `F1_LLM_PROVIDER=openai` and INSTALL.md tells users to copy it, yet every
-    # `f1-sim` run went to LM Studio regardless, failed each lap with
-    # APIConnectionError and still exited 0 (#805).
-    if not args.no_llm and args.provider is not None:
-        os.environ["F1_LLM_PROVIDER"] = args.provider
+    from scripts.cli.pickers import resolve_launch_provider
+
+    effective_provider = resolve_launch_provider(
+        args.provider, no_llm=args.no_llm, dotenv_path=_REPO_ROOT / ".env"
+    )
+    args.no_llm = effective_provider is None
+    if effective_provider is not None:
+        os.environ["F1_LLM_PROVIDER"] = effective_provider
 
     # First-run bootstrap: pull data + models from HF Hub when the cache is
     # empty. Dev checkouts with a populated data/ tree short-circuit
@@ -1448,12 +1433,6 @@ def run(args: argparse.Namespace) -> None:
 
     # ── Pre-warm NLP models (suppresses tqdm + LOAD REPORT noise) ────────────
     radio_label = f" · radios={radio_runner.total_radios()}" if radio_runner is not None else ""
-    # The EFFECTIVE provider, not the flag: since #805 the flag may be unset and the
-    # answer then comes from `.env` or from the built-in fallback. Reading `args.provider`
-    # here printed a blank once the default became None, which would have removed the one
-    # line on screen that says where the run is actually pointing -- and that line is what
-    # made #805 diagnosable at all.
-    effective_provider = os.environ.get("F1_LLM_PROVIDER", "lmstudio")
     mode_label = ("no-LLM" if args.no_llm else f"LLM · {effective_provider}") + radio_label
     with console.status("[dim]Loading agents…[/dim]", spinner="dots"):
         _prewarm_agents(args.no_llm)
@@ -2161,18 +2140,8 @@ def _parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--provider",
-        # None, not "lmstudio": an argparse default is indistinguishable from an
-        # explicit value at the call site, so a default here silently outranked the
-        # `.env` the project tells users to configure (#805). The built-in fallback
-        # still lands on LM Studio, in strategy_orchestrator's own
-        # `os.environ.get("F1_LLM_PROVIDER", "lmstudio")`, so behaviour is unchanged
-        # for anyone who sets neither.
-        default=None,
-        choices=["lmstudio", "openai"],
-        help=(
-            "LLM provider, overriding F1_LLM_PROVIDER from .env. "
-            "Unset: use .env, falling back to 'lmstudio'."
-        ),
+        metavar="{lmstudio,openai}",
+        help="LLM provider for this run. Overrides F1_LLM_PROVIDER.",
     )
     p.add_argument(
         "--interval",
@@ -2219,6 +2188,9 @@ def _parse_args() -> argparse.Namespace:
         help="Print full tracebacks on per-lap errors",
     )
     args = p.parse_args()
+    from scripts.cli.setup_run import load_cli_env
+
+    load_cli_env(_REPO_ROOT / ".env", no_llm=args.no_llm)
 
     # Year-derived data defaults. Argparse fixes ``default=`` at parser build
     # time, before ``--year`` is known, so the data defaults could not track the
@@ -2243,7 +2215,9 @@ def main() -> None:
     """
     try:
         run(_parse_args())
-    except KeyboardInterrupt:
+    except ProviderError as error:
+        sys.exit(f"{error} Use --provider openai, --provider lmstudio or --no-llm.")
+    except (EOFError, KeyboardInterrupt):
         console.print()
         console.print("  [italic dim]Interrupted.[/italic dim]")
         console.print()

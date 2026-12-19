@@ -156,7 +156,7 @@ class SimulateRequest(BaseModel):
     lap_range: Optional[tuple[int, int]] = None
     risk_tolerance: float = 0.5  # 0-1
     no_llm: bool = False
-    provider: str = "lmstudio"  # "lmstudio" | "openai"
+    provider: Optional[str] = None  # Must match the backend provider when supplied.
     interval_s: float = 0.0  # 0-10, artificial delay between laps
 ```
 

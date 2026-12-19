@@ -11,11 +11,8 @@ PITWALL UI before installing the tool.
 - Python **3.11.5 or later in the 3.11 series, or 3.12** (the project pins
   `>=3.11.5,<3.13` in `pyproject.toml`; CI tests both minor versions).
 - `OPENAI_API_KEY` in a `.env` at the repo root (or exported in the shell)
-  when the resolved provider is OpenAI. `.env.example` ships
-  `F1_LLM_PROVIDER=openai`; which surface reads it, and what each one falls
-  back to, is in [LLM provider, per surface](#llm-provider-per-surface)
-  below. Every surface can also skip the LLM step entirely, in which case no
-  key is needed.
+  when using OpenAI. Choose a provider explicitly for LLM runs.
+  See [LLM provider, per surface](#llm-provider-per-surface).
 - For the web app Docker flow: **Docker Desktop** (Windows/Mac) or
   `docker + compose` plugin (Linux).
 - For Arcade: a working OpenGL graphics stack and a platform webview. Linux
@@ -44,26 +41,30 @@ PITWALL UI before installing the tool.
 
 ## LLM provider, per surface
 
-Each surface resolves the LLM provider on its own. The table is the single
-place that records how, and every cell is checkable against the file named
-in it. `tests/infra/test_install_provider_table.py` reads those files and
-fails when a value here stops matching the code.
+For a persistent choice, uncomment one `F1_LLM_PROVIDER` line in the root
+`.env` or export the variable. Use `lmstudio` for a local model or `openai`
+with `OPENAI_API_KEY` for paid requests. A key alone never selects OpenAI.
+Where supported, `--no-llm` takes precedence over `--provider`, which overrides
+the configured choice for one run. Scripts must set a provider before using an LLM.
 
 | Surface | Reads `.env` | Provider when nothing is set | Overridden by | Model |
 |---|---|---|---|---|
-| `f1-sim` | repo root, source checkout only (`scripts/f1_sim.py`, then `scripts/run_simulation_cli.py`) | `lmstudio` (`src/agents/strategy_orchestrator.py`) | `--provider openai\|lmstudio`, or `--no-llm` to skip the step | sub-agents `gpt-4.1-mini` (`F1_LLM_MODEL_AGENTS`), orchestrator `gpt-5.4-mini` (`F1_LLM_MODEL_ORCHESTRATOR`) |
+| `f1-sim` | repo root, source checkout only (`scripts/f1_sim.py`, then `scripts/run_simulation_cli.py`) | No default | `--provider openai\|lmstudio`, or `--no-llm` to skip the step | sub-agents `gpt-4.1-mini` (`F1_LLM_MODEL_AGENTS`), orchestrator `gpt-5.4-mini` (`F1_LLM_MODEL_ORCHESTRATOR`) |
 | `f1-strat` | repo root in a source checkout (`scripts/f1_cli.py`) | the wizard's LLM-mode pick, which highlights "No LLM" | the wizard selects the worker's mode via `--provider` or `--no-llm` (`scripts/cli/runner.py`) | as `f1-sim` |
-| `f1-arcade`, `f1-pitwall` | `f1-arcade` uses python-dotenv's search from `src/arcade/main.py`; `f1-pitwall` inherits its process environment | `openai` for Arcade (`src/arcade/app.py`); PITWALL has no separate provider | `F1_LLM_PROVIDER`, or `--no-llm` for Arcade | as `f1-sim` for Arcade; none for PITWALL |
-| `f1-webapp` chat tab | repo root, then `src/telemetry/.env` as an override (`src/telemetry/backend/core/config.py`) | `lmstudio` (`src/telemetry/backend/services/chatbot/llm_service.py`) | `F1_LLM_PROVIDER`, then a bare `LLM_PROVIDER` | `gpt-5.4-mini`, or `OPENAI_CHAT_MODEL` |
-| backend `POST /simulate` | repo root, then `src/telemetry/.env` as an override | `F1_LLM_PROVIDER`, then `lmstudio` | `F1_LLM_PROVIDER`; optional request `provider` must match, otherwise HTTP 409 | as `f1-sim` |
+| `f1-arcade`, `f1-pitwall` | `f1-arcade` uses python-dotenv's search from `src/arcade/main.py`; `f1-pitwall` inherits its process environment | No default | `--provider` or `--no-llm` for Arcade | as `f1-sim` for Arcade; none for PITWALL |
+| `f1-webapp` chat tab | repo root, then `src/telemetry/.env` as an override (`src/telemetry/backend/core/config.py`) | No default | `F1_LLM_PROVIDER`, then a bare `LLM_PROVIDER` | `gpt-5.4-mini`, or `OPENAI_CHAT_MODEL` |
+| backend `POST /simulate` | repo root, then `src/telemetry/.env` as an override | No default | `F1_LLM_PROVIDER`; optional request `provider` must match, otherwise HTTP 409 | as `f1-sim` |
 
-Four things the table cannot fit:
+### Configuration precedence
 
-**The shell wins over the file.** None of the nine `load_dotenv` calls passes
-`override=True` except the second one in
-`src/telemetry/backend/core/config.py`, so an exported `F1_LLM_PROVIDER`
-beats the repo-root `.env` everywhere. For the backend only, a
-`src/telemetry/.env` beats both. `POST /simulate` uses the provider configured
+Interactive CLI launches can offer to save a missing provider in `.env`.
+The prompt saves only the provider name after confirmation. Arcade offers a
+provider selector for strategy runs. Set `F1_LLM_PROVIDER` to remember it.
+For unattended runs, supply a provider or choose deterministic mode.
+The alert judge (`f1-eval alert-llm`) requires an explicit environment setting.
+
+The shell takes precedence over the root `.env`. When running the backend
+from source, `src/telemetry/.env` can override both. `POST /simulate` uses the provider configured
 for the backend process. Its optional `provider` field must match that value;
 a different value returns HTTP 409 before the SSE stream starts. To change the
 provider, update `F1_LLM_PROVIDER` and restart the backend. Requests never change
@@ -74,8 +75,6 @@ checkout, `f1-sim` and `f1-strat` load the repo-root file. `f1-arcade` uses
 python-dotenv's default search from its module path. Set variables in the
 process environment for a global install; `f1-sim` also accepts `--provider`.
 
-The CLI and backend default to LM Studio. Arcade defaults to OpenAI.
-`F1_LLM_PROVIDER` selects a provider explicitly on surfaces that read it.
 The Telemetry chat backend reads `F1_LLM_TIMEOUT` in seconds. Its default is
 120 seconds for LM Studio and 60 for OpenAI. Set a finite value greater than
 0 and at most 86,400 seconds. An invalid value stops backend startup
@@ -107,7 +106,7 @@ support `--version`.
 Prefer the scripted form for demos and CI:
 
 ```bash
-f1-sim Suzuka VER "Red Bull Racing" --year 2025
+f1-sim Suzuka VER "Red Bull Racing" --year 2025 --no-llm
 ```
 
 `f1-strat` and `f1-sim` support strategy recommendations for the 2025 season only.
@@ -177,13 +176,13 @@ controls legend, troubleshooting and window tour.
 ```bash
 git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
 cd F1-StratLab
-cp .env.example .env          # add OPENAI_API_KEY, or set F1_LLM_PROVIDER=lmstudio
+cp .env.example .env          # choose a provider for chat
 uv run f1-webapp              # wraps `docker compose up` and prints the URLs
 ```
 
 `--recurse-submodules` is required: both containers build from `src/telemetry`,
-which is empty without it. `cp .env.example .env` is required too: Compose
-aborts with "env file ./.env not found" otherwise. The backend reads race data
+which is empty without it. Root Compose can start without a provider for data browsing.
+The backend reads race data
 from `./data`; Compose mounts the dataset read-only and gives FastF1 and RAG
 their own writable cache mounts. Seed the required dataset and model assets on
 the host first (see [Data bootstrap](#data-bootstrap)) or the data endpoints

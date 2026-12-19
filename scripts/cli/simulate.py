@@ -341,7 +341,7 @@ def main() -> None:
     """Validate with the public preflight, then run the independent path."""
     from scripts.f1_sim import parse_and_validate
 
-    args = parse_and_validate(prog="python -m scripts.cli.simulate")
+    args = parse_and_validate(prog="python -m scripts.cli.simulate", interactive=True)
     status = run_cli(args)
     if status:
         raise SystemExit(status)

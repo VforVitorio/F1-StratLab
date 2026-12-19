@@ -83,6 +83,7 @@ def test_react_preserves_evidence_roles_and_reads_only_successful_tool_results(
             AIMessage(content=summary),
         ]
     )
+    monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
     monkeypatch.setattr("langchain_openai.ChatOpenAI", lambda **kwargs: offline)
 
     if agent_id == "N26":

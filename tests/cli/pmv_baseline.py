@@ -25,7 +25,7 @@ from rich.table import Table
 from rich.text import Text
 
 PMV_SCRIPT = Path("scripts/run_simulation_cli.py")
-PMV_SHA256 = "402ef4cfb5fe3c0b12d3d978a8f2345aba5b008a5df2a0b4f19ed3d8749d9e01"
+PMV_SHA256 = "d08e4bde695b99e6448a9e75ff4418bfaa8119a8684257770686d5dddf94613f"
 PIT_CONFIG = Path("data/models/pit_prediction/model_config.json")
 LAPS = [5, 6, 7]
 SUMMARY_FIELDS = ("Status", "Positions", "Actions", "Agents", "Stint", "Timing")
@@ -125,6 +125,11 @@ def file_hash(path: Path) -> str:
     """Hash a local input without loading its contents into memory."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def pmv_source_hash(path: Path) -> str:
+    """Hash the runner source identically in CRLF and LF checkouts."""
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def tree_hash(paths: list[Path], root: Path) -> dict:
@@ -306,7 +311,7 @@ class BaselineConsole(Console):
 def capture(args, attempts: list[str], clients: list[str]) -> dict:
     """Run the actual PMV entry point and capture engine and terminal evidence."""
     pmv_path = args.source_root / PMV_SCRIPT
-    pmv_hash = file_hash(pmv_path)
+    pmv_hash = pmv_source_hash(pmv_path)
     if pmv_hash != PMV_SHA256:
         raise RuntimeError(f"Unexpected protected PMV SHA-256: {pmv_hash}")
 
@@ -870,6 +875,7 @@ def main() -> None:
         sys.path.insert(0, str(args.source_root))
         result = capture(args, attempts, [])
         result["sha256"] = {name: file_hash(path) for name, path in inputs.items()}
+        result["sha256"]["pmv"] = pmv_source_hash(inputs["pmv"])
         result["data_manifests"] = {
             "models": tree_hash([p for p in (data / "models").rglob("*") if p.is_file()], data),
             "year_raw": tree_hash(list((data / "raw/2025").glob("*/*.parquet")), data),

@@ -6,9 +6,12 @@ Only graphics, race preparation and process/network startup are replaced.
 
 from __future__ import annotations
 
+import importlib
+import os
 import sys
 from types import SimpleNamespace
 
+import dotenv.main
 import pytest
 
 arcade = pytest.importorskip("arcade", reason="the arcade replay is an optional surface")
@@ -19,6 +22,7 @@ from src.arcade.data import SessionData  # noqa: E402
 from src.arcade.strategy import SimConnector  # noqa: E402
 from src.arcade.stream import TelemetryStreamServer  # noqa: E402
 from src.arcade.views import MenuView  # noqa: E402
+from src.f1_strat_manager.provider import ProviderError  # noqa: E402
 
 
 @pytest.fixture
@@ -39,21 +43,35 @@ def launch_window(monkeypatch):
     return window
 
 
-def _launch(monkeypatch, window, route: str, year: int, provider: str | None = None):
+def _launch(monkeypatch, window, route: str, year: int, provider=None, *, no_llm=False):
     argv = ["f1-arcade"]
     if provider is not None:
         argv.extend(["--provider", provider])
     if route == "viewer":
-        argv.extend(["--viewer", "--year", str(year), "--strategy", "--no-llm"])
+        argv.extend(["--viewer", "--year", str(year), "--strategy"])
+        if no_llm:
+            argv.append("--no-llm")
     monkeypatch.setattr(sys, "argv", argv)
     arcade_main.main()
     menu = window.current_view
     if route == "menu":
         menu._cfg.year = year
         menu._cfg.strategy_mode = True
-        menu._cfg.no_llm = True
+        menu._cfg.no_llm = no_llm
         menu.on_key_press(arcade.key.ENTER, 0)
     return menu
+
+
+def _finish_launch(menu, window) -> F1ArcadeView:
+    worker = menu._prep_thread
+    assert worker is not None
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert menu._prep_error == ""
+    menu.on_update(0.0)
+    replay = window.current_view
+    assert isinstance(replay, F1ArcadeView)
+    return replay
 
 
 @pytest.mark.parametrize("route", ["menu", "viewer"])
@@ -63,8 +81,8 @@ def _launch(monkeypatch, window, route: str, year: int, provider: str | None = N
         ("openai", "lmstudio", "openai"),
         ("lmstudio", "openai", "lmstudio"),
         (None, "lmstudio", "lmstudio"),
-        (None, None, "openai"),
-        (None, "", "openai"),
+        (None, "openai", "openai"),
+        ("lmstudio", "invalid", "lmstudio"),
     ],
 )
 def test_provider_reaches_strategy_request(
@@ -76,19 +94,113 @@ def test_provider_reaches_strategy_request(
     else:
         monkeypatch.setenv("F1_LLM_PROVIDER", environment)
     menu = _launch(monkeypatch, launch_window, route, 2025, explicit)
-    worker = menu._prep_thread
-    assert worker is not None
-    worker.join(timeout=5)
-    assert not worker.is_alive()
-    assert menu._prep_error == ""
-    menu.on_update(0.0)
-
-    replay = launch_window.current_view
-    assert isinstance(replay, F1ArcadeView)
+    replay = _finish_launch(menu, launch_window)
     request = replay._strategy_connector._request
     assert request.provider == expected
     assert request.year == 2025
+    assert request.no_llm is False
+    assert os.getenv("F1_LLM_PROVIDER") == environment
+
+
+@pytest.mark.parametrize("route", ["menu", "viewer"])
+def test_no_llm_ignores_invalid_provider(monkeypatch, launch_window, route):
+    monkeypatch.setenv("F1_LLM_PROVIDER", "invalid")
+    menu = _launch(monkeypatch, launch_window, route, 2025, "invalid", no_llm=True)
+    replay = _finish_launch(menu, launch_window)
+    request = replay._strategy_connector._request
+    assert request.provider is None
     assert request.no_llm is True
+    assert os.getenv("F1_LLM_PROVIDER") == "invalid"
+
+
+def test_dotenv_provider_survives_a_viewer_override(monkeypatch, launch_window, tmp_path):
+    env_file = tmp_path / ".env"
+    original = "F1_LLM_PROVIDER=lmstudio\n"
+    env_file.write_text(original, encoding="utf-8")
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
+    monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
+    monkeypatch.setattr(dotenv.main, "find_dotenv", lambda: str(env_file))
+    importlib.reload(arcade_main)
+
+    menu = _launch(monkeypatch, launch_window, "viewer", 2025, "openai")
+    replay = _finish_launch(menu, launch_window)
+    assert replay._strategy_connector._request.provider == "openai"
+    assert env_file.read_text(encoding="utf-8") == original
+    assert os.getenv("F1_LLM_PROVIDER") == "lmstudio"
+
+    menu = _launch(monkeypatch, launch_window, "viewer", 2025)
+    replay = _finish_launch(menu, launch_window)
+    assert replay._strategy_connector._request.provider == "lmstudio"
+
+
+@pytest.mark.parametrize("environment", [None, "", "invalid"])
+def test_menu_requires_a_choice_before_preparation(monkeypatch, launch_window, environment):
+    if environment is None:
+        monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
+    else:
+        monkeypatch.setenv("F1_LLM_PROVIDER", environment)
+    monkeypatch.setenv("OPENAI_API_KEY", "unused-test-key")
+
+    menu = _launch(monkeypatch, launch_window, "menu", 2025)
+    assert menu._prep_thread is None
+    assert "Choose LM Studio" in menu._error
+    field = menu._fields[menu._focus_idx]
+    assert field.key == "provider"
+    assert field.get_value(menu._cfg) == "Choose with LEFT/RIGHT"
+
+    menu.on_key_press(arcade.key.LEFT, 0)
+    menu.on_key_press(arcade.key.ENTER, 0)
+    replay = _finish_launch(menu, launch_window)
+    assert replay._strategy_connector._request.provider == "lmstudio"
+    assert os.getenv("F1_LLM_PROVIDER") == environment
+
+
+@pytest.mark.parametrize("environment", [None, "", "invalid"])
+def test_noninteractive_viewer_fails_before_creating_a_window(
+    monkeypatch, launch_window, environment
+):
+    if environment is None:
+        monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
+    else:
+        monkeypatch.setenv("F1_LLM_PROVIDER", environment)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+
+    with pytest.raises(SystemExit, match="--provider lmstudio"):
+        _launch(monkeypatch, launch_window, "viewer", 2025)
+    assert launch_window.current_view is None
+
+
+def test_interactive_viewer_retries_invalid_choice(monkeypatch, launch_window):
+    monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    answers = iter(["invalid", "OpenAI"])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+
+    menu = _launch(monkeypatch, launch_window, "viewer", 2025)
+    replay = _finish_launch(menu, launch_window)
+    assert replay._strategy_connector._request.provider == "openai"
+    assert "F1_LLM_PROVIDER" not in os.environ
+
+
+def test_interactive_viewer_can_cancel_before_creating_a_window(monkeypatch, launch_window):
+    monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr("builtins.input", lambda prompt: "")
+
+    with pytest.raises(SystemExit, match="cancelled"):
+        _launch(monkeypatch, launch_window, "viewer", 2025)
+    assert launch_window.current_view is None
+
+
+def test_programmatic_replay_rejects_missing_provider(monkeypatch, launch_window):
+    monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
+    replay = object.__new__(F1ArcadeView)
+    replay._provider = None
+    replay._no_llm = False
+    replay._session = SessionData(year=2025, location="Melbourne")
+
+    with pytest.raises(ProviderError, match="F1_LLM_PROVIDER"):
+        replay._init_strategy_layer()
 
 
 @pytest.mark.parametrize("route", ["menu", "viewer"])

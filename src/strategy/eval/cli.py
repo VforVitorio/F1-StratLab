@@ -185,7 +185,12 @@ def main(argv: list[str] | None = None) -> int:
     # These commands are opt-in only, so `all` never runs them: alert-llm spends
     # API calls, decision-modes drives the agent stack, and rag loads BGE-M3.
     if args.command == "alert-llm":
-        _run_alert_llm()
+        from src.f1_strat_manager.provider import ProviderError
+
+        try:
+            _run_alert_llm()
+        except ProviderError as exc:
+            parser.error(str(exc))
         return 0
     if args.command == "decision-modes":
         _run_decision_modes()

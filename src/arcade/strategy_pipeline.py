@@ -17,17 +17,47 @@ surfaces; nothing to keep in sync by hand.
 from __future__ import annotations
 
 import logging
+import os
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import pandas as pd
 
+from src.f1_strat_manager.provider import resolve_provider
 from src.strategy.inference.engine import run_lap
 
 logger = logging.getLogger(__name__)
+_provider_lock = threading.Lock()
 
 if TYPE_CHECKING:  # pragma: no cover, only for type hints
     from src.agents.strategy_orchestrator import RaceState, StrategyRecommendation
     from src.strategy.inference.decision_memory import DecisionMemory
+
+
+@contextmanager
+def _lap_provider(provider: str | None, *, no_llm: bool) -> Iterator[None]:
+    """Expose the selected provider to the shared engine's agent factories."""
+    if no_llm:
+        yield
+        return
+
+    # The rich engine runs some agents on its own threads. They read the
+    # process environment, so keep it stable for the whole call.
+    key = "F1_LLM_PROVIDER"
+    with _provider_lock:
+        selected = resolve_provider(provider)
+        assert selected is not None
+        previous = os.environ.get(key)
+        os.environ[key] = selected
+        try:
+            yield
+        finally:
+            if previous is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = previous
 
 
 def run_strategy_pipeline(
@@ -36,13 +66,14 @@ def run_strategy_pipeline(
     lap_state: dict | None = None,
     memory: "DecisionMemory | None" = None,
     no_llm: bool = False,
+    *,
+    provider: str | None = None,
 ) -> tuple["StrategyRecommendation", dict]:
     """Run the full N31 pipeline; return the recommendation and per-agent outputs.
 
-    Public signature stays backward compatible: ``memory`` and ``no_llm`` are
-    both optional and default to the pre-existing behaviour (LLM synthesis),
-    so ``src/arcade/strategy.py`` and the dashboard formatters that already
-    call this positionally keep working unchanged. The ``agent_outputs`` dict
+    Rich synthesis requires a provider argument or ``F1_LLM_PROVIDER``.
+    ``no_llm`` selects deterministic inference independently of that setting.
+    The ``agent_outputs`` dict
     carries the same keys as before (``pace_out``/``tire_out``/
     ``situation_out``/``radio_out``/``pit_out``/``regulation_context``/
     ``rag``/``active``) plus ``guardrail_reason``.
@@ -71,9 +102,10 @@ def run_strategy_pipeline(
     DEBUG and not INFO: this runs once per lap of every arcade race.
     """
     profile = "no-llm" if no_llm else "rich"
-    rec, agent_outputs, timings = run_lap(
-        race_state, laps_df, lap_state, profile=profile, memory=memory
-    )
+    with _lap_provider(provider, no_llm=no_llm):
+        rec, agent_outputs, timings = run_lap(
+            race_state, laps_df, lap_state, profile=profile, memory=memory
+        )
     if logger.isEnabledFor(logging.DEBUG):
         breakdown = " ".join(f"{stage}={seconds:.3f}s" for stage, seconds in timings.items())
         logger.debug("lap %s pipeline stages: %s", getattr(race_state, "lap", "?"), breakdown)

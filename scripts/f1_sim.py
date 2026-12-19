@@ -14,9 +14,8 @@ Examples
     # No LLM synthesis, prints Monte Carlo scores only (no LM Studio required)
     f1-sim Melbourne NOR McLaren --no-llm
 
-    # Laps 15-25 with LLM synthesis (LM Studio must be running unless
-    # .env or --provider selects openai)
-    f1-sim Sakhir NOR McLaren --laps 15-25
+    # Laps 15-25 with a local LM Studio model
+    f1-sim Sakhir NOR McLaren --laps 15-25 --provider lmstudio
 
     # Custom data paths
     f1-sim Monaco LEC Ferrari --raw-dir data/raw/2025 \\
@@ -31,7 +30,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -63,21 +61,6 @@ def _parse_laps(value: str | None, parser: argparse.ArgumentParser) -> tuple[int
 
 def _resolve_data_paths(args: argparse.Namespace) -> tuple[Path, Path]:
     """Resolve the same local paths for preflight and the simulation runner."""
-    env_file = _REPO_ROOT / ".env"
-    if env_file.is_file():
-        from dotenv import load_dotenv
-
-        provider_key = "F1_LLM_PROVIDER"
-        previous_provider = os.environ.get(provider_key)
-        try:
-            load_dotenv(env_file)
-        finally:
-            if args.no_llm:
-                if previous_provider is None:
-                    os.environ.pop(provider_key, None)
-                else:
-                    os.environ[provider_key] = previous_provider
-
     if args.raw_dir and args.featured:
         return Path(args.raw_dir), Path(args.featured)
 
@@ -244,12 +227,8 @@ def _build_parser(prog: str) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--provider",
-        default=None,
-        choices=["lmstudio", "openai"],
-        help=(
-            "LLM provider, overriding F1_LLM_PROVIDER from .env. "
-            "Unset: use .env, falling back to 'lmstudio'."
-        ),
+        metavar="{lmstudio,openai}",
+        help="LLM provider for this run. Overrides F1_LLM_PROVIDER.",
     )
     parser.add_argument(
         "--interval",
@@ -309,7 +288,7 @@ def _build_parser(prog: str) -> argparse.ArgumentParser:
 
 
 def parse_and_validate(
-    argv: list[str] | None = None, *, prog: str = "f1-sim"
+    argv: list[str] | None = None, *, prog: str = "f1-sim", interactive: bool = False
 ) -> argparse.Namespace:
     """Return checked data paths, canonical race selections and inclusive lap bounds.
 
@@ -328,6 +307,12 @@ def parse_and_validate(
         parser.error("Grand Prix must be a single folder name")
 
     lap_range = _parse_laps(args.laps, parser)
+    from scripts.cli.pickers import resolve_launch_provider
+    from scripts.cli.setup_run import load_cli_env
+    from src.f1_strat_manager.provider import ProviderError
+
+    dotenv_path = _REPO_ROOT / ".env"
+    load_cli_env(dotenv_path, no_llm=args.no_llm)
     raw_dir, featured = _resolve_data_paths(args)
     _prepare_strategy_cache(args, raw_dir, featured, parser)
 
@@ -367,6 +352,15 @@ def parse_and_validate(
 
     _verify_raw_season(raw_dir / args.gp_name, parser)
     _verify_featured_season(featured, parser)
+    try:
+        args.provider = resolve_launch_provider(
+            args.provider, no_llm=args.no_llm, dotenv_path=dotenv_path, interactive=interactive
+        )
+    except ProviderError as error:
+        parser.error(f"{error} Use --provider openai, --provider lmstudio or --no-llm.")
+    except (EOFError, KeyboardInterrupt):
+        parser.exit(130, "\nInterrupted.\n")
+    args.no_llm = args.provider is None
     args.raw_dir = str(raw_dir)
     args.featured = str(featured)
     args.lap_range = lap_range
@@ -375,7 +369,7 @@ def parse_and_validate(
 
 def main() -> None:
     """Validate strategy CLI inputs before delegating to the PMV runner."""
-    args = parse_and_validate()
+    args = parse_and_validate(interactive=True)
     from scripts.run_simulation_cli import main as simulation_main
 
     sys.argv = [sys.argv[0], *_runner_arguments(args)]

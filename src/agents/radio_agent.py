@@ -143,6 +143,7 @@ from src.f1_strat_manager.rcm_events import (  # noqa: E402
     classify_rcm_event as _classify_rcm_event,
 )
 
+from src.f1_strat_manager.provider import resolve_provider
 from src.agents._shared_defaults import LLM_MAX_RETRIES, lm_studio_base_url, subagent_model
 
 
@@ -793,6 +794,7 @@ class RadioSynthesis(BaseModel):
 
 # Lazy singleton: created on first call to avoid LLM connection at import time
 _structured_llm = None
+_structured_llm_provider = None
 
 
 def _get_radio_llm():
@@ -802,16 +804,15 @@ def _get_radio_llm():
     Jinja NullValue errors. Returns a Runnable that produces RadioSynthesis objects.
     Raises ImportError when langchain_openai is not installed.
     """
-    import os
-    global _structured_llm
-    if _structured_llm is None:
+    global _structured_llm, _structured_llm_provider
+    provider = resolve_provider()
+    if _structured_llm is None or _structured_llm_provider != provider:
         if not _LC_OK:
             raise ImportError(
                 "langchain_openai is not installed — cannot run LLM synthesis. "
                 "Install it with: pip install langchain-openai"
             )
         from langchain_openai import ChatOpenAI
-        provider = os.environ.get('F1_LLM_PROVIDER', 'lmstudio')
         model_name = CFG.model_name or subagent_model()
         if provider == 'openai':
             # parallel_tool_calls is NOT sent, because OpenAI rejects it when no tools are specified
@@ -832,6 +833,7 @@ def _get_radio_llm():
                 max_retries=LLM_MAX_RETRIES,
             )
         _structured_llm = base_llm.with_structured_output(RadioSynthesis)
+        _structured_llm_provider = provider
     return _structured_llm
 
 

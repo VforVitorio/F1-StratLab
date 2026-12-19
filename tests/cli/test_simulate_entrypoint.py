@@ -19,8 +19,8 @@ def test_main_uses_shared_preflight_then_runs_candidate(monkeypatch):
     args = Namespace(lap_range=(5, 7))
     calls = []
 
-    def preflight(*, prog):
-        calls.append(("preflight", prog))
+    def preflight(*, prog, interactive):
+        calls.append(("preflight", prog, interactive))
         return args
 
     def run_cli(parsed):
@@ -33,7 +33,7 @@ def test_main_uses_shared_preflight_then_runs_candidate(monkeypatch):
     simulate.main()
 
     assert calls == [
-        ("preflight", "python -m scripts.cli.simulate"),
+        ("preflight", "python -m scripts.cli.simulate", True),
         ("candidate", args),
     ]
 
