@@ -23,6 +23,10 @@ uv sync --all-extras
 
 ### 2. Data
 
+Run `uv run --no-sync f1-strat --doctor` to see which files are missing.
+The check leaves the data directory alone and exits with code 1 if setup
+is incomplete. Repeat it after downloading the data.
+
 The CLI bootstraps the required data and model assets on first use with
 `ensure_setup()`. In a source checkout, the default location is `data/`;
 `F1_STRAT_DATA_ROOT` overrides it. Docker Compose does not bootstrap these

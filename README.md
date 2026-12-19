@@ -121,7 +121,7 @@ uv tool install --overrides uv-overrides.txt .
 f1-strat
 ```
 
-For a scripted, no-menu run use `f1-sim <gp_name> <driver> <team> --year <yyyy>` instead.
+Use [`f1-strat --doctor`](INSTALL.md#check-the-installation) to check local prerequisites without downloading models. For a scripted run use `f1-sim <gp_name> <driver> <team> --year <yyyy> --no-llm`.
 
 **Arcade**: build the PITWALL UI bundle from a source checkout before installing `f1-arcade`; the bundle is not committed. Follow the Arcade steps in [INSTALL.md](INSTALL.md), then run `f1-arcade`.
 

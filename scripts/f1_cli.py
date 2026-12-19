@@ -23,6 +23,7 @@ import argparse
 import logging as _logging
 import sys
 import warnings
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 # Ensure UTF-8 on Windows terminals. Some hosts (IDE consoles, pytest's
@@ -51,10 +52,7 @@ _logging.getLogger("torch").setLevel(_logging.ERROR)
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 _SCRIPT_DIR = Path(__file__).resolve().parent
-_REPO_ROOT = next(
-    (p for p in [_SCRIPT_DIR, *_SCRIPT_DIR.parents] if (p / ".git").exists()),
-    _SCRIPT_DIR.parent,
-)
+_REPO_ROOT = _SCRIPT_DIR.parent
 
 # Also add the repo root (or tool install parent) so `from src.f1_strat_manager…`
 # resolves when running from a clone. uv tool install already installs src/* as
@@ -62,13 +60,23 @@ _REPO_ROOT = next(
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-# ── CLI package imports ────────────────────────────────────────────────────────
-from rich.rule import Rule  # noqa: E402
+# Doctor must start even when the wizard's dependencies are missing.
+if "--doctor" not in sys.argv[1:]:
+    from rich.rule import Rule
 
-from scripts.cli.pickers import ask_again, discover_races, pick_mode  # noqa: E402
-from scripts.cli.runner import run_h2h, run_single  # noqa: E402
-from scripts.cli.theme import F1_GRAY, console, make_banner, package_version  # noqa: E402
-from scripts.cli.worker import PersistentSimulationWorker  # noqa: E402
+    from scripts.cli.pickers import ask_again, discover_races, pick_mode
+    from scripts.cli.runner import run_h2h, run_single
+    from scripts.cli.theme import F1_GRAY, console, make_banner
+    from scripts.cli.worker import PersistentSimulationWorker
+
+
+def package_version() -> str:
+    """Read the launcher version even when Rich is unavailable."""
+    try:
+        return version("f1-strat-manager")
+    except PackageNotFoundError:
+        return "dev"
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Main loop
@@ -147,11 +155,19 @@ def main() -> None:
         action="version",
         version=f"%(prog)s {package_version()}",
     )
-    parser.parse_args()
+    parser.add_argument("--doctor", action="store_true", help="Check installation readiness")
+    args = parser.parse_args()
 
     try:
+        if args.doctor:
+            from scripts.cli.doctor import run_doctor
+
+            sys.exit(run_doctor(_REPO_ROOT))
         _run_wizard()
     except KeyboardInterrupt:
+        if args.doctor:
+            print("Interrupted.", file=sys.stderr)
+            sys.exit(130)
         console.print()
         console.print(f"  [italic {F1_GRAY}]Interrupted.[/italic {F1_GRAY}]")
         console.print()
