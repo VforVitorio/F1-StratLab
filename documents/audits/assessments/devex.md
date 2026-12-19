@@ -127,8 +127,8 @@ Ordering rationale: unblock the three documented paths first (words and one comp
 - Acceptance for the tool-install check does not include model or race-data downloads. The full sentinel race remains part of Phase 5's fresh-install smoke.
 
 **Phase 5 - Preflight doctor + standing fresh-install smoke [M]** (DX-07, closes DX-03's loop)
-- Additive `scripts/doctor.py` (surfaced as `f1-strat --doctor` from the editable wizard, or a fifth console script): checks Python version, `.env` presence + provider reachability (OpenAI key set / LM Studio port answering), submodule populated, disk headroom vs the budget table, GPU/CUDA presence (informational), data status. Data checks delegate to P5's `data_manager.status()` when it lands; until then, `data_cache.is_first_run()` + `_CRITICAL_MODEL_FILES` cover it.
-- A `workflow_dispatch` (optionally monthly) GitHub workflow: scratch `F1_STRAT_DATA_ROOT`, `uv tool install` from the ref under test, pattern-limited first-run download, sentinel race `--no-llm --laps 1-1`; this finally closes the "Pendiente de testear" from memory and becomes the standing onboarding regression (P2 §6's first-run protocol, automated). Frequency/cost per OQ-4.
+- Run `f1-strat --doctor` to check local prerequisites. See [the installation guide](../../../INSTALL.md#check-the-installation) for exit codes and provider limits.
+- Dispatch `nightly-tests.yml` with `clean_install=true` to install the selected Git revision, download the assets on first use and repeat Melbourne laps 5 to 7 offline.
 - Acceptance: doctor exits non-zero with an actionable line per missing prerequisite; the smoke workflow passes from a clean runner.
 
 **Phase 6 - Toolchain parity pinning [S]** (DX-08)
@@ -151,13 +151,13 @@ Dependency notes: Phase 1 and 2 are independent and immediate. Phase 3 depends o
 - **OQ-3 - experta:** drop the dependency or override frozendict? Nothing live imports it and its `src/agents/` consumers are dead code (untouchable but never imported). Dropping is cleaner; overriding is zero-risk. Either way, `src/agents/` stays untouched.
 - **OQ-4 - Standing smoke cost:** the fresh-install workflow pulls 7-8 GB from HF per run (pattern-limiting can cut it to about 1-2 GB: models minus NLP backbones + sentinel race). Should it run monthly, manually, or on release branches?
 - **OQ-5 - Docker path investment:** given the Streamlit surface is slated for replacement (frontend migration epic #25), is Path C worth more than Phase 1's fix and interim bootstrap line, such as a compose-profile bootstrap service, or should INSTALL steer newcomers to the local `uv run f1-streamlit` flow until the SPA lands?
-- **OQ-6 - Doctor location:** should the doctor be a flag on the editable wizard (`f1-strat --doctor`), a fifth console script (`f1-doctor`), or part of the P5 data-manager CLI? Pick one home.
+- **OQ-6 - Doctor location:** resolved in #256 with `f1-strat --doctor`.
 
 ---
 
 ## 7. Verification protocol (when this plan is executed)
 
-- The Linux `uv tool install` dependency-resolution segment is covered by CI. The full clone-to-first-lap walkthrough remains open and depends on Phase 5's data/model bootstrap and issue #166. When run, it should cover Windows with CUDA and CPU-only Linux, record wall-clock time, and confirm Path C reaches ports 8000/8501 with data present.
+- The Linux CPU installation check runs during CI. Use the manual clean install for the first-run download and offline CLI replay. The Docker web stack requires its own setup.
 - Dependency assertions (Phase 2): `uv pip list` contains no `nipype|nibabel|pyxnat|fitz`; `python -c "import pypdf"` succeeds; the frozendict/experta resolution imports (or the dep is gone); `tests/test_dep_imports.py` tier-3 canaries green on CI.
 - Dev-env assertion (Phase 3): on a fresh clone, the CONTRIBUTING block verbatim ends with `uv run pytest` collecting >= 40 nodes (CI floor) and `uvx ruff@<pin> check .` matching CI's verdict.
 - Command lint (shared with docs-accuracy Phase 1 acceptance): every fenced shell command in README/INSTALL/CONTRIBUTING at least parses (`--help` or dry-run) against the current wheel.

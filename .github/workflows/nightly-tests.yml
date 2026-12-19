@@ -6,7 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       run_data_tier:
-        description: "Download the curated 7-8 GB HF setup and run import probes plus the real Melbourne CLI smoke."
+        description: "Run the strict import probes and checkout Melbourne CLI smoke with the curated HF data."
+        required: false
+        type: boolean
+        default: false
+      clean_install:
+        description: "Run the installed CLI from empty data through an offline replay. Skip the full pytest suite."
         required: false
         type: boolean
         default: false
@@ -15,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nightly-tests
+  group: ${{ inputs.clean_install && format('nightly-clean-install-{0}', github.ref) || 'nightly-tests' }}
   cancel-in-progress: true
 
 jobs:
@@ -23,6 +28,7 @@ jobs:
   # same SHA was tested every weekday while main did not move.
   gate:
     name: gate
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -36,64 +42,168 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           skip=false
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            n=$(gh api "repos/${{ github.repository }}/actions/workflows/nightly-tests.yml/runs?status=success&event=schedule&head_sha=${{ github.sha }}&per_page=1" --jq '.total_count')
-            if [ "$n" -gt 0 ]; then skip=true; fi
-          fi
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/nightly-tests.yml/runs?status=success&event=schedule&head_sha=${{ github.sha }}&per_page=1" --jq '.total_count')
+          if [ "$n" -gt 0 ]; then skip=true; fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
           echo "skip nightly run: $skip"
 
   full-suite:
-    name: full suite
+    name: ${{ inputs.clean_install && 'clean install' || 'full suite' }}
     needs: gate
-    if: needs.gate.outputs.skip != 'true'
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.gate.outputs.skip == 'false') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ (inputs.clean_install || inputs.run_data_tier) && 45 || 30 }}
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: true
+          ref: ${{ github.sha }}
+          submodules: ${{ !inputs.clean_install || inputs.run_data_tier }}
           fetch-depth: 1
+
+      - name: Reserve space for the curated data
+        if: inputs.clean_install || inputs.run_data_tier
+        shell: bash
+        run: |
+          min_free_kib=$((18 * 1024 * 1024))
+          if (( $(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}') < min_free_kib )); then
+            # The hosted Ubuntu image includes these SDKs. Neither is used by this job.
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          fi
+          df -h "$RUNNER_TEMP"
+          if (( $(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}') < min_free_kib )); then
+            echo '::error::Need 18 GiB of free space for dependencies and the curated HF data.'
+            exit 1
+          fi
 
       - uses: astral-sh/setup-uv@v7
         with:
           version: "latest"
-          enable-cache: true
+          enable-cache: ${{ !inputs.clean_install }}
           cache-dependency-glob: "uv.lock"
           python-version: "3.12"
 
       - name: Install dependencies
+        if: '!inputs.clean_install'
         run: uv sync --all-extras --frozen
 
       - name: Run full suite
-        run: uv run pytest -v -n 4 --dist=loadfile --cov=src --cov-report=term-missing
+        if: '!inputs.clean_install'
+        run: uv run --no-sync pytest -v -n 4 --dist=loadfile --cov=src --cov-report=term-missing
+
+      - name: Verify installed CLI on first run and offline
+        if: inputs.clean_install
+        shell: bash
+        env:
+          RUN_DATA_TIER: ${{ inputs.run_data_tier }}
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d "$RUNNER_TEMP/f1-clean-install.XXXXXX")
+          data_root="$scratch/data"
+          hf_home="$scratch/hf"
+          export UV_TOOL_DIR="$scratch/tools"
+          export UV_TOOL_BIN_DIR="$scratch/bin"
+          mkdir "$data_root" "$scratch/home"
+          cd "$scratch"
+
+          probe_dependencies=()
+          if [[ "$RUN_DATA_TIER" == true ]]; then
+            probe_dependencies=(--with 'pytest>=9.0.3' --with 'pytest-asyncio>=0.21.0')
+          fi
+          uv tool install --python 3.12 \
+            --overrides "$GITHUB_WORKSPACE/uv-overrides.txt" "${probe_dependencies[@]}" \
+            "git+${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git@${GITHUB_SHA}"
+
+          # Start from a clean environment with no runner credentials or user caches.
+          clean_env=(env -i "PATH=$PATH" "HOME=$scratch/home" "XDG_CACHE_HOME=$scratch/cache"
+            "F1_STRAT_DATA_ROOT=$data_root" "HF_HOME=$hf_home" HF_HUB_DISABLE_IMPLICIT_TOKEN=1
+            HF_HUB_DISABLE_TELEMETRY=1 HF_XET_CHUNK_CACHE_SIZE_BYTES=0
+            PYTHON_DOTENV_DISABLED=1 PYTHONUTF8=1 NO_COLOR=1 TERM=dumb COLUMNS=160)
+          # A new network namespace makes the replay fail if it needs any remote service.
+          offline=(sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" --
+            "${clean_env[@]}" F1_STRAT_OFFLINE=1 HF_HUB_OFFLINE=1)
+          sim=("$UV_TOOL_BIN_DIR/f1-sim" Melbourne NOR McLaren --year 2025 --laps 5-7
+            --no-real-radios --no-llm)
+
+          test -z "$(ls -A "$data_root")"
+          doctor_status=0
+          "${offline[@]}" "$UV_TOOL_BIN_DIR/f1-strat" --doctor |& tee doctor-cold.log || doctor_status=$?
+          if [[ "$doctor_status" != 1 ]]; then
+            echo "::error::Doctor on an empty data root returned $doctor_status, expected 1."
+            exit 1
+          fi
+          grep -Fq '[OK] Layout - installed tool' doctor-cold.log
+          grep -Fq '[FAIL] Data - missing' doctor-cold.log
+          test -z "$(ls -A "$data_root")"
+
+          verify_run() {
+            local log=$1
+            shift
+            "$@" |& tee "$log"
+            python3 - "$log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1])
+          output = log.read_text(encoding="utf-8")
+          _, summary_title, summary = output.rpartition("Run complete")
+          actions = re.search(r"(?m)^[^\w\n]*Actions[ \t]+([^\n]+)", summary)
+          counts = re.findall(
+              r"\b(?:STAY_OUT|PIT_NOW|UNDERCUT|OVERCUT|ALERT)·([1-9]\d*)\b",
+              actions[1] if actions else "",
+          )
+          assert re.search(r"\bGP\s+Melbourne\s+Mode\s+no-LLM\b", output), f"{log.name}: wrong race or mode"
+          assert re.search(r"\bDriver\s+NOR\s+McLaren\s+Laps\s+5–7\s+/", output), f"{log.name}: wrong driver or laps"
+          assert "[ERROR]" not in output, f"{log.name}: CLI logged a lap error"
+          assert summary_title, f"{log.name}: no final summary"
+          assert re.search(r"\bStatus\s+All 3 lap\(s\) OK\b", summary), (
+              f"{log.name}: incomplete lap summary"
+          )
+          assert sum(map(int, counts)) == 3, f"{log.name}: expected a real action on each lap"
+          PY
+          }
+
+          verify_run cold.log "${clean_env[@]}" "${sim[@]}"
+          grep -Fq 'Setup complete. Cached under' cold.log
+          "${offline[@]}" "$UV_TOOL_BIN_DIR/f1-strat" --doctor
+          verify_run offline.log "${offline[@]}" "${sim[@]}"
+
+          if [[ "$RUN_DATA_TIER" == true ]]; then
+            {
+              echo "F1_STRAT_DATA_ROOT=$data_root"
+              echo "HF_HOME=$hf_home"
+              echo "DATA_TIER_PYTHON=$UV_TOOL_DIR/f1-strat-manager/bin/python"
+            } >> "$GITHUB_ENV"
+          fi
 
       - name: Prepare real CLI smoke data
-        if: github.event_name == 'workflow_dispatch' && inputs.run_data_tier
-        run: uv run python -c "from src.f1_strat_manager.data_cache import ensure_setup; ensure_setup(races=[(2025, 'Melbourne')])"
+        if: inputs.run_data_tier && !inputs.clean_install
+        run: .venv/bin/python -c "from src.f1_strat_manager.data_cache import ensure_setup; ensure_setup(races=[(2025, 'Melbourne')])"
 
-      - name: Run import-cost data-tier probes
-        if: github.event_name == 'workflow_dispatch' && inputs.run_data_tier
+      - name: Run strict data-tier probes and checkout CLI smoke
+        if: inputs.run_data_tier
         env:
           F1_REQUIRE_DATA_TIER: "1"
-        run: uv run pytest -v tests/agents/test_agent_import_cost.py -m data --junitxml=import-cost-results.xml
+          F1_STRAT_OFFLINE: "1"
+          HF_HUB_OFFLINE: "1"
+          PYTHON_DOTENV_DISABLED: "1"
+        run: |
+          "${DATA_TIER_PYTHON:-.venv/bin/python}" -m pytest -v -m data \
+            tests/agents/test_agent_import_cost.py tests/surfaces/test_cli_no_llm.py \
+            --junitxml=data-tier-results.xml
 
-      - name: Require all import-cost probes to run
-        if: github.event_name == 'workflow_dispatch' && inputs.run_data_tier
+      - name: Require all data-tier checks to run
+        if: inputs.run_data_tier
         run: |
           python3 - <<'PY'
+          from collections import Counter
           import xml.etree.ElementTree as ET
 
-          suites = list(ET.parse("import-cost-results.xml").getroot().iter("testsuite"))
-          total = sum(int(suite.get("tests", 0)) for suite in suites)
-          skipped = sum(int(suite.get("skipped", 0)) for suite in suites)
-          print(f"import-cost probes: {total} collected, {total - skipped} executed")
-          assert total == 12, f"expected 12 probes, found {total}"
-          assert skipped == 0, f"expected no skips, found {skipped}"
+          cases = list(ET.parse("data-tier-results.xml").getroot().iter("testcase"))
+          counts = Counter(case.attrib["classname"].split(".")[-1] for case in cases)
+          expected = {"test_agent_import_cost": 12, "test_cli_no_llm": 1}
+          assert counts == expected, f"expected {expected}, found {dict(counts)}"
+          skipped = [case.attrib["name"] for case in cases if case.find("skipped") is not None]
+          assert not skipped, f"data-tier checks skipped: {skipped}"
+          print("Executed all 12 import-cost probes and the checkout CLI smoke")
           PY
-
-      - name: Run real CLI data-tier smoke
-        if: github.event_name == 'workflow_dispatch' && inputs.run_data_tier
-        env:
-          F1_REQUIRE_DATA_TIER: "1"
-        run: uv run pytest -v tests/surfaces/test_cli_no_llm.py

@@ -142,6 +142,13 @@ the matrix result. Pushes run on `main`, while pull requests target `main` or
 probes skip there. The optional manual nightly data-tier run downloads the
 assets, executes the probes, then runs the real Melbourne CLI smoke.
 
+To check onboarding after a packaging or data change, run
+`gh workflow run nightly-tests.yml --ref main -f clean_install=true`.
+This manual run replaces the full suite with an isolated Linux tool install.
+It checks that the doctor detects missing data, runs Melbourne laps 5 to 7
+without an LLM, then repeats the check and simulation with networking disabled.
+Both simulations must report three successful laps and three decisions.
+
 The excluded checks remain explicit:
 
 - `nightly-tests.yml` runs the complete collected parent suite with coverage,
