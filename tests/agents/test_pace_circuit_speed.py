@@ -70,6 +70,20 @@ def _feature_row(agent, **overrides):
 # --- the value served is the value the replayed lap carries -------------------
 
 
+def test_pace_feature_row_uses_the_cluster_from_its_own_season(agent):
+    from src.f1_strat_manager.data_cache import get_data_root
+
+    for year, count in ((2023, 22), (2024, 24), (2025, 24)):
+        labels = pd.read_parquet(
+            get_data_root() / "processed" / f"laps_featured_{year}.parquet",
+            columns=["GP_Name", "Cluster"],
+        ).drop_duplicates()
+        assert len(labels) == count
+        for gp, cluster in labels.itertuples(index=False):
+            row = _feature_row(agent, year=year, gp_name=gp)
+            assert row["Cluster"].iloc[0] == cluster, (year, gp)
+
+
 def test_every_race_resolves_to_the_value_its_own_parquet_rows_carry(agent):
     """Not "close to", the same number, and for every (year, GP) rather than one.
 
