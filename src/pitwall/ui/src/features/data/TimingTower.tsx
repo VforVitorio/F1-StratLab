@@ -231,6 +231,8 @@ function TowerRow({
   // row - a car that never finished one - and then every number on it is
   // null, which is the honest rendering rather than an absent row.
   const last: LapRow | null = laps?.laps.length ? laps.laps[laps.laps.length - 1] : null;
+  // After a rewind to lap one, the tick can arrive before the re-masked bulk.
+  const tyreLap = car?.laps_completed === 0 ? null : last;
   // Absent for a car that has retired or taken the flag: it has no lap in
   // progress, so its sector columns are dashes rather than the last lap it
   // happened to drive.
@@ -281,8 +283,8 @@ function TowerRow({
       {/* The sector cells ROLL, they do not blank. Each shows the freshest
        * value it has - this lap's once the car has crossed that sector, the
        * previous lap's until then - and `stale` dims the carried-over ones.
-       * Every other column on this row is about the last COMPLETED lap, which
-       * is what LAST, ST, TYRE and STOPS mean. */}
+       * LAST, ST and STOPS describe the completed lap. TYRE uses the current
+       * compound until the completed row is available. */}
       <SectorCell
         time={sectors?.s1 ?? null}
         speed={sectors?.v1 ?? null}
@@ -303,7 +305,7 @@ function TowerRow({
       />
       <td className={`col-last ${last?.deleted ? "is-deleted" : ""}`}>{lastCell(status, last)}</td>
       <td className="col-st">{last?.vst === null || last?.vst === undefined ? "—" : last.vst}</td>
-      <td className="col-tyre">{tyreCell(last)}</td>
+      <td className="col-tyre">{tyreCell(tyreLap, car?.compound_name)}</td>
       <td className="col-stops">{laps?.stops ?? "—"}</td>
     </tr>
   );
@@ -384,18 +386,14 @@ function lastCell(status: DriverStatus, last: LapRow | null): string {
   return last.lap_time === null ? "—" : formatSeconds(last.lap_time, 3);
 }
 
-/**
- * The compound's letter and the set's age.
- *
- * The letter is the compound's own first character, which is correct for all
- * five (SOFT, MEDIUM, HARD, INTERMEDIATE, WET) and is therefore not a second
- * copy of the arcade's letter table. The compound arrives from the BULK,
- * which is the repaired frame: the live-timing feed drops stint records and
- * restarts the stint at the recovery lap, so the unrepaired value reads
- * `TyreLife 1` on a set that has done twenty-four racing laps.
- */
-function tyreCell(last: LapRow | null): string {
-  if (!last?.compound) return "—";
+const KNOWN_COMPOUND_NAMES = new Set(["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"]);
+
+/** Use the repaired completed row for tyre age. The tick can only supply the starting letter. */
+function tyreCell(last: LapRow | null, compoundName?: string | null): string {
+  if (last === null) {
+    return compoundName && KNOWN_COMPOUND_NAMES.has(compoundName) ? compoundName[0] : "—";
+  }
+  if (!last.compound) return "—";
   const age = last.tyre_life === null ? "" : ` ${Math.round(last.tyre_life)}`;
   return `${last.compound[0]}${age}`;
 }

@@ -25,9 +25,11 @@ from __future__ import annotations
 import gc
 import logging
 import pickle
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from multiprocessing import Pool
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
@@ -54,8 +56,6 @@ _COMPOUND_TO_INT: dict[str, int] = {
     "HARD": 2,
     "INTERMEDIATE": 3,
     "WET": 4,
-    "UNKNOWN": 1,
-    "TEST_UNKNOWN": 1,
 }
 
 
@@ -298,6 +298,9 @@ class SessionData:
     # and read by nothing. Empty dict means an older cache or a results
     # table FastF1 could not deliver.
     official_status: dict[str, str] = field(default_factory=dict)
+    # Original compound observations on the FastF1 session clock, grouped by
+    # driver and ordered by lap start.
+    compound_windows: dict[str, list[tuple[float, float, str | None]]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Accept a list of frames per driver and hold it as columns.
@@ -318,6 +321,20 @@ class SessionData:
             code: frames if isinstance(frames, DriverFrames) else DriverFrames.from_frames(frames)
             for code, frames in self.frames_by_driver.items()
         }
+
+    def compound_name_at(self, driver: str, replay_time: float) -> str | None:
+        """Return the observed compound at this replay time, in seconds from frame zero."""
+        windows_by_driver = getattr(self, "compound_windows", None)
+        if not windows_by_driver or not (windows := windows_by_driver.get(driver)):
+            return None
+
+        # Match the lap timestamps' nanosecond precision at exact crossings.
+        session_time = round(self.global_t_min + replay_time, 9)
+        index = bisect_right(windows, session_time, key=itemgetter(0)) - 1
+        if index < 0:
+            return None
+        _, end, name = windows[index]
+        return name if session_time < end else None
 
 
 def _build_race_events(
@@ -445,6 +462,28 @@ def _lap_fraction_from_distance(
         fraction[lo:hi] = np.clip((dist[lo:hi] - start) / length, 0.0, 1.0)
         previous_length = length
     return fraction
+
+
+def _observed_compound_windows(
+    laps: pd.DataFrame,
+) -> dict[str, list[tuple[float, float, str | None]]]:
+    """Keep the original lap labels on the session clock before stint repair."""
+    if not {"Driver", "LapStartTime", "Time", "Compound"}.issubset(laps.columns):
+        return {}
+
+    starts = laps["LapStartTime"].dt.total_seconds()
+    ends = laps["Time"].dt.total_seconds()
+    windows_by_driver: dict[str, list[tuple[float, float, str | None]]] = {}
+    for driver, start, end, compound in zip(laps["Driver"], starts, ends, laps["Compound"]):
+        if not start < end:
+            continue
+        name = str(compound).strip().upper()
+        known_name = name if name in _COMPOUND_TO_INT else None
+        windows_by_driver.setdefault(driver, []).append((start, end, known_name))
+
+    for windows in windows_by_driver.values():
+        windows.sort(key=itemgetter(0))
+    return windows_by_driver
 
 
 def _repair_session_stints(session) -> None:
@@ -764,7 +803,7 @@ def _process_driver_data(args: tuple) -> dict | None:
 
         lap_no = int(lap.LapNumber) if not pd.isna(lap.LapNumber) else 0
         max_lap = max(max_lap, lap_no)
-        tyre = _compound_to_int(lap.Compound)
+        tyre = _compound_to_int(getattr(lap, "Compound", None))
         tyre_life = 0.0 if pd.isna(lap.TyreLife) else float(lap.TyreLife)
 
         arrays["t"].append(t)
@@ -867,6 +906,9 @@ class SessionLoader:
         logger.info("Loading FastF1 session: %d round %d", year, round_)
         session = fastf1.get_session(year, round_, "R")
         session.load(telemetry=True, weather=True, laps=True)
+        # Stint repair can move a later compound to an earlier lap. Keep the
+        # original observations for the tick and the repaired numeric channel.
+        compound_windows = _observed_compound_windows(session.laps)
         _repair_session_stints(session)
 
         # Read FastF1's authoritative Location (``Suzuka``, ``Melbourne``, …)
@@ -932,6 +974,7 @@ class SessionLoader:
             weather_by_lap=weather_by_lap,
             has_position=has_position,
             official_status=official_status,
+            compound_windows=compound_windows,
         )
 
         with cache_path.open("wb") as f:
