@@ -133,6 +133,10 @@ export function OwnCarTraces({
           frame={frame}
         />
       <TraceStack
+        resetKey={[
+          arcade.year, arcade.location, arcade.driver_main, rival, frame.mainLap, frame.rivalLap,
+          frame.resetSeq,
+        ].join("|")}
         main={frame.main}
         rival={frame.rival}
         delta={frame.delta}

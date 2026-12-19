@@ -181,6 +181,11 @@ The two PITWALL windows are React built to static files and hosted in the
 platform webview, in one subprocess sharing a single stream client. They
 replaced a PySide6 pair.
 
+Use Tab to focus a PITWALL chart. Left and Right inspect one lap at a time,
+or one metre in TRACES. Hold Shift in TRACES to move 100 metres. In RACE PACE,
+Left and Right change drivers and Up and Down change laps. Home and End jump
+to the boundaries. Escape clears the reading and Tab moves on.
+
 **Docker is NOT recommended for Arcade**: pyglet and the platform webview need a
 host OpenGL context and a native display. Cross-platform X forwarding from a
 container is fragile on Windows / Mac and has no benefit over a local

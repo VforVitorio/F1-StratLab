@@ -10,6 +10,7 @@
  * list of the whole field is a different shape and lives with that panel.
  */
 
+import { useState } from "react";
 import type { ChartHover } from "../../lib/chartHover";
 
 /** One quantity at the hovered lap. `null` prints an em dash. */
@@ -31,6 +32,25 @@ export function at(points: [number, number][], lap: number): string | null {
   return found === undefined ? null : found[1].toFixed(1);
 }
 
+/** Announce a snapshot when keyboard navigation changes the selected lap. */
+export function ChartReadoutAnnouncement({
+  lap,
+  describe,
+}: {
+  lap: number | null;
+  describe: () => string;
+}) {
+  const [selection, setSelection] = useState({ lap: null as number | null, text: "" });
+  if (selection.lap !== lap) {
+    setSelection({ lap, text: lap === null ? "" : `Lap ${lap}. ${describe()}` });
+  }
+  return (
+    <span className="sr-only" aria-live="polite" aria-atomic="true">
+      {selection.text}
+    </span>
+  );
+}
+
 /**
  * The box, opening on whichever side of the cursor has room.
  *
@@ -44,25 +64,39 @@ export function ChartReadout({
   lap,
   rows,
 }: {
-  hover: ChartHover;
-  lap: number;
+  hover: ChartHover | null;
+  lap: number | null;
   rows: ReadoutRow[];
 }) {
-  const side =
-    hover.pixelX > hover.hostWidth / 2
+  const side = hover === null
+    ? undefined
+    : hover.pixelX > hover.hostWidth / 2
       ? { right: hover.hostWidth - hover.pixelX + 8 }
       : { left: hover.pixelX + 8 };
   return (
-    <div className="chart-readout" style={side}>
-      <span className="chart-readout-lap">LAP {lap}</span>
-      {rows.map((row) => (
-        <span key={row.label} className="chart-readout-row">
-          <span className="chart-readout-label" style={{ color: row.colour }}>
-            {row.label}
-          </span>
-          <span className="chart-readout-value">{row.value ?? "—"}</span>
-        </span>
-      ))}
-    </div>
+    <>
+      <ChartReadoutAnnouncement
+        lap={hover?.keyboard ? lap : null}
+        describe={() => rows.map((row) => {
+          const label = row.label === "pred" ? "predicted" : row.label;
+          if (row.value === null) return `${label}, no data`;
+          if (row.label === "cliff") return `cliff, ${row.value}`;
+          return `${label}, ${row.value} seconds`;
+        }).join(". ")}
+      />
+      {hover !== null ? (
+        <div className="chart-readout" style={side}>
+          <span className="chart-readout-lap">LAP {lap}</span>
+          {rows.map((row) => (
+            <span key={row.label} className="chart-readout-row">
+              <span className="chart-readout-label" style={{ color: row.colour }}>
+                {row.label}
+              </span>
+              <span className="chart-readout-value">{row.value ?? "—"}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </>
   );
 }

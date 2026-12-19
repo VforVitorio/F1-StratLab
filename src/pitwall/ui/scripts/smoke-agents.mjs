@@ -1427,6 +1427,46 @@ check(
     "agents hover: box and cursor both go when the pointer leaves",
   );
 
+  for (const [label, pointerText, spokenValue] of [
+    ["Pace prediction", full[0], /\bpredicted, 81\.1 seconds\b/i],
+    ["Tyre prediction", tyre[0], /\btrend, 81\.3 seconds\b/i],
+  ]) {
+    const plot = hoverPage.getByLabel(label, { exact: true });
+    const live = hoverPage.locator(".chart-hover [aria-live='polite']");
+    const announcement = async () => (await live.allTextContents()).join("").trim();
+    await plot.focus({ timeout: 5000 });
+    check(
+      (await plot.evaluate((host) => host.tabIndex)) === 0 &&
+        (await readout()).length === 0 && (await announcement()) === "",
+      `keyboard ${label}: focus leaves the readout closed`,
+    );
+    await hoverPage.keyboard.press("Home");
+    const [first] = await readout();
+    check(first?.startsWith("LAP 21"), `keyboard ${label}: Home selects the first whole lap (${first})`);
+    if (label === "Pace prediction") {
+      check(
+        first === partial[0] && /\bpredicted, no data\b/i.test(await announcement()),
+        "keyboard pace prediction: the missing prediction stays missing at lap 21",
+      );
+    }
+    await hoverPage.keyboard.press("ArrowRight");
+    const [selected] = await readout();
+    const spoken = await announcement();
+    check(
+      selected?.startsWith("LAP 22") && selected === pointerText &&
+        /^Lap 22\b/i.test(spoken) && spokenValue.test(spoken),
+      `keyboard ${label}: one step reads and announces the same lap as the pointer (${selected})`,
+    );
+    await hoverPage.keyboard.press("End");
+    check((await readout())[0]?.startsWith("LAP 34"), `keyboard ${label}: End selects lap 34`);
+    await hoverPage.keyboard.press("Tab");
+    check(
+      !(await plot.evaluate((host) => host === document.activeElement)) &&
+        (await readout()).length === 0 && (await announcement()) === "",
+      `keyboard ${label}: Tab moves focus on and clears the readout`,
+    );
+  }
+
   // --- hovering pushes no options -------------------------------------------
   await hoverPage.evaluate(() => {
     window.__pushes = 0;
