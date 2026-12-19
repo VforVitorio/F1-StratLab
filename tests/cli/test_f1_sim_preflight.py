@@ -11,6 +11,7 @@ import pytest
 from test_menu_input_hardening import strategy_input_paths as strategy_input_paths
 
 from scripts import f1_sim
+from scripts.cli import pickers
 from scripts.f1_sim import parse_and_validate
 from src.f1_strat_manager import data_cache
 
@@ -68,6 +69,47 @@ def test_preflight_exits_early_with_help_or_version(flag, display, monkeypatch, 
         parse_and_validate([flag], prog="strategy-smoke")
     assert exc.value.code == 0
     assert display in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("setting", [None, "", "typo"])
+def test_headless_rich_launch_requires_provider_before_runner(
+    monkeypatch, tmp_path, capsys, local_args, setting
+):
+    monkeypatch.setattr(f1_sim, "_REPO_ROOT", tmp_path)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    if setting is None:
+        monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
+    else:
+        monkeypatch.setenv("F1_LLM_PROVIDER", setting)
+
+    with pytest.raises(SystemExit) as exc:
+        parse_and_validate([arg for arg in local_args if arg != "--no-llm"], interactive=True)
+
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "F1_LLM_PROVIDER" in error and "--no-llm" in error
+
+
+@pytest.mark.parametrize(("choice", "expected"), [(0, None), (2, "lmstudio")])
+def test_interactive_rich_launch_carries_choice_to_simulation(
+    monkeypatch, tmp_path, local_args, choice, expected
+):
+    monkeypatch.setattr(f1_sim, "_REPO_ROOT", tmp_path)
+    monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(pickers, "_arrow_pick", lambda *a, **kw: choice)
+    monkeypatch.setattr(pickers.Confirm, "ask", lambda *a, **kw: False)
+    argv = [arg for arg in local_args if arg != "--no-llm"]
+
+    args = parse_and_validate(argv, interactive=True)
+
+    assert args.provider == expected
+    assert args.no_llm is (expected is None)
+    runner_args = f1_sim._runner_arguments(args)
+    assert ("--no-llm" in runner_args) is (expected is None)
+    assert ("--provider" in runner_args) is (expected is not None)
+    assert not (tmp_path / ".env").exists()
 
 
 @pytest.mark.parametrize(
@@ -167,10 +209,9 @@ def test_offline_preflight_keeps_dotenv_paths_and_restores_provider(
     if previous_provider is None:
         monkeypatch.delenv("F1_LLM_PROVIDER")
 
-    args = parse_and_validate(
-        [*local_args[:3], "--no-first-run", "--no-llm", "--provider", "openai"]
-    )
+    args = parse_and_validate([*local_args[:3], "--no-first-run", "--no-llm", "--provider", "typo"])
 
+    assert args.no_llm and args.provider is None
     assert (args.raw_dir, args.featured) == (str(raw_dir), str(featured))
     assert os.environ["F1_STRAT_DATA_ROOT"] == data_root.as_posix()
     assert os.environ.get("F1_LLM_PROVIDER") == previous_provider

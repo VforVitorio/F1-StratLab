@@ -222,3 +222,18 @@ def test_every_layer_sends_the_model_the_resolver_returns(monkeypatch: pytest.Mo
         f"the orchestrator sent {sorted(set(sent))}, not the Layer 3 resolver's value"
     )
     assert set(urls) == {"http://host.docker.internal:1234/v1"}
+
+    # Reuse a client only while the same provider is explicitly selected.
+    for build in (
+        radio_agent._get_radio_llm,
+        rag_agent.get_rag_react_agent,
+        strategy_orchestrator._get_orchestrator_llm,
+    ):
+        local = build()
+        assert build() is local
+        monkeypatch.delenv("F1_LLM_PROVIDER")
+        with pytest.raises(ValueError, match="F1_LLM_PROVIDER"):
+            build()
+        monkeypatch.setenv("F1_LLM_PROVIDER", "openai")
+        assert build() is not local
+        monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import multiprocessing
-import os
 import signal
 import sys
 import time
@@ -19,6 +18,7 @@ from types import FrameType
 from typing import TYPE_CHECKING, TypeGuard
 
 from scripts.cli.run_result import RunResult
+from src.f1_strat_manager.provider import resolve_provider
 
 if TYPE_CHECKING and sys.platform == "win32":
     from multiprocessing.connection import PipeConnection
@@ -39,9 +39,7 @@ class _WorkerError(RuntimeError):
 
 
 def _selected_provider(args: Namespace) -> str | None:
-    if args.no_llm:
-        return None
-    return args.provider or os.environ.get("F1_LLM_PROVIDER", "lmstudio")
+    return resolve_provider(args.provider, no_llm=args.no_llm)
 
 
 def _run_in_child(

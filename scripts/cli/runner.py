@@ -190,7 +190,7 @@ def run_single(
         return
     valid_laps = driver_data[1]
     laps = pick_laps(max(valid_laps), valid_laps)
-    provider = pick_provider()
+    provider = pick_provider(repo_root / ".env")
     t0_ns = time.perf_counter_ns()
     request_id = uuid4().hex
 
@@ -239,7 +239,7 @@ def run_h2h(
         return
     valid_laps = driver_data[1]
     laps = pick_laps(max(valid_laps), valid_laps)
-    provider = pick_provider()
+    provider = pick_provider(repo_root / ".env")
     t0_ns = time.perf_counter_ns()
     request_id = uuid4().hex
 

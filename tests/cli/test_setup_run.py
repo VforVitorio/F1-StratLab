@@ -12,6 +12,7 @@ import pytest
 
 import scripts.cli.setup_run as setup_run_module
 from scripts.cli.setup_run import RunMode, prewarm_agents, quiet_startup, setup_run
+from src.f1_strat_manager.provider import ProviderError
 
 _PROVIDER = "F1_LLM_PROVIDER"
 
@@ -23,7 +24,6 @@ _PROVIDER = "F1_LLM_PROVIDER"
         ("openai", None, "lmstudio", "openai"),
         (None, "lmstudio", "openai", "lmstudio"),
         (None, None, "openai", "openai"),
-        (None, None, None, "lmstudio"),
     ],
 )
 def test_rich_provider_and_display(
@@ -46,9 +46,23 @@ def test_rich_provider_and_display(
         assert mode.profile == "rich"
         assert mode.provider == expected
         assert mode.label == f"LLM · {expected}"
-        assert os.environ.get(_PROVIDER, "lmstudio") == expected
+        assert os.environ[_PROVIDER] == expected
 
     assert os.environ.get(_PROVIDER) == environment
+
+
+@pytest.mark.parametrize("setting", [None, "", "typo"])
+def test_rich_requires_a_valid_provider(monkeypatch, tmp_path, setting):
+    monkeypatch.delenv(_PROVIDER, raising=False)
+    dotenv_path = tmp_path / ".env"
+    if setting is not None:
+        dotenv_path.write_text(f"{_PROVIDER}={setting}\n", encoding="utf-8")
+
+    with pytest.raises(ProviderError, match=_PROVIDER):
+        with setup_run(no_llm=False, dotenv_path=dotenv_path):
+            pytest.fail("Entered a rich run without a valid provider")
+
+    assert _PROVIDER not in os.environ
 
 
 def _stub_module(monkeypatch: pytest.MonkeyPatch, name: str, **attributes: object) -> None:

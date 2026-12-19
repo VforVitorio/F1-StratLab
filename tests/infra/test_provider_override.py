@@ -90,7 +90,7 @@ def test_simulate_generator_rejects_a_provider_change_before_setup(monkeypatch):
         gp="Lusail",
         driver="NOR",
         team="McLaren",
-        no_llm=True,
+        no_llm=False,
         provider="openai",
     )
     race_path_lookups = []

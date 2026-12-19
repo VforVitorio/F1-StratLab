@@ -53,6 +53,7 @@ from src.rag.retriever import (  # noqa: E402
     query_rag_tool,
 )
 
+from src.f1_strat_manager.provider import resolve_provider
 from src.agents._shared_defaults import LLM_MAX_RETRIES, lm_studio_base_url, subagent_model
 
 # ── Optional LangChain / LangGraph imports ─────────────────────────────
@@ -174,30 +175,30 @@ them as they stand and do not reach for another year's wording.
 
 # Lazy singleton: created on first call to avoid LLM connection at import time
 _rag_agent = None
+_rag_agent_provider = None
 
 
 def get_rag_react_agent():
     """Return the cached LangGraph ReAct agent, creating it on first call.
 
     Uses `subagent_model()` (`F1_LLM_MODEL_AGENTS`, default `gpt-4.1-mini`) when
-    `F1_LLM_PROVIDER=openai`, otherwise LM
+    `F1_LLM_PROVIDER=openai`, or explicit lmstudio for LM
     Studio at localhost:1234. The agent has one tool: query_rag_tool from
     src/rag/retriever.py. Raises ImportError when langgraph or
     langchain_openai are not installed.
     """
-    global _rag_agent
-    if _rag_agent is None:
+    global _rag_agent, _rag_agent_provider
+    provider = resolve_provider()
+    if _rag_agent is None or _rag_agent_provider != provider:
         if not _LC_OK:
             raise ImportError(
                 "langgraph or langchain_openai is not installed — cannot build "
                 "the RAG agent. Install with: pip install langgraph langchain-openai"
             )
-        import os
 
         from langchain.agents import create_agent
         from langchain_openai import ChatOpenAI
 
-        provider = os.environ.get("F1_LLM_PROVIDER", "lmstudio")
         model_name = subagent_model()
         if provider == "openai":
             llm = ChatOpenAI(
@@ -222,6 +223,7 @@ def get_rag_react_agent():
             tools=[query_rag_tool],
             system_prompt=_SYSTEM_PROMPT,
         )
+        _rag_agent_provider = provider
     return _rag_agent
 
 

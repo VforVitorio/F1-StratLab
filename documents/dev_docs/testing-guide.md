@@ -160,6 +160,10 @@ PR test gate.
   pipeline remains active and is not part of this removal. The former voice
   implementation remains on the submodule's `legacy_version` branch.
 
+## Provider selection
+
+Run `uv run pytest tests/infra/test_install_provider_table.py tests/infra/test_provider_override.py tests/infra/test_provider_isolation.py` to check explicit selection. Test missing configuration with dotenv disabled and both provider variables unset. An API key alone must never activate a service. Check the CLI and Arcade with `--no-llm` and use intercepted transports for provider transitions. The legacy `LLM_PROVIDER` variable applies only to Telemetry chat.
+
 ## CI layout
 
 `.github/workflows/ci.yml` has six jobs. `test_matrix` uses four xdist workers,

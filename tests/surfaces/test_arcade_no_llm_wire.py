@@ -24,6 +24,7 @@ data tier; skips on bare CI, same as `tests/engine/test_engine_no_llm.py` and
 
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 from typing import Any
 
@@ -35,6 +36,7 @@ from tests.conftest import skip_no_tire_models as _skip_no_models
 pytest.importorskip("arcade", reason="the arcade replay is an optional surface")
 
 from src.arcade.strategy import SimConnector, SimulateRequestDTO, StrategyState  # noqa: E402
+from src.f1_strat_manager.provider import ProviderError  # noqa: E402
 
 pytestmark = _skip_no_models
 
@@ -42,7 +44,7 @@ pytestmark = _skip_no_models
 def _connector(no_llm: bool) -> SimConnector:
     """A `SimConnector` whose request carries `no_llm`, nothing else exercised."""
     request = SimulateRequestDTO(
-        year=2025, gp="Lusail", driver="NOR", team="McLaren", no_llm=no_llm
+        year=2025, gp="Lusail", driver="NOR", team="McLaren", no_llm=no_llm, provider="openai"
     )
     return SimConnector(request=request, state=StrategyState())
 
@@ -65,6 +67,7 @@ def _fake_run_lap(captured: dict[str, Any]):
     ):
         captured["profile"] = profile
         captured["memory"] = memory
+        captured["provider"] = os.getenv("F1_LLM_PROVIDER")
         rec = SimpleNamespace(
             action="STAY_OUT",
             confidence=0.5,
@@ -98,6 +101,7 @@ def test_the_request_reaches_run_lap_as_the_matching_profile(monkeypatch, no_llm
 
     captured: dict[str, Any] = {}
     monkeypatch.setattr(pipeline_module, "run_lap", _fake_run_lap(captured))
+    monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
 
     connector = _connector(no_llm)
     monkeypatch.setattr(
@@ -111,21 +115,45 @@ def test_the_request_reaches_run_lap_as_the_matching_profile(monkeypatch, no_llm
         f"profile={captured.get('profile')!r}, expected {expected_profile!r} — "
         f"the flag is dropped somewhere between the request and run_lap"
     )
+    assert captured["provider"] == ("lmstudio" if no_llm else "openai")
+    assert os.getenv("F1_LLM_PROVIDER") == "lmstudio"
 
 
-def test_run_strategy_pipeline_defaults_to_the_rich_profile(monkeypatch):
-    """A caller that omits `no_llm` entirely must keep the pre-#1155 behaviour.
-
-    `run_strategy_pipeline`'s docstring promises backward compatibility: `memory`
-    and `no_llm` are both optional. This pins the second half of that promise —
-    the dashboard formatters the docstring names call this positionally without
-    ever knowing `no_llm` exists, and they must keep getting `"rich"`.
-    """
+def test_run_strategy_pipeline_uses_configured_provider_for_rich_profile(monkeypatch):
     from src.arcade.strategy_pipeline import run_strategy_pipeline
 
     captured: dict[str, Any] = {}
     monkeypatch.setattr("src.arcade.strategy_pipeline.run_lap", _fake_run_lap(captured))
+    monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
 
     run_strategy_pipeline(_fake_race_state(), pd.DataFrame(), {"lap_number": 1})
 
     assert captured["profile"] == "rich"
+    assert captured["provider"] == "lmstudio"
+
+
+def test_programmatic_pipeline_missing_provider_fails_before_inference(monkeypatch):
+    from src.arcade.strategy_pipeline import run_strategy_pipeline
+
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr("src.arcade.strategy_pipeline.run_lap", _fake_run_lap(captured))
+    monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
+
+    with pytest.raises(ProviderError, match="F1_LLM_PROVIDER"):
+        run_strategy_pipeline(_fake_race_state(), pd.DataFrame())
+    assert captured == {}
+
+
+def test_pipeline_restores_provider_on_inference_failure(monkeypatch):
+    from src.arcade.strategy_pipeline import run_strategy_pipeline
+
+    def fail(*args, **kwargs):
+        assert os.getenv("F1_LLM_PROVIDER") == "openai"
+        raise RuntimeError("inference failed")
+
+    monkeypatch.setattr("src.arcade.strategy_pipeline.run_lap", fail)
+    monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
+
+    with pytest.raises(RuntimeError, match="inference failed"):
+        run_strategy_pipeline(_fake_race_state(), pd.DataFrame(), provider="openai")
+    assert "F1_LLM_PROVIDER" not in os.environ

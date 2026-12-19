@@ -20,6 +20,8 @@ webapp service and ports are defined there and in
 
 from __future__ import annotations
 
+import argparse
+import os
 import shlex
 import shutil
 import subprocess
@@ -36,6 +38,8 @@ Runs `docker compose up` from the repo root and serves:
   backend  {BACKEND_URL}
 
 Requires Docker and a source checkout (git clone --recurse-submodules).
+Use --provider {{lmstudio,openai}} to override F1_LLM_PROVIDER for this launch,
+or --no-llm to browse data with inference disabled.
 Extra arguments are forwarded to `docker compose up` verbatim
 (e.g. `f1-webapp --build`, `f1-webapp -d`). Stop with Ctrl+C or
 `docker compose down` from the repo root.
@@ -74,10 +78,44 @@ def main() -> int:
         )
         return 2
 
-    cmd = ["docker", "compose", "up", *sys.argv[1:]]
+    parser = argparse.ArgumentParser(prog="f1-webapp", add_help=False, allow_abbrev=False)
+    parser.add_argument("--provider", metavar="{lmstudio,openai}")
+    parser.add_argument("--no-llm", action="store_true")
+    args, compose_args = parser.parse_known_args()
+
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from scripts.cli.pickers import resolve_launch_provider
+    from scripts.cli.setup_run import load_cli_env
+    from src.f1_strat_manager.provider import ProviderError
+
+    # Compose loads its own .env. Forward only the provider decisions from this launcher.
+    env = os.environ.copy()
+    dotenv_path = repo_root / ".env"
+    if not args.no_llm and args.provider is None:
+        load_cli_env(dotenv_path, no_llm=False)
+    try:
+        provider = resolve_launch_provider(
+            args.provider,
+            no_llm=args.no_llm,
+            dotenv_path=dotenv_path,
+            no_llm_label="Browse data with inference disabled",
+        )
+    except ProviderError as error:
+        if args.provider is not None:
+            parser.error(f"{error} Use --provider openai, --provider lmstudio or --no-llm.")
+        print(f"{error} The web app will start with strategy inference disabled.", file=sys.stderr)
+    except (EOFError, KeyboardInterrupt):
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+    else:
+        # A blank, present value also disables the backend's chat-only alias.
+        env["F1_LLM_PROVIDER"] = provider or ""
+
+    cmd = ["docker", "compose", "up", *compose_args]
     print(f"$ {' '.join(shlex.quote(arg) for arg in cmd)}", file=sys.stderr)
     print(f"web app: {WEBAPP_URL}  ·  backend: {BACKEND_URL}", file=sys.stderr)
-    return subprocess.call(cmd, cwd=repo_root)
+    return subprocess.call(cmd, cwd=repo_root, env=env)
 
 
 if __name__ == "__main__":
