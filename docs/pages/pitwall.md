@@ -77,6 +77,12 @@ green for a driver's own best, amber for slower than his own. Under it, the
 **bests**: S1, S2, S3 and Lap ranked across the field with their percentage off
 the leader, and the theoretical lap those three sectors recombine into.
 
+Before each driver completes a lap, TYRE shows the observed compound initial
+without an age. A dash means the replay has no reliable name for that driver.
+Once a completed row arrives, the tower uses its repaired compound and age.
+Rewinding to the start removes the age again. The first replay of a race
+cached before v19 rebuilds its Arcade cache from FastF1.
+
 **Right: a tab strip over three panels**, because the column has 825 px of
 width to give and sharing it costs one of them too much: with the track ring
 still mounted, the pace grid's columns narrow enough that 1,101 of 1,140

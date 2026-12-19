@@ -28,6 +28,8 @@ export interface DriverState {
   rel_dist: number | null;
   speed: number;
   compound: number;
+  /** Current compound name, omitted by older producers. */
+  compound_name?: string | null;
   tyre_life: number;
   active: boolean;
   has_position: boolean;

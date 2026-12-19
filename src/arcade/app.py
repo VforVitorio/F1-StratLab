@@ -713,6 +713,7 @@ class F1ArcadeView(arcade.View):
                 "rel_dist": None if lap_fraction is None else round(lap_fraction, 4),
                 "speed": round(f.speed, 1),
                 "compound": f.tyre,
+                "compound_name": self._session.compound_name_at(code, f.t),
                 "tyre_life": round(f.tyre_life, 1),
                 "active": bool(f.active),
                 # False when this driver's telemetry never places the car, so a

@@ -1611,6 +1611,87 @@ check(
 
 await towerCtx.close();
 
+// --- Starting tyres follow each driver's first completed lap -----------------
+{
+  const firstLap = { lap: 1, laps_completed: 0, progress: 0.2, compound: 1 };
+  const grid = {
+    NOR: driver({ ...firstLap, compound_name: "SOFT" }),
+    PIA: driver({ ...firstLap, compound_name: "INTERMEDIATE" }),
+    VER: driver({ ...firstLap, compound_name: "SUPER_SOFT" }),
+    LEC: driver({ ...firstLap, compound_name: null }),
+    HAM: driver(firstLap),
+  };
+  const raceTick = (seq, lap, drivers, rewound = false) => {
+    const snapshot = tick(seq, { drivers, spans: {}, rewound });
+    snapshot.arcade.lap = lap;
+    snapshot.arcade.t = lap === 1 ? 10 : 90;
+    snapshot.playback.frame_index = lap === 1 ? 100 : 900;
+    return snapshot;
+  };
+  const starting = raceTick(1, 1, grid);
+  const crossed = raceTick(2, 2, {
+    ...grid,
+    NOR: { ...grid.NOR, lap: 2, laps_completed: 1, progress: 1.01 },
+  });
+  const rewound = raceTick(3, 1, { ...grid, NOR: { ...grid.NOR, compound_name: "WET" } }, true);
+  const bulk = towerBulk();
+  const nor = bulk.drivers.NOR;
+  bulk.drivers = {
+    NOR: {
+      ...nor,
+      laps_revealed: 1,
+      crossings: { 1: 85.744 },
+      laps: [{ ...nor.laps[0], lap: 1, t: 85.744 }],
+      best: { ...nor.best, lap: 1 },
+    },
+  };
+
+  const ctx = await browser.newContext({ viewport: CLIENT });
+  const page = await ctx.newPage();
+  watchPage(page, failures, "starting tyres");
+  await page.addInitScript((snapshot) => {
+    window.__tyreSnapshot = { tick: snapshot, bulk: null };
+    window.pywebview = {
+      api: {
+        get_tick: async (sinceSeq) => {
+          const current = window.__tyreSnapshot.tick;
+          return sinceSeq === current.seq ? null : current;
+        },
+        get_bulk: async (sinceRev) => {
+          const current = window.__tyreSnapshot.bulk;
+          return sinceRev === current?.rev ? null : current;
+        },
+        get_live_lap: async () => null,
+        get_connection: async () => ({ label: "Connected", colour: "#10b981" }),
+      },
+    };
+  }, starting);
+  await page.goto(url, { waitUntil: "domcontentloaded" });
+  const tyreCells = page.locator(".tower-row .col-tyre");
+  await tyreCells.first().waitFor({ timeout: 5000 });
+  const startingTyres = await tyreCells.allTextContents();
+  check(
+    JSON.stringify(startingTyres) === JSON.stringify(["S", "I", "—", "—", "—"]),
+    `starting tyres show known initials without age and dash for unknown, null or missing names (${startingTyres})`,
+  );
+
+  await page.evaluate((snapshot) => {
+    window.__tyreSnapshot = snapshot;
+  }, { tick: crossed, bulk });
+  await page.locator(".strip-lap").filter({ hasText: /^L 2\/57$/ }).waitFor({ timeout: 5000 });
+  await page.locator(".tower-row .col-last").filter({ hasText: /^1:25\.744$/ }).waitFor({ timeout: 5000 });
+  check((await tyreCells.nth(0).innerText()) === "M 12", "NOR's repaired completed tyre takes priority");
+  check((await tyreCells.nth(1).innerText()) === "I", "PIA still shows only the starting compound");
+
+  // Keep the old bulk visible until its next independent poll can replace it.
+  await page.evaluate((snapshot) => {
+    window.__tyreSnapshot.tick = snapshot;
+  }, rewound);
+  await page.locator(".strip-lap").filter({ hasText: /^L 1\/57$/ }).waitFor({ timeout: 5000 });
+  check((await tyreCells.nth(0).innerText()) === "W", "rewind shows the current compound without the stale age");
+  await ctx.close();
+}
+
 // --- The radio / RCM feed, in the column under the ring ----------------------
 
 /**

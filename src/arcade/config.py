@@ -254,7 +254,8 @@ ARCADE_CACHE_DIR: Final[Path] = get_data_root() / "cache" / "arcade"
 # loader already computed them at that width before boxing them; what changes is the shape of
 # the payload, so an older pickle cannot be read into it. Measured on Las Vegas 2025, the warm
 # read goes from 10.2 s to 0.13 s and the loaded race from 4,143 MB of resident memory to 260 MB.
-CACHE_VERSION: Final[str] = "v18"  # + the shared lap-boundary sample sorts stably (#1069)
+# v19: store the original compound by driver and lap interval for PITWALL (#986).
+CACHE_VERSION: Final[str] = "v19"
 
 # --- Multiprocessing pool -------------------------------------------------
 # Serial. The reason recorded here used to be a hang: Windows spawn plus pickling
