@@ -1,10 +1,10 @@
 /**
- * Where the pointer is on a chart's x axis, for the hover readouts (#999).
+ * Where the reader is inspecting a chart's x axis.
  *
  * One hook for all four ECharts surfaces on both windows. Every chart here is
  * read with a VERTICAL cut - six lanes at one distance, twenty cars at one lap,
  * a prediction against an actual at one lap - so the only quantity a readout
- * needs from the pointer is its position on the x axis, and the pixel to put a
+ * needs is the position on the x axis, and the pixel to put a
  * cursor at.
  *
  * **Why this is not an ECharts `tooltip` with an `axisPointer`.** That is the
@@ -26,29 +26,65 @@
  * as well be ours and land where each panel wants it.
  */
 
-import { useCallback, useState, type PointerEvent, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import type * as echarts from "echarts";
 
-/** The pointer, resolved onto one chart's x axis. */
+/** The current pointer or keyboard reading on one chart's x axis. */
 export interface ChartHover {
-  /** The x axis value under the pointer, in that axis's own units. */
+  /** The selected x axis value, in that axis's own units. */
   dataX: number;
   /** Where that sits on the host element, in px from its left edge. */
   pixelX: number;
   /**
    * The host's own width, so a readout can decide which side of the cursor to
-   * open on.
-   *
-   * Reported rather than measured again by each caller: it is already in the
-   * `getBoundingClientRect` this hook takes on every move, and a panel that
-   * measured it separately would be reading a different box on the tick a
-   * resize lands.
+   * open on when the position is measured or projected.
    */
   hostWidth: number;
+  /** Only keyboard readings should be announced. */
+  keyboard: boolean;
+}
+
+type Domain = readonly [number, number];
+
+interface ChartHoverOptions {
+  label: string;
+  unit: "lap" | "metre";
+  resetKey?: string | number;
+  /** A sampled span inside the pointer domain. Null disables keyboard inspection. */
+  keyboardDomain?: Domain | null;
+}
+
+type HoverState = ChartHover & { resetKey?: ChartHoverOptions["resetKey"] };
+
+type ChartHoverProps = Pick<
+  ComponentProps<"div">,
+  | "role"
+  | "tabIndex"
+  | "aria-label"
+  | "aria-description"
+  | "onKeyDown"
+  | "onBlur"
+  | "onPointerMove"
+  | "onPointerLeave"
+>;
+
+function keyboardPosition(instance: echarts.ECharts, dataX: number) {
+  const pixelX = instance.convertToPixel({ xAxisIndex: 0 }, dataX);
+  return typeof pixelX === "number" && Number.isFinite(pixelX)
+    ? { pixelX, hostWidth: instance.getWidth() }
+    : null;
 }
 
 /**
- * Track the pointer over a chart and report its x axis position.
+ * Inspect a chart's x axis using the pointer or keyboard.
  *
  * `domain` is the axis's locked `[min, max]`, and it is what keeps the readout
  * out of the axis gutter: `convertFromPixel` answers happily for a pixel
@@ -70,13 +106,84 @@ export interface ChartHover {
  */
 export function useChartHover(
   chart: RefObject<echarts.ECharts | null>,
-  domain: readonly [number, number] | null,
-  gridIndex = 0,
-): [ChartHover | null, {
-  onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
-  onPointerLeave: () => void;
-}] {
-  const [hover, setHover] = useState<ChartHover | null>(null);
+  domain: Domain | null,
+  { label, unit, resetKey, keyboardDomain = domain }: ChartHoverOptions,
+): [ChartHover | null, ChartHoverProps] {
+  const [hover, setHover] = useState<HoverState | null>(null);
+  const keyboardEnabled =
+    keyboardDomain !== null &&
+    Number.isFinite(keyboardDomain[0]) &&
+    Number.isFinite(keyboardDomain[1]) &&
+    keyboardDomain[0] <= keyboardDomain[1];
+  const invalid = hover?.keyboard && (
+    !keyboardEnabled || hover.resetKey !== resetKey ||
+    hover.dataX < keyboardDomain[0] || hover.dataX > keyboardDomain[1]
+  );
+  if (invalid) setHover(null);
+  const keyboardX = hover?.keyboard && !invalid ? hover.dataX : null;
+
+  useEffect(() => {
+    const instance = chart.current;
+    if (!instance || keyboardX === null) return;
+
+    // useEChart pushes options and handles resizing outside the React render.
+    // Reproject once each chart redraw has applied its current axis and size.
+    const updatePosition = () => {
+      const position = keyboardPosition(instance, keyboardX);
+      if (!position) return;
+      setHover((current) => {
+        if (!current?.keyboard || current.dataX !== keyboardX || current.resetKey !== resetKey) {
+          return current;
+        }
+        if (current.pixelX === position.pixelX && current.hostWidth === position.hostWidth) {
+          return current;
+        }
+        return { ...current, ...position };
+      });
+    };
+    instance.on("rendered", updatePosition);
+    updatePosition();
+    return () => {
+      instance.off("rendered", updatePosition);
+    };
+  }, [chart, keyboardX, resetKey]);
+
+  const clearKeyboard = () => setHover((current) => current?.keyboard ? null : current);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "Escape" && keyboardX !== null) {
+      event.preventDefault();
+      clearKeyboard();
+      return;
+    }
+    const instance = chart.current;
+    if (!instance || !keyboardEnabled) return;
+
+    const [min, max] = keyboardDomain;
+    const step = unit === "metre" && event.shiftKey ? 100 : 1;
+    let dataX: number;
+    switch (event.key) {
+      case "Home":
+        dataX = min;
+        break;
+      case "End":
+        dataX = max;
+        break;
+      case "ArrowLeft":
+        dataX = keyboardX === null ? max : Math.max(min, keyboardX - step);
+        break;
+      case "ArrowRight":
+        dataX = keyboardX === null ? min : Math.min(max, keyboardX + step);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    if (dataX === keyboardX) return;
+    const position = keyboardPosition(instance, dataX);
+    if (position) setHover({ ...position, dataX, keyboard: true, resetKey });
+  };
 
   const onPointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -87,7 +194,7 @@ export function useChartHover(
       }
       const box = event.currentTarget.getBoundingClientRect();
       const pixelX = event.clientX - box.left;
-      const converted = instance.convertFromPixel({ gridIndex }, [
+      const converted = instance.convertFromPixel({ gridIndex: 0 }, [
         pixelX,
         event.clientY - box.top,
       ]);
@@ -96,16 +203,34 @@ export function useChartHover(
         setHover(null);
         return;
       }
-      setHover({ dataX, pixelX, hostWidth: box.width });
+      setHover({ dataX, pixelX, hostWidth: box.width, keyboard: false });
     },
     // `domain` is a tuple rebuilt per render by most callers, so it is spread
     // into the dependency list by value. Depending on the array identity would
     // rebuild the handler on every tick.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [chart, gridIndex, domain?.[0], domain?.[1]],
+    [chart, domain?.[0], domain?.[1]],
   );
 
-  const onPointerLeave = useCallback(() => setHover(null), []);
+  const onPointerLeave = useCallback(() => {
+    setHover((current) => current?.keyboard ? current : null);
+  }, []);
 
-  return [hover, { onPointerMove, onPointerLeave }];
+  const stepInstructions = unit === "metre" ? "1 metre, or 100 metres with Shift" : "1 lap";
+  return [
+    invalid ? null : hover,
+    {
+      // Scope screen-reader application mode to the plot's arrow interaction.
+      role: "application",
+      tabIndex: keyboardEnabled ? 0 : -1,
+      "aria-label": label,
+      "aria-description": keyboardEnabled
+        ? `Use Left and Right to move ${stepInstructions}. Home and End go to the first and last readings. Escape clears the reading.`
+        : undefined,
+      onKeyDown,
+      onBlur: clearKeyboard,
+      onPointerMove,
+      onPointerLeave,
+    },
+  ];
 }

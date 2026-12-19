@@ -22,7 +22,7 @@ import { useChartHover } from "../../lib/chartHover";
 import { ChartReadout, at } from "./ChartReadout";
 import { CHART_BASE, lapAxis, secondsAxis } from "./useEChart";
 
-export function TireChart({ series }: { series: TireSeries }) {
+export function TireChart({ series, resetKey }: { series: TireSeries; resetKey: string }) {
   const option = useMemo<EChartsOption>(() => {
     const stints = series.stints.map((stint) => ({
       type: "line" as const,
@@ -107,47 +107,42 @@ export function TireChart({ series }: { series: TireSeries }) {
   }, [series]);
 
   const [ref, instance] = useEChart(option);
-  const [hover, hoverProps] = useChartHover(instance, series.x_range);
-  const lap = hover === null ? null : Math.round(hover.dataX);
   const cliff = series.cliff;
+  const cliffRange = cliff && cliff.lo !== null && cliff.hi !== null
+    ? `L${Math.round(cliff.lo)}-${Math.round(cliff.hi)}`
+    : null;
+  const hasData = series.stints.some((stint) => stint.points.length > 0)
+    || series.trend.length > 0
+    || cliffRange !== null;
+  const [hover, hoverProps] = useChartHover(instance, series.x_range, {
+    label: "Tyre prediction",
+    unit: "lap",
+    resetKey,
+    keyboardDomain: hasData
+      ? [Math.ceil(series.x_range[0]), Math.floor(series.x_range[1])]
+      : null,
+  });
+  const lap = hover === null ? null : Math.round(hover.dataX);
 
   return (
     <div className="chart-hover">
       <div className="chart" ref={ref} {...hoverProps} />
-      {hover !== null && lap !== null ? (
-        <>
-          <div className="chart-hover-cursor" style={{ left: hover.pixelX }} />
-          <ChartReadout
-            hover={hover}
-            lap={lap}
-            rows={[
-              // The observed value comes from whichever STINT covers this lap.
-              // One series per stint is the chart's own shape - the break IS the
-              // compound change - so the lookup asks every stint and takes the
-              // one that has the lap, rather than assuming a single line.
-              {
-                label: "observed",
-                value: stintValue(series.stints, lap),
-                colour: series.stints.find((s) => at(s.points, lap) !== null)?.colour ?? "",
-              },
-              { label: "trend", value: at(series.trend, lap), colour: series.trend_colour },
-              {
-                label: "cliff",
-                // The band is a lap RANGE, not a value at this lap, so it prints
-                // whole and identically wherever the pointer is. Suppressed with
-                // its own bounds, which the host already nulls outside the sane
-                // horizon because the TCN emits tens of thousands of laps early
-                // in a stint.
-                value:
-                  cliff && cliff.lo !== null && cliff.hi !== null
-                    ? `L${Math.round(cliff.lo)}-${Math.round(cliff.hi)}`
-                    : null,
-                colour: series.cliff_colour,
-              },
-            ]}
-          />
-        </>
+      {hover !== null ? (
+        <div className="chart-hover-cursor" style={{ left: hover.pixelX }} />
       ) : null}
+      <ChartReadout
+        hover={hover}
+        lap={lap}
+        rows={lap === null ? [] : [
+          {
+            label: "observed",
+            value: stintValue(series.stints, lap),
+            colour: series.stints.find((s) => at(s.points, lap) !== null)?.colour ?? "",
+          },
+          { label: "trend", value: at(series.trend, lap), colour: series.trend_colour },
+          { label: "cliff", value: cliffRange, colour: series.cliff_colour },
+        ]}
+      />
     </div>
   );
 }

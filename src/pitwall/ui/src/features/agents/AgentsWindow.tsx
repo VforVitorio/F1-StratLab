@@ -223,6 +223,7 @@ function Console({
 export function AgentsWindow() {
   const { view } = useAgentsView();
   const shown = view ?? IDLE_VIEW;
+  const chartKey = `${shown.header.session}/${shown.header.driver}`;
   /**
    * Polled separately, and ONLY while there is no view (#1004).
    *
@@ -313,13 +314,13 @@ export function AgentsWindow() {
             slot="pace"
             title="Pace"
             card={shown.cards.pace ?? IDLE_CARD}
-            chart={<PaceChart series={shown.charts.pace} />}
+            chart={<PaceChart resetKey={chartKey} series={shown.charts.pace} />}
           />
           <Console
             slot="tire"
             title="Tire"
             card={shown.cards.tire ?? IDLE_CARD}
-            chart={<TireChart series={shown.charts.tire} />}
+            chart={<TireChart resetKey={chartKey} series={shown.charts.tire} />}
           />
           <div className="agents-side">
             <Console slot="situation" title="Situation" card={shown.cards.situation ?? IDLE_CARD} />

@@ -27,6 +27,8 @@ import type { Discontinuity } from "../../lib/frameClock";
 import { TraceAccumulator, deltaSeries, type SortedTrace } from "./traceBuffer";
 
 export interface TraceFrame {
+  /** Stable until the accumulator discards its samples, including mid-lap seeks. */
+  resetSeq: number;
   main: SortedTrace;
   rival: SortedTrace;
   delta: ReturnType<typeof deltaSeries>;
@@ -58,6 +60,7 @@ export function useTraceFrame(
   rivalCode: string | null,
 ): TraceFrame | null {
   const accumulator = useRef(new TraceAccumulator());
+  const resetSeq = useRef(0);
 
   // Keyed on the sequence AND the pinned code. The sequence folds each tick in
   // once even though StrictMode runs this factory twice (`ingest` is idempotent
@@ -77,6 +80,7 @@ export function useTraceFrame(
     // The state block rides along so a car that has STOPPED stops being stored:
     // the producer republishes its last frame every tick with an advancing `t`,
     // and nothing else here would ever clear it (#1066).
+    if (evict) resetSeq.current = tick.seq;
     accumulator.current.ingest(telemetry.drivers, evict, drivers);
     const main = accumulator.current.trace(driver_main);
     // Null in single-driver mode, which is a real state and not padding: the
@@ -84,6 +88,7 @@ export function useTraceFrame(
     // placeholder for it.
     const rival = accumulator.current.trace(rivalCode);
     return {
+      resetSeq: resetSeq.current,
       main,
       rival,
       delta: deltaSeries(main, rival),

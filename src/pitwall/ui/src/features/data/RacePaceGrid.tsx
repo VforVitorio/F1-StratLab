@@ -35,9 +35,17 @@
  * hides them globally.
  */
 
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 
-import { racePaceGrid } from "../../lib/racePace";
+import { racePaceGrid, type PaceCell } from "../../lib/racePace";
 import type { Bulk } from "../../lib/bridge";
 
 /**
@@ -100,6 +108,42 @@ function pinTarget(box: HTMLElement, revealedTo: number): number {
   return Math.max(0, Math.min(target, box.scrollHeight - box.clientHeight));
 }
 
+const PACE_ARROWS = new Map([
+  ["ArrowUp", [-1, 0]],
+  ["ArrowDown", [1, 0]],
+  ["ArrowLeft", [0, -1]],
+  ["ArrowRight", [0, 1]],
+]);
+
+/** Use the actual sticky header so keyboard scrolling cannot hide its target. */
+function paceViewport(box: HTMLElement, table: HTMLTableElement) {
+  const top = box.getBoundingClientRect().top + box.clientTop;
+  const header = table.tHead?.rows[0]?.cells[0];
+  const headerBottom = header?.getBoundingClientRect().bottom ?? top;
+  return { top: Math.max(top, headerBottom), bottom: top + box.clientHeight };
+}
+
+/** A shorter driver history also detects rewinds that leave the leader's lap unchanged. */
+function paceDataReset(previous: Bulk | null, current: Bulk | null): boolean {
+  if (!previous || !current) return previous !== current;
+  const raceChanged = previous.race.year !== current.race.year ||
+    previous.race.location !== current.race.location;
+  if (raceChanged) return true;
+  if (current.rev < previous.rev || current.available !== previous.available) return true;
+  return Object.entries(previous.drivers).some(
+    ([driver, { laps }]) => laps.length > (current.drivers[driver]?.laps.length ?? 0),
+  );
+}
+
+/** Expand the short cell labels where they carry a status instead of a time. */
+function paceCellLabel(lap: number, driver: string, value: PaceCell): string {
+  let reading = value.text || "No lap time";
+  if (value.tone === "pit") reading = "In pit";
+  if (value.tone === "out") reading = "Pit exit";
+  if (value.tone === "deleted") reading = `${value.text}, deleted`;
+  return `Lap ${lap}, ${driver}, ${reading}`;
+}
+
 export function RacePaceGrid({
   bulk,
   order,
@@ -113,10 +157,39 @@ export function RacePaceGrid({
   const [edges, setEdges] = useState({ above: false, below: false });
   /** False while the reader has scrolled away from the newest revealed lap. */
   const following = useRef(true);
-  /** The reveal the pin is currently tracking, so `measure` can compute its target. */
-  const revealedTo = useRef(0);
+  const keyboardScroll = useRef<number | null>(null);
   const [coarse, setCoarse] = useState(false);
   const grid = racePaceGrid(bulk, order, coarse);
+  const canInspect = grid.laps.length > 0 && grid.columns.length > 0;
+  const instructionsId = useId();
+  const [pointerCell, setPointerCell] = useState<{ row: number; column: number } | null>(null);
+  const [keyboard, setKeyboard] = useState<{
+    lap: number;
+    driver: string;
+    announcement: string;
+  } | null>(null);
+  const keyboardRow = keyboard ? grid.laps.indexOf(keyboard.lap) : -1;
+  const keyboardColumn = keyboard ? grid.columns.indexOf(keyboard.driver) : -1;
+  const keyboardValue = grid.rows[keyboardRow]?.[keyboardColumn];
+  const keyboardActive = keyboardValue !== undefined;
+  const keyboardLabel = keyboard && keyboardValue
+    ? paceCellLabel(keyboard.lap, keyboard.driver, keyboardValue)
+    : undefined;
+  const cell = keyboardActive
+    ? { row: keyboardRow + 1, column: keyboardColumn + 1 }
+    : pointerCell;
+
+  const previousBulk = useRef(bulk);
+  const invalidSelection = keyboard !== null && !keyboardActive;
+  useEffect(() => {
+    const previous = previousBulk.current;
+    previousBulk.current = bulk;
+    if (invalidSelection || (previous !== bulk && paceDataReset(previous, bulk))) {
+      setKeyboard(null);
+      setPointerCell(null);
+    }
+  }, [bulk, invalidSelection]);
+
   // A ref, not a dependency: `fit` must not be rebuilt on every reveal, and the
   // value it needs is whatever the grid last knew. Independent of `coarse`, which
   // is what keeps the decision from oscillating.
@@ -155,13 +228,6 @@ export function RacePaceGrid({
       below:
         overflows && box.scrollTop < box.scrollHeight - box.clientHeight - 1,
     });
-    // **And whether the reader has taken the wheel.** The pin below re-fires on every
-    // reveal, about every four and a half seconds, so without this a scroll to look at
-    // lap 5 is undone before it can be read - which would make the thing Victor asked
-    // for useless. Standard follow-tail break: leave the tail when the reader moves away
-    // from it, rejoin when they come back.
-    following.current =
-      Math.abs(box.scrollTop - pinTarget(box, revealedTo.current)) <= 4;
     const rows = [...box.querySelectorAll<HTMLElement>("tbody tr")];
     if (rows.length === 0) return setVisible(null);
     const top = box.scrollTop;
@@ -250,12 +316,11 @@ export function RacePaceGrid({
     //
     // **And it yields to the reader.** `following` is false while they are somewhere else
     // in the race; the reveal then leaves the scroll alone and only re-measures.
-    revealedTo.current = grid.revealedTo;
-    if (following.current) box.scrollTop = pinTarget(box, grid.revealedTo);
+    if (following.current && !keyboardActive)
+      box.scrollTop = pinTarget(box, grid.revealedTo);
     measure();
-  }, [grid.revealedTo, grid.laps.length, measure]);
+  }, [grid.revealedTo, grid.laps.length, keyboardActive, measure]);
 
-  const [cell, setCell] = useState<{ row: number; column: number } | null>(null);
   /**
    * Which body cell the pointer is in, from the event's own target.
    *
@@ -269,18 +334,74 @@ export function RacePaceGrid({
     const target = (event.target as HTMLElement).closest("td, th");
     const row = target?.parentElement as HTMLTableRowElement | undefined;
     if (!target || !row || row.parentElement?.tagName !== "TBODY") {
-      setCell(null);
+      setPointerCell(null);
       return;
     }
     const next = { row: row.rowIndex, column: (target as HTMLTableCellElement).cellIndex };
     // Only when it actually moved. `mouseover` already fires per element rather
     // than per pixel, and this drops the re-render for the bubbled events a
     // single cell can produce.
-    setCell((held) =>
+    setPointerCell((held) =>
       held && held.row === next.row && held.column === next.column ? held : next,
     );
   }, []);
-  const clearCell = useCallback(() => setCell(null), []);
+  const clearPointer = useCallback(() => setPointerCell(null), []);
+  const clearKeyboard = () => setKeyboard(null);
+  const rememberViewport = (box: HTMLElement) => {
+    following.current = Math.abs(box.scrollTop - pinTarget(box, grid.revealedTo)) <= 4;
+  };
+  const resumePointer = (event: MouseEvent<HTMLTableElement>) => {
+    // Keep the row under the pointer instead of jumping back to the live lap.
+    if (scroller.current) rememberViewport(scroller.current);
+    clearKeyboard();
+    onCellOver(event);
+  };
+
+  const onGridKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === "Escape" && keyboard) {
+      event.preventDefault();
+      clearKeyboard();
+      return;
+    }
+    const move = PACE_ARROWS.get(event.key);
+    const home = event.key === "Home";
+    const end = event.key === "End";
+    if (!move && !home && !end) return;
+
+    const box = event.currentTarget;
+    const table = box.querySelector<HTMLTableElement>(".pace-table");
+    if (!table || !canInspect) return;
+    const rows = table.tBodies[0].rows;
+    const viewport = paceViewport(box, table);
+    let row = keyboardRow;
+    let column = keyboardActive ? keyboardColumn : 0;
+    if (home) row = 0;
+    else if (end) row = grid.laps.length - 1;
+    else if (move && keyboardActive) {
+      row = Math.max(0, Math.min(row + move[0], grid.laps.length - 1));
+      column = Math.max(0, Math.min(column + move[1], grid.columns.length - 1));
+    } else {
+      const firstVisible = Array.from(rows).findIndex(
+        (candidate) => candidate.getBoundingClientRect().top >= viewport.top,
+      );
+      row = Math.max(0, firstVisible);
+    }
+
+    event.preventDefault();
+    const lap = grid.laps[row];
+    const driver = grid.columns[column];
+    const announcement = paceCellLabel(lap, driver, grid.rows[row][column]);
+    setKeyboard({ lap, driver, announcement });
+    clearPointer();
+
+    // Scroll only this box and only in response to a navigation key.
+    const bounds = rows[row].getBoundingClientRect();
+    const before = box.scrollTop;
+    if (bounds.top < viewport.top) box.scrollTop += bounds.top - viewport.top;
+    else if (bounds.bottom > viewport.bottom) box.scrollTop += bounds.bottom - viewport.bottom;
+    if (box.scrollTop !== before) keyboardScroll.current = box.scrollTop;
+  };
 
   const total = bulk?.race.total_laps ?? grid.laps.length;
   const [first, last] = visible ?? [
@@ -315,34 +436,51 @@ export function RacePaceGrid({
       <div
         className={`pace-scroll${edges.above ? " has-above" : ""}${edges.below ? " has-below" : ""}`}
         ref={scroller}
-        onScroll={measure}
-        // Keyboard-reachable, because with the scrollbar hidden this is the only way a
-        // keyboard user reaches the rest of the race at all.
+        onScroll={({ currentTarget: box }) => {
+          // Keyboard inspection temporarily moves the viewport without unpinning live laps.
+          if (box.scrollTop !== keyboardScroll.current) rememberViewport(box);
+          keyboardScroll.current = null;
+          measure();
+        }}
+        onKeyDown={onGridKey}
+        onBlur={clearKeyboard}
         tabIndex={0}
         role="region"
         aria-label="Race pace by lap, scrollable"
+        aria-describedby={canInspect ? instructionsId : undefined}
       >
+        <span id={instructionsId} className="sr-only">
+          Use arrow keys to inspect cells, Home and End to jump to the first or last lap,
+          and Escape to clear the selection.
+        </span>
+        <span className="sr-only" aria-live="polite" aria-atomic="true">
+          {keyboardActive ? keyboard?.announcement : null}
+        </span>
         {/* **The grid's readout is a cross, not a box, because its axes are
             already labelled.** The lap is in the row's own `th` and the driver
             in the head; what a reader loses over 21 columns is which row and
             column a cell belongs to, so lighting those two answers it, and a
             floating box would only repeat what is already on screen.
 
-            ONE delegated listener on the table, not a handler per cell: there
-            are 1,140 of them. `mouseover` fires when the pointer crosses into a
-            new element rather than on every move, and `onCellOver` drops the write
-            when the cell has not changed, so this is a state update per cell
-            entered - human-paced - and never one per mousemove. */}
-        <table className="pace-table" onMouseOver={onCellOver} onMouseLeave={clearCell}>
+            Delegate pointer movement to the table and deduplicate by cell. */}
+        <table
+          className="pace-table"
+          onPointerMove={keyboardActive ? resumePointer : onCellOver}
+          onMouseLeave={clearPointer}
+        >
           <thead>
             <tr>
-              <th className="pace-lapcol" />
+              <th scope="col" aria-label="Lap" className="pace-lapcol" />
               {grid.columns.map((code, column) => (
                 // `column + 1` throughout: the lap header is cell 0, so a driver
                 // column's DOM index is one past its index in `grid.columns`.
                 // That off-by-one is the natural mutant here, which is why the
                 // guard hovers a cell that is not in the first column.
-                <th key={code} className={cell?.column === column + 1 ? "is-cross" : undefined}>
+                <th
+                  key={code}
+                  scope="col"
+                  className={cell?.column === column + 1 ? "is-cross" : undefined}
+                >
                   {code}
                 </th>
               ))}
@@ -380,6 +518,7 @@ export function RacePaceGrid({
                  * confused. The label rides in the title for the reader who
                  * wonders which neutralisation it was. */}
                 <th
+                  scope="row"
                   className={
                     `pace-lapcol${grid.neutralised[index] ? " is-neutralised" : ""}` +
                     // The lap number lights for the hovered ROW. `rowIndex` counts
@@ -394,6 +533,9 @@ export function RacePaceGrid({
                 {row.map((value, column) => (
                   <td
                     key={grid.columns[column]}
+                    aria-label={
+                      keyboardRow === index && keyboardColumn === column ? keyboardLabel : undefined
+                    }
                     className={
                       `is-${value.tone}` +
                       (cell?.row === index + 1 && cell?.column === column + 1

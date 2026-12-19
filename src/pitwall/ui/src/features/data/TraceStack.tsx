@@ -270,6 +270,8 @@ export interface TraceStackProps {
   rivalColour: string;
   /** Where the car is on the lap right now, in metres. Null before the first tick. */
   cursorX: number | null;
+  /** Changes with the session, drivers, buffered laps or a rewind. */
+  resetKey?: string | number;
   /** Replaces the whole stack when set - a dead feed with nothing accumulated. */
   placeholder?: string | null;
 }
@@ -347,6 +349,7 @@ export function TraceStack(props: TraceStackProps) {
     rivalCode,
     rivalColour,
     cursorX,
+    resetKey,
     placeholder = null,
   } = props;
   const [box, attachHost] = useMeasuredHeight();
@@ -487,10 +490,54 @@ export function TraceStack(props: TraceStackProps) {
   }, [box, main, rival, delta, xMax, rivalCode, rivalColour]);
 
   const [chart, instance] = useEChart(box > 0 && !placeholder ? option : null);
-  // Grid 0's x axis, which every lane shares. The domain is the locked circuit
-  // length, so a pointer in the axis gutter converts out of range and the
-  // readout and its cursor disappear together.
-  const [hover, hoverProps] = useChartHover(instance, xMax > 0 ? [0, xMax] : null);
+  // The pointer can cross the whole circuit. Keyboard endpoints follow the
+  // samples on the visible traces, which may cover only part of the circuit.
+  const rivalXs = rivalCode === null ? [] : rival.xs;
+  const firstSample = Math.min(main.xs[0] ?? Infinity, rivalXs[0] ?? Infinity);
+  const lastSample = Math.max(main.xs.at(-1) ?? -Infinity, rivalXs.at(-1) ?? -Infinity);
+  const [hover, hoverProps] = useChartHover(instance, xMax > 0 ? [0, xMax] : null, {
+    label: "Telemetry traces",
+    unit: "metre",
+    resetKey,
+    keyboardDomain: box > 0 && !placeholder && xMax > 0 && firstSample <= lastSample
+      ? [Math.max(0, firstSample), Math.min(Math.floor(xMax), lastSample)]
+      : null,
+  });
+  const readouts = LANES.map((lane) => {
+    const ownValue = hover === null
+      ? latest(lane, main, delta)
+      : valueAt(lane, main, delta, hover.dataX);
+    const rivalValue = hover !== null && rivalCode !== null && lane.key !== "delta"
+      ? valueAt(lane, rival, delta, hover.dataX)
+      : null;
+    return {
+      own: ownValue === null ? null : lane.readout(ownValue),
+      rival: rivalValue === null ? null : lane.readout(rivalValue),
+    };
+  });
+  const keyboardX = hover?.keyboard ? hover.dataX : null;
+  const [announcement, setAnnouncement] = useState<{ distance: number | null; text: string }>({
+    distance: null,
+    text: "",
+  });
+  // Values may update at a fixed distance as telemetry arrives. Announce the
+  // reading on navigation and keep the live region quiet between keystrokes.
+  if (announcement.distance !== keyboardX) {
+    const readings = keyboardX === null ? [] : LANES.flatMap((lane, index) => {
+      const { own, rival } = readouts[index];
+      const name = lane.key === "delta" ? "Delta time" : lane.label;
+      return [
+        own === null ? null : `${name} ${own} ${lane.unit}`.trim(),
+        rival === null ? null : `${rivalCode} ${name} ${rival} ${lane.unit}`.trim(),
+      ].filter((reading) => reading !== null);
+    });
+    setAnnouncement({
+      distance: keyboardX,
+      text: keyboardX === null
+        ? ""
+        : `${keyboardX} metres. ${readings.length ? readings.join(", ") : "No telemetry"}.`,
+    });
+  }
   const boxes = laneLayout(box);
   const stackBottom = boxes.length
     ? boxes[boxes.length - 1].top + boxes[boxes.length - 1].height
@@ -554,37 +601,12 @@ export function TraceStack(props: TraceStackProps) {
                   cursor being on screen is what says which of the two is
                   showing. */}
               <span className="trace-lane-value">
-                {hover === null ? (
-                  (() => {
-                    const value = latest(LANES[index], main, delta);
-                    return value === null ? "—" : LANES[index].readout(value);
-                  })()
-                ) : (
-                  <>
-                    {(() => {
-                      const value = valueAt(LANES[index], main, delta, hover.dataX);
-                      return value === null ? "—" : LANES[index].readout(value);
-                    })()}
-                    {/* The rival's own value at the SAME distance, which is the
-                        comparison the panel exists for, and in the rival's team
-                        colour so it cannot be confused with our car's.
-
-                        An em dash where the rival has not reached this distance
-                        - the ordinary state since #1066 let the tower pin any
-                        car, measured at 25.8 % of car-ticks - because
-                        `lerpSorted` and `stepSorted` both answer null outside
-                        their span rather than clamping to an edge value. The
-                        delta lane is skipped: it IS the comparison already. */}
-                    {rivalCode !== null && LANES[index].key !== "delta" ? (
-                      <span className="trace-lane-rival" style={{ color: rivalColour }}>
-                        {(() => {
-                          const value = valueAt(LANES[index], rival, delta, hover.dataX);
-                          return value === null ? "—" : LANES[index].readout(value);
-                        })()}
-                      </span>
-                    ) : null}
-                  </>
-                )}
+                {readouts[index].own ?? "—"}
+                {hover !== null && rivalCode !== null && LANES[index].key !== "delta" ? (
+                  <span className="trace-lane-rival" style={{ color: rivalColour }}>
+                    {readouts[index].rival ?? "—"}
+                  </span>
+                ) : null}
               </span>
             </div>
           ))}
@@ -651,6 +673,9 @@ export function TraceStack(props: TraceStackProps) {
           )}
         </>
       )}
+      <span className="sr-only" aria-live="polite" aria-atomic="true">
+        {announcement.text}
+      </span>
     </div>
   );
 }
