@@ -5981,6 +5981,15 @@ check(
     "keyboard RACE PACE: Escape clears the cross and keeps focus",
   );
   await key("Home");
+  const inspected = hoverPage.locator(".pace-table tbody tr").nth(6).locator("td").nth(3);
+  await inspected.hover();
+  await hoverPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  check(
+    await inspected.evaluate(cell => cell.matches(":hover.is-crosshair")),
+    "keyboard RACE PACE: switching to the mouse keeps the highlighted cell under the pointer",
+  );
+  await hoverPage.mouse.move(2, 2);
+  await key("Home");
   await key("Tab");
   check(
     !(await paceGrid.evaluate((host) => host === document.activeElement)) &&

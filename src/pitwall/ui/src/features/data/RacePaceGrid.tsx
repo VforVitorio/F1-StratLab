@@ -347,8 +347,12 @@ export function RacePaceGrid({
   }, []);
   const clearPointer = useCallback(() => setPointerCell(null), []);
   const clearKeyboard = () => setKeyboard(null);
+  const rememberViewport = (box: HTMLElement) => {
+    following.current = Math.abs(box.scrollTop - pinTarget(box, grid.revealedTo)) <= 4;
+  };
   const resumePointer = (event: MouseEvent<HTMLTableElement>) => {
-    // Scrolling can change the hovered cell while the pointer is stationary.
+    // Keep the row under the pointer instead of jumping back to the live lap.
+    if (scroller.current) rememberViewport(scroller.current);
     clearKeyboard();
     onCellOver(event);
   };
@@ -434,9 +438,7 @@ export function RacePaceGrid({
         ref={scroller}
         onScroll={({ currentTarget: box }) => {
           // Keyboard inspection temporarily moves the viewport without unpinning live laps.
-          if (box.scrollTop !== keyboardScroll.current) {
-            following.current = Math.abs(box.scrollTop - pinTarget(box, grid.revealedTo)) <= 4;
-          }
+          if (box.scrollTop !== keyboardScroll.current) rememberViewport(box);
           keyboardScroll.current = null;
           measure();
         }}
