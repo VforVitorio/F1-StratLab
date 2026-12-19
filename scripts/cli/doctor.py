@@ -21,6 +21,8 @@ _REQUIRED_DISTRIBUTIONS = (
     "numpy",
     "pandas",
     "pyarrow",
+    "pydantic",
+    "langchain-core",
     "scikit-learn",
     "xgboost-cpu" if sys.platform == "linux" else "xgboost",
     "lightgbm",
@@ -33,11 +35,13 @@ _REQUIRED_DISTRIBUTIONS = (
     "soundfile",
 )
 
-# The setup sentinels alone do not cover the files opened by Pace and Radio.
+# The setup sentinels alone do not cover every file used during inference.
 _REQUIRED_ASSETS = (
     *(f"models/{name}" for name in _CRITICAL_MODEL_FILES),
     "processed/laps_featured_2025.parquet",
     "processed/circuit_clustering/circuit_clusters_k4_2025.parquet",
+    "processed/circuit_clustering/circuit_clusters_k4.parquet",
+    "processed/sc_labeled/sc_labeled_2023_2025.parquet",
     "models/lap_time/xgb_laptime_delta_final.json",
     "models/lap_time/xgb_laptime_delta_feature_names.json",
     "models/nlp/bert_sentiment_v1/best_roberta_sentiment_model.pt",
@@ -48,6 +52,8 @@ _REQUIRED_ASSETS = (
 _LM_STUDIO_PORT = 1234
 _LM_STUDIO_TIMEOUT = 0.5
 _CUDA_TIMEOUT = 10
+_MIN_SETUP_FREE_GIB = 15
+_GIB = 1024**3
 
 
 def _check_python() -> bool:
@@ -127,10 +133,18 @@ def _check_space(root: Path) -> None:
     try:
         volume_path = next(path for path in (root, *root.parents) if path.is_dir())
         free = shutil.disk_usage(volume_path).free
+        empty = not root.exists() or (root.is_dir() and not any(root.iterdir()))
     except (OSError, StopIteration):
         print("[WARN] Disk space unavailable. Check the drive for F1_STRAT_DATA_ROOT.")
         return
-    print(f"[OK] Disk space - {free / 1024**3:.1f} GiB free on the data volume")
+    free_space = f"{free / _GIB:.1f} GiB free on the data volume"
+    if empty and free < _MIN_SETUP_FREE_GIB * _GIB:
+        print(
+            f"[WARN] Disk space - {free_space}. "
+            f"Free at least {_MIN_SETUP_FREE_GIB} GiB before first-run setup."
+        )
+        return
+    print(f"[OK] Disk space - {free_space}")
 
 
 def _nonempty_file(path: Path) -> bool:
@@ -150,7 +164,10 @@ def _has_supported_race(raw: Path) -> bool:
             metadata = json.loads((race / "metadata.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(metadata, dict) and metadata.get("year") in (2025, "2025"):
+        if not isinstance(metadata, dict):
+            continue
+        year = metadata.get("year")
+        if (type(year) is int and year == 2025) or year == "2025":
             return True
     return False
 
@@ -173,19 +190,23 @@ def _check_data(env: dict[str, str]) -> bool:
     for name in missing:
         print(f"  {name}")
     print(
-        "  Restore these files in F1_STRAT_DATA_ROOT, or run the first-run setup with "
-        "f1-strat and downloads enabled."
+        "  Restore these files in F1_STRAT_DATA_ROOT. To fetch them with downloads enabled, "
+        "run python -m scripts.download_data in the CLI's Python environment."
     )
     return False
 
 
-def _check_compute(repair: str) -> bool:
+def _check_compute(env: dict[str, str], repair: str) -> bool:
     if not _installed("torch"):
         print("[WARN] Compute - install PyTorch to check CPU/CUDA.")
         return True  # Already reported as a required dependency.
+    probe_env = dict(os.environ)
+    if "CUDA_VISIBLE_DEVICES" in env:
+        probe_env["CUDA_VISIBLE_DEVICES"] = env["CUDA_VISIBLE_DEVICES"]
     try:
         probe = subprocess.run(
             [sys.executable, "-IB", "-c", "import torch; print(int(torch.cuda.is_available()))"],
+            env=probe_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=_CUDA_TIMEOUT,
@@ -204,24 +225,26 @@ def _check_compute(repair: str) -> bool:
 
 def _check_lm_studio(host: str) -> None:
     """Check TCP reachability using only numeric loopback addresses."""
+    hosts = ("127.0.0.1", "::1") if host.lower() == "localhost" else (host.strip("[]"),)
     try:
-        address = ipaddress.ip_address("127.0.0.1" if host.lower() == "localhost" else host)
+        addresses = [ipaddress.ip_address(value) for value in hosts]
     except ValueError:
-        print("[WARN] LM Studio - probe skipped. Use a loopback LM_STUDIO_HOST for a local check.")
-        return
-    if not address.is_loopback or "%" in host:
+        addresses = []
+    if not addresses or "%" in host or not all(address.is_loopback for address in addresses):
         print("[WARN] LM Studio - probe skipped. Use a loopback LM_STUDIO_HOST for a local check.")
         return
 
-    family = socket.AF_INET if address.version == 4 else socket.AF_INET6
-    try:
-        with socket.socket(family, socket.SOCK_STREAM) as connection:
-            connection.settimeout(_LM_STUDIO_TIMEOUT)
-            connection.connect((str(address), _LM_STUDIO_PORT))
-    except OSError:
-        print("[WARN] LM Studio - loopback port 1234 unreachable. Start the LM Studio server.")
+    for address in addresses:
+        family = socket.AF_INET if address.version == 4 else socket.AF_INET6
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as connection:
+                connection.settimeout(_LM_STUDIO_TIMEOUT)
+                connection.connect((str(address), _LM_STUDIO_PORT))
+        except OSError:
+            continue
+        print("[OK] LM Studio - loopback port 1234 reachable")
         return
-    print("[OK] LM Studio - loopback port 1234 reachable")
+    print("[WARN] LM Studio - loopback port 1234 unreachable. Start the LM Studio server.")
 
 
 def _check_provider(env: dict[str, str]) -> bool:
@@ -258,7 +281,7 @@ def run_doctor(root: Path) -> int:
         _check_dependencies(repair),
         dotenv_ok,
         _check_data(env),
-        _check_compute(repair),
+        _check_compute(env, repair),
         _check_provider(env),
     )
     if all(checks):

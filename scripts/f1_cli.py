@@ -25,7 +25,6 @@ import sys
 import warnings
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any
 
 # Ensure UTF-8 on Windows terminals. Some hosts (IDE consoles, pytest's
 # capture, certain CI runners) replace sys.stdout/stderr with objects that
@@ -61,42 +60,21 @@ _REPO_ROOT = _SCRIPT_DIR.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-_WIZARD_NAMES = {
-    "Rule", "ask_again", "discover_races", "pick_mode", "run_h2h", "run_single",
-    "F1_GRAY", "console", "make_banner", "PersistentSimulationWorker",
-}
-
-
-def _load_wizard_imports() -> None:
-    """Keep the wizard's imports out of the diagnostic and argument parsing."""
-    global Rule, ask_again, discover_races, pick_mode, run_h2h, run_single
-    global F1_GRAY, console, make_banner, PersistentSimulationWorker
-
-    if "PersistentSimulationWorker" in globals():
-        return
-
+# Doctor must start even when the wizard's dependencies are missing.
+if "--doctor" not in sys.argv[1:]:
     from rich.rule import Rule
 
     from scripts.cli.pickers import ask_again, discover_races, pick_mode
     from scripts.cli.runner import run_h2h, run_single
     from scripts.cli.theme import F1_GRAY, console, make_banner
     from scripts.cli.worker import PersistentSimulationWorker
-
-
-def __getattr__(name: str) -> Any:
-    """Preserve access to the launcher's wizard bindings for existing importers."""
-    if name not in _WIZARD_NAMES:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    _load_wizard_imports()
-    return globals()[name]
-
-
 def package_version() -> str:
     """Read the launcher version even when Rich is unavailable."""
     try:
         return version("f1-strat-manager")
     except PackageNotFoundError:
         return "dev"
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Main loop
@@ -107,7 +85,6 @@ def _run_wizard() -> None:
     """Inner wizard loop. Wrapped by :func:`main` for Ctrl+C handling."""
     from dotenv import load_dotenv
 
-    _load_wizard_imports()
     load_dotenv(_REPO_ROOT / ".env")
     console.print()
     console.print(make_banner())
