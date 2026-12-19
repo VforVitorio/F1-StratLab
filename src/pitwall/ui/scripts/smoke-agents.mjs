@@ -54,8 +54,11 @@ const CONNECTION_COLOURS = {
  * that contract here would be a second source of truth for it. What this
  * file owns is whether the renderer draws what it is handed.
  */
+const HARD_PILL = { kind: "pill", text: "HARD", bg: "#e6e6e6", fg: "#121127" };
+const PLAN_READOUT = ["Pit: L24 · Next: ", HARD_PILL, " · UCUT: RUS < PIA & O'NEIL"];
+
 const VIEW = {
-  view_version: 1,
+  view_version: 2,
   seq: 1,
   header: {
     session: "Melbourne · 2025",
@@ -81,7 +84,7 @@ const VIEW = {
     pace_colour: "#d1d5db",
     risk: "Risk: AGGRESSIVE",
     risk_colour: "#d1d5db",
-    plan: "Pit: L24 · Next: HARD · UCUT: RUS",
+    plan: PLAN_READOUT,
     why: "the undercut window against RUS opens now.",
     why_detail: {
       sections: [
@@ -130,7 +133,14 @@ const VIEW = {
     ["pace", "tire", "situation", "pit", "radio", "rag"].map((key) => [
       key,
       {
-        headline: `${key} headline`,
+        headline:
+          key === "radio"
+            ? [
+                { kind: "flag", text: "RED FLAG", bg: "#ef4444", fg: "#121127" },
+                " ",
+                { kind: "flag", text: "YELLOW FLAG", bg: "#f59e0b", fg: "#121127" },
+              ]
+            : `${key} headline`,
         headline_colour: "#ffffff",
         // The PIT card is deliberately overfull. The scroll-reachability
         // check below needs a body that overflows, and on CI nothing did:
@@ -341,10 +351,15 @@ const VIEW = {
     current_lap: 23,
     current_pct: 39.29,
     empty_state: null,
-    caption: "Pit: L24 · Next: HARD · UCUT: RUS",
+    caption: PLAN_READOUT,
   },
   status_bar: { text: "lap 23 · streaming", transient: true },
 };
+
+VIEW.cards.radio.lines = [
+  { text: `NOR PROBLEM: "<gap> & can't push (&amp;)"`, colour: "#9ca3af" },
+];
+VIEW.cards.tire.lines = [{ text: ["deg 0.12 · ", HARD_PILL], colour: "#d1d5db" }];
 
 const failures = [];
 // Counted, not written down. Two artifacts in a row shipped a hand-typed
@@ -381,6 +396,45 @@ await page.goto(`http://127.0.0.1:${server.address().port}/agents.html`, {
   waitUntil: "domcontentloaded",
 });
 await page.waitForSelector(".agent-card", { timeout: 5000 });
+
+// Golden screen text through the built bundle and the view bridge.
+const transcript = page.locator(".slot-radio .agent-line");
+check(
+  (await transcript.isVisible()) &&
+    (await transcript.innerText()) === `NOR PROBLEM: "<gap> & can't push (&amp;)"`,
+  "radio transcript displays literal brackets, ampersands and apostrophe",
+);
+
+for (const [selector, expected] of [
+  [".slot-radio .agent-headline", "RED FLAG YELLOW FLAG"],
+  [".slot-tire .agent-line", "deg 0.12 · HARD"],
+  [".plan-caption", "Pit: L24 · Next: HARD · UCUT: RUS < PIA & O'NEIL"],
+]) {
+  const readout = page.locator(selector);
+  check(
+    (await readout.isVisible()) && (await readout.innerText()) === expected,
+    `${selector} displays the composed readout with its original spacing`,
+  );
+}
+
+for (const [selector, background, radius, padding, weight] of [
+  [".slot-radio .agent-headline span", "rgb(239, 68, 68)", "6px", "1px 6px", "700"],
+  [".slot-tire .agent-line span", "rgb(230, 230, 230)", "7px", "1px 7px", "800"],
+  [".plan-caption span", "rgb(230, 230, 230)", "7px", "1px 7px", "800"],
+]) {
+  const [bg, fg, borderRadius, inset, fontWeight, fontSize] = await page
+    .locator(selector)
+    .first()
+    .evaluate((node) => {
+      const style = getComputedStyle(node);
+      return [style.backgroundColor, style.color, style.borderRadius, style.padding, style.fontWeight, style.fontSize];
+    }, { timeout: 5000 });
+  check(
+    bg === background && fg === "rgb(18, 17, 39)" && borderRadius === radius &&
+      inset === padding && fontWeight === weight && fontSize === "10px",
+    `${selector} displays the palette colours and marker styling`,
+  );
+}
 
 // Seven since PIT EXIT took the column RADIO gave up: the six consoles plus
 // the rejoin card, which reuses the `.agent-card` shell so it inherits the
@@ -646,7 +700,7 @@ check(
 // otherwise sat in this spot.** It asserted every `.slot-radio .agent-line`
 // renders on one line, and removing the formatter's cap entirely left all 137
 // checks green: this file feeds `VIEW` straight to the bundle, so the radio
-// card's body is the literal `"a body line"` above and never passes through
+// card's body comes from the fixture above and never passes through
 // `agent_formatters` at all. The smoke tests the RENDERER; the cap is a
 // producer-side property and belongs to
 // `tests/surfaces/test_pitwall_agents_view.py::test_no_radio_body_line_can_outgrow_the_card`,

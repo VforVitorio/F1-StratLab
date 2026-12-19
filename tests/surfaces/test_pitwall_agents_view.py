@@ -65,17 +65,13 @@ def test_the_reused_formatters_need_no_display_stack_and_no_dataframes():
         assert "pyglet" not in loaded and "arcade" not in loaded, f"{module} drags in the replay"
 
 
-def test_the_badge_builders_escape_what_comes_off_the_wire():
-    """Compound labels and alert intents are agent output, not literals here.
+def test_badges_keep_literal_labels_separate_from_style():
+    from src.arcade.palette import compound_pill, flag_chip
 
-    In Qt an unescaped `<` breaks the rich-text parser; in PITWALL these
-    strings reach a webview, where the same characters are markup.
-    """
-    from src.arcade.palette import compound_pill_html, flag_chip_html
-
-    assert "&lt;b&gt;" in compound_pill_html("<b>SOFT")
-    assert "<b>" not in compound_pill_html("<b>SOFT").removeprefix("<span")
-    assert "&lt;" in flag_chip_html("A<B")
+    pill = compound_pill("<b>SOFT")
+    flag = flag_chip("A<B")
+    assert (pill["kind"], pill["text"]) == ("pill", "<b>SOFT")
+    assert (flag["kind"], flag["text"]) == ("flag", "A<B")
 
 
 def _qt_token(name: str) -> str:
@@ -85,7 +81,6 @@ def _qt_token(name: str) -> str:
     property, and a copy of it in this file would be one more site to drift -
     which is the whole subject of `test_pitwall_tokens.py` next door.
     """
-    import re
 
     css = (
         Path(__file__).resolve().parents[2]
@@ -99,16 +94,6 @@ def _qt_token(name: str) -> str:
     match = re.search(rf"{re.escape(name)}:\s*(#[0-9a-fA-F]{{6}})", css)
     assert match, f"{name} is not declared in qt-base.css"
     return match.group(1).lower()
-
-
-def _rendered_pair(span: str) -> tuple[str, str]:
-    """The `(background, foreground)` a pill span actually carries."""
-    import re
-
-    background = re.search(r"background-color: (#[0-9a-f]{6})", span)
-    foreground = re.search(r"color: (#[0-9a-f]{6})", span.split("background-color:", 1)[1])
-    assert background and foreground, span
-    return background.group(1), foreground.group(1)
 
 
 def test_every_pill_and_badge_is_legible_against_its_own_fill():
@@ -128,21 +113,20 @@ def test_every_pill_and_badge_is_legible_against_its_own_fill():
     from src.arcade.palette import (
         _COMPOUND_COLOUR_BY_LABEL,
         _FLAG_BG_BY_INTENT,
-        compound_pill_html,
+        compound_pill,
         contrast_ratio,
-        flag_chip_html,
+        flag_chip,
     )
 
     def rgb(value: str) -> tuple[int, int, int]:
         return (int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16))
 
-    subjects = [(intent, flag_chip_html(intent)) for intent in (*_FLAG_BG_BY_INTENT, "UNKNOWN")]
+    subjects = [(intent, flag_chip(intent)) for intent in (*_FLAG_BG_BY_INTENT, "UNKNOWN")]
     subjects += [
-        (compound, compound_pill_html(compound))
-        for compound in (*_COMPOUND_COLOUR_BY_LABEL, "UNKNOWN")
+        (compound, compound_pill(compound)) for compound in (*_COMPOUND_COLOUR_BY_LABEL, "UNKNOWN")
     ]
-    for name, span in subjects:
-        background, foreground = _rendered_pair(span)
+    for name, badge in subjects:
+        background, foreground = badge["bg"], badge["fg"]
         ratio = contrast_ratio(rgb(background), rgb(foreground))
         assert ratio >= 4.5, f"{name}: {foreground} on {background} is {ratio:.2f}:1"
 
@@ -511,31 +495,16 @@ def test_the_tyre_console_reports_what_the_wear_has_cost():
         )
 
 
-# A string that is harmless as TEXT and a tag as MARKUP. Not a curiosity: the
-# orchestrator's `undercut_target` is an unconstrained `Optional[str]` an LLM
-# fills, and every card headline and body line still reaches the window through
-# `dangerouslySetInnerHTML` because it can carry the compound pill.
 _HOSTILE = '<img src=x onerror="boom">'
 
 
-def test_no_agent_string_can_become_markup():
-    """Every formatter, every string-shaped field, one hostile value.
+def _plain_text(line):
+    if isinstance(line, str):
+        return line
+    return "".join(part if isinstance(part, str) else part["text"] for part in line)
 
-    **Written because the enumeration is what fails, not the escaping.** The
-    module has had `_escaped` and a docstring claiming every free-text field
-    went through it. Six fields did not, one of them reaching a
-    `dangerouslySetInnerHTML` sink. A test naming the six would be the same
-    list one layer down.
 
-    Therefore, this feeds `<img src=x onerror=...>` into every string field the
-    formatters accept and asserts no unescaped `<` survives into a headline or
-    a body line. A new field lands in this test the day it lands in a payload,
-    without anyone remembering to add it.
-
-    Tooltips are excluded ON PURPOSE and asserted separately: they return DATA
-    and the TSX renders React text nodes, so escaping there would put
-    `&lt;` on the screen as characters.
-    """
+def test_card_text_survives_without_html_entities():
     from src.pitwall.agent_formatters import (
         format_pace,
         format_pit,
@@ -575,40 +544,16 @@ def test_no_agent_string_can_become_markup():
         ),
     }
 
-    # **The assertion is "no angle bracket survives", not "no `<img` survives".**
-    # The first draft looked for the literal tag and passed against a real
-    # regression, because `format_situation` upper-cases its field and the
-    # headline read `Threat <IMG SRC=...>`. A case-sensitive substring check is
-    # a guard that is right for the wrong reason.
-    #
-    # The palette's own pill and chip spans are the one legitimate markup on
-    # these lines, so they are removed first - and the removal is anchored to
-    # their exact shape rather than to `<span`, so a hostile string wearing a
-    # span of its own is not waved through.
-    pill = re.compile(r'<span style="background-color: #[0-9a-f]{6};[^"]*">.*?</span>')
-
-    checked = 0
     for name, (formatter, block) in blocks.items():
         formatted = formatter(block, active=True) if name in {"pit", "rag"} else formatter(block)
         headline, _, lines, _ = formatted
-        for text in [headline, *(line for line, _ in lines)]:
-            checked += 1
-            residue = pill.sub("", text)
-            assert "<" not in residue and ">" not in residue, (
-                f"{name}: an unescaped angle bracket reached a rendered line: {text!r}"
-            )
-
-    assert checked >= 12, f"only {checked} rendered strings were probed"
+        text = " ".join(_plain_text(line) for line in [headline, *(line for line, _ in lines)])
+        assert "&lt;" not in text and "<span" not in text
+        if name != "pace":
+            assert "<img" in text.lower(), name
 
 
-def test_the_plan_caption_escapes_the_field_an_llm_fills():
-    """The sink this sprint added, and the field that rides into it.
-
-    `_plan_line` composes markup - it carries the compound pill - and
-    `PlanTimeline` renders it through `dangerouslySetInnerHTML`.
-    `undercut_target` is `Optional[str]` on `StrategyRecommendation` with no
-    pattern and no length bound, filled by the orchestrator LLM.
-    """
+def test_plan_keeps_a_typed_compound_and_literal_target():
     from src.pitwall.agents_view.decision import build_orchestrator
 
     caption = build_orchestrator(
@@ -621,12 +566,8 @@ def test_the_plan_caption_escapes_the_field_an_llm_fills():
         }
     )["plan"]
 
-    residue = re.sub(r'<span style="background-color: #[0-9a-f]{6};[^"]*">.*?</span>', "", caption)
-    assert "<" not in residue and ">" not in residue, f"the caption carries a tag: {caption!r}"
-    assert "&lt;img" in caption, "and the text is still there, escaped"
-    # The pill IS markup and must survive as markup, or the fix would have
-    # escaped the one thing on this line that is supposed to be a span.
-    assert '<span style="background-color:' in caption
+    assert _plain_text(caption) == f"Pit: L24 · Next: HARD · UCUT: {_HOSTILE}"
+    assert [part["kind"] for part in caption if isinstance(part, dict)] == ["pill"]
 
 
 def test_the_tooltips_return_data_and_never_markup():
@@ -1497,8 +1438,7 @@ def test_orchestrator_view_uses_semantic_action_colour_and_keeps_decision_fields
     assert view["pace_colour"] == "#d1d5db"
     assert view["risk"] == "Risk: AGGRESSIVE"
     assert view["risk_colour"] == "#d1d5db"
-    assert view["plan"].startswith("Pit: L24 · Next: <span")
-    assert view["plan"].endswith("· UCUT: RUS")
+    assert _plain_text(view["plan"]) == "Pit: L24 · Next: HARD · UCUT: RUS"
 
 
 def test_the_lap_the_call_moves_says_what_it_moved_from():
@@ -2496,9 +2436,7 @@ def test_no_radio_body_line_can_outgrow_the_card():
         "alerts": [],
     }
 
-    import html
-
-    lines = [html.unescape(text) for text, _ in format_radio(block)[2]]
+    lines = [text for text, _ in format_radio(block)[2]]
     transcript = [line for line in lines if ":" in line and "radios" not in line]
 
     assert len(transcript) == 2, f"both the RCM line and the radio line render: {lines}"

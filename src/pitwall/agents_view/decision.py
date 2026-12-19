@@ -16,7 +16,6 @@ changes which scenario reads as the winner.
 
 from __future__ import annotations
 
-import html
 import re
 from typing import Any
 
@@ -28,7 +27,8 @@ from src.arcade.palette import (
     TEXT_SECONDARY,
     TEXT_TERTIARY,
     WARNING,
-    compound_pill_html,
+    ReadoutText,
+    compound_pill,
     hex_str,
 )
 from src.arcade.strategy import classify_action
@@ -73,7 +73,7 @@ def _confidence_colour(confidence: float) -> tuple[int, int, int]:
     return DANGER
 
 
-def _plan_line(latest: dict[str, Any], action: str) -> str:
+def _plan_line(latest: dict[str, Any], action: str) -> ReadoutText:
     """`Pit: L24 · Next: <pill> · UCUT: RUS`, or the two empty-state branches.
 
     On STAY_OUT with no tactical plan the orchestrator leaves all three
@@ -88,19 +88,11 @@ def _plan_line(latest: dict[str, Any], action: str) -> str:
         if action.upper() == "STAY_OUT":
             return "stint continues · no pit window yet"
         return "Pit plan pending"
-    # **Escaped, because this whole string is MARKUP.** It carries the compound
-    # pill, so `PlanTimeline` renders it through `dangerouslySetInnerHTML` - and
-    # `undercut_target` is an unconstrained `Optional[str]` the orchestrator LLM
-    # fills. Feeding it `<img src=x onerror=...>` reaches the caption verbatim,
-    # beside a comment of mine claiming the escaped pill
-    # was "the last markup sink on this window's decision surface". The pill was;
-    # the field next to it was not.
-    bits = [
-        f"Pit: L{html.escape(str(pit_target))}" if pit_target else "Pit: —",
-        f"Next: {compound_pill_html(compound_next)}" if compound_next else "Next: —",
-        f"UCUT: {html.escape(str(undercut_target))}" if undercut_target else "UCUT: —",
-    ]
-    return " · ".join(bits)
+    pit = f"Pit: L{pit_target}" if pit_target else "Pit: —"
+    undercut = f"UCUT: {undercut_target}" if undercut_target else "UCUT: —"
+    if not compound_next:
+        return f"{pit} · Next: — · {undercut}"
+    return [f"{pit} · Next: ", compound_pill(compound_next), f" · {undercut}"]
 
 
 def _previous_call(latest: dict[str, Any], tail: list[dict[str, Any]] | None) -> str:
