@@ -14,9 +14,9 @@ dashboard reads as a visual extension of the CLI without divergent
 thresholds.
 
 Return shape: ``(headline_text, headline_color, body_lines, status)``
-where ``body_lines`` is ``list[tuple[str, color]]`` (one line per
-pair) and ``status`` is ``"OK" | "WATCH" | "ALERT" | "IDLE"``. The card
-widget maps ``status`` to the glyph + colour.
+where each body line pairs a ``ReadoutText`` with a colour. The headline
+and body text use strings for plain text and segment lists for inline badges.
+The card maps ``status`` to the glyph and colour.
 
 No agent package imports: formatters accept plain dicts already
 serialised by ``src/arcade/strategy.py::_dump_dataclass``.
@@ -31,7 +31,6 @@ PySide6 and, through ``classify_action``, pandas.
 
 from __future__ import annotations
 
-import html
 from typing import Any
 
 from src.arcade.palette import (
@@ -41,8 +40,10 @@ from src.arcade.palette import (
     TEXT_SECONDARY,
     TEXT_TERTIARY,
     WARNING,
-    compound_pill_html,
-    flag_chip_html,
+    ReadoutText,
+    TextSegment,
+    compound_pill,
+    flag_chip,
 )
 from src.pitwall.reasoning_lines import agent_metrics, agent_reasoning
 
@@ -81,9 +82,8 @@ LABEL_LIMIT: int = 22
 # label cannot render a line that is all prefix and an ellipsis.
 MESSAGE_FLOOR: int = 24
 
-# Type alias for readability only.
-Line = tuple[str, tuple[int, int, int]]
-Formatted = tuple[str, tuple[int, int, int], list[Line], str]
+Line = tuple[ReadoutText, tuple[int, int, int]]
+Formatted = tuple[ReadoutText, tuple[int, int, int], list[Line], str]
 
 
 def _signed(x: float, decimals: int = 3) -> str:
@@ -92,61 +92,8 @@ def _signed(x: float, decimals: int = 3) -> str:
     return f"{sign}{x:.{decimals}f}"
 
 
-def _escaped(text: str | None, limit: int = 70) -> str:
-    """A wire string, cut to the body's width budget and made safe as MARKUP.
-
-    The card body lines still reach the window through
-    `dangerouslySetInnerHTML`, because they can carry the compound pill and
-    the flag chips - HTML spans the palette builds. That means every OTHER
-    field on those lines is markup too, and the radio and RCM messages are
-    free text straight off the NLP pipeline: a `<` in a transcript stopped
-    being a character and became a tag.
-
-    Escaping was never here. A tooltip change made that visible by
-    removing the module's last `html.escape` and then claiming in a comment
-    that every free-text field was escaped somewhere - a false sentence
-    about a real hole, which is this repo's favourite disguise.
-
-    The tooltips do NOT use this: they return data now, and a React text
-    node is not a parser.
-    """
-    return html.escape(_truncate(text, limit))
-
-
-def _markup_safe(value: Any) -> str:
-    """A producer string, made safe as MARKUP, with nothing else done to it.
-
-    `_escaped` is this plus the body's 70-character width budget, which is
-    right for a transcript and wrong for a compound label or a driver code: a
-    truncated `MEDIUM` is a different fact, and a truncated `RUS` is a
-    different driver.
-
-    **Every field that lands in a headline or a body line needs one of the
-    two.** Those still reach the window through `dangerouslySetInnerHTML`
-    because they can carry the compound pill and the flag chips, so the WHOLE
-    line is markup, and the free-text ones were found riding
-    unescaped: the orchestrator's `undercut_target` is an unconstrained
-    `Optional[str]` filled by an LLM, and it reached the PLAN caption verbatim.
-    `test_no_agent_string_can_become_markup` feeds a hostile string through
-    every formatter rather than trusting this list to stay complete.
-    """
-    return html.escape(str(value))
-
-
 def _truncate(text: str | None, limit: int = 70) -> str:
-    """Collapse a free-text string to ``limit`` visible characters with an ellipsis suffix.
-
-    Used by ``_escaped`` to keep transcript snippets inside the card body's
-    width budget (the cards are ~280-340 px wide and the body lines render
-    at 11 px, so 70 chars fits without forcing a second wrapped line at
-    typical zoom). Treats ``None`` as the empty string at the boundary so
-    callers do not need to guard before calling.
-
-    The ``limit`` parameter is a seam rather than an active choice today:
-    every caller uses the default. The literal ``"..."`` suffix (three ASCII
-    dots) is preferred over the unicode ellipsis to keep the project
-    ASCII-only in dashboard text and avoid font-fallback artefacts.
-    """
+    """Keep snippets within the line budget, including the ellipsis."""
     s = (text or "").strip().replace("\n", " ")
     if len(s) <= limit:
         return s
@@ -267,23 +214,22 @@ def format_tire(t: dict[str, Any] | None) -> Formatted:
     deg_text = f"{deg:.3f}s/lap" if deg > 0.0 else "— s/lap"
     compound_label = compound if compound != "0" else "—"
     life_suffix = f" · L{int(life)}"
+    degradation: Line = ([f"deg {deg_text} · ", compound_pill(compound_label)], TEXT_SECONDARY)
 
     cliff_unreliable = p50 > _TIRE_CLIFF_MAX_SANE or p50 <= 0
     if cliff_unreliable:
         headline = f"cliff stabilising…{life_suffix}"
-        pill = compound_pill_html(compound_label)
         body: list[Line] = [
-            (f"deg {deg_text} · {pill}", TEXT_SECONDARY),
-            (_markup_safe(warning), _status_colour(status)),
+            degradation,
+            (warning, _status_colour(status)),
         ]
         return headline, TEXT_TERTIARY, body, STATUS_WATCH if status == STATUS_OK else status
 
     headline = f"Cliff ~{int(p50)} laps{life_suffix}"
-    pill = compound_pill_html(compound_label)
     body = [
         (f"range {int(p10)}–{int(p90)} laps", TEXT_SECONDARY),
-        (f"deg {deg_text} · {pill}", TEXT_SECONDARY),
-        (_markup_safe(warning), _status_colour(status)),
+        degradation,
+        (warning, _status_colour(status)),
     ]
     return headline, TEXT_PRIMARY, body, status
 
@@ -335,7 +281,7 @@ def format_situation(s: dict[str, Any] | None) -> Formatted:
         (f"safety car {sc * 100:.0f}%", sc_color),
         (f"gap {gap:.1f}s · Δpace {_signed(pace_delta, 2)}s/lap", TEXT_TERTIARY),
     ]
-    return f"Threat {_markup_safe(threat)}", headline_color, body, status
+    return f"Threat {threat}", headline_color, body, status
 
 
 # --- N29 Radio ----------------------------------------------------------
@@ -618,15 +564,18 @@ def format_radio(r: dict[str, Any] | None) -> Formatted:
     n_radios = len(radio_events)
     n_rcms = len(rcm_events)
 
+    headline: ReadoutText
     if alerts:
-        chips: list[str] = []
+        chips: list[TextSegment] = []
         for a in alerts[:3]:
             if isinstance(a, dict):
                 intent = a.get("intent") or a.get("event_type") or "ALERT"
             else:
                 intent = str(a)
-            chips.append(flag_chip_html(intent))
-        headline = " ".join(chips)
+            if chips:
+                chips.append(" ")
+            chips.append(flag_chip(intent))
+        headline = chips
         headline_color = WARNING
         status = STATUS_ALERT
     elif n_radios or n_rcms:
@@ -650,7 +599,7 @@ def format_radio(r: dict[str, Any] | None) -> Formatted:
         prefix = f"RCM L{last_rcm.get('lap', '?')} {_rcm_label(last_rcm)}: "
         body.append(
             (
-                f"{html.escape(prefix)}{_escaped(last_rcm.get('message'), _message_room(prefix))}",
+                f"{prefix}{_truncate(last_rcm.get('message'), _message_room(prefix))}",
                 TEXT_SECONDARY,
             )
         )
@@ -660,7 +609,7 @@ def format_radio(r: dict[str, Any] | None) -> Formatted:
         room = _message_room(prefix) - 2
         body.append(
             (
-                f'{html.escape(prefix)}"{_escaped(event.get("message"), room)}"',
+                f'{prefix}"{_truncate(event.get("message"), room)}"',
                 TEXT_TERTIARY,
             )
         )
@@ -709,10 +658,10 @@ def format_pit(p: dict[str, Any] | None, active: bool) -> Formatted:
     # is the whole excursion including the lap-time loss; this is the first, and
     # a headline reading "pit 22.40s" invites the reader to take it for the
     # second. The two are a pair this repo's notes flag by name.
-    headline = f"stop {p50:.2f}s → {_markup_safe(compound)}" + (" · SC" if sc_reactive else "")
+    headline = f"stop {p50:.2f}s → {compound}" + (" · SC" if sc_reactive else "")
     lines: list[Line] = [(f"range {p05:.2f}–{p95:.2f}s", TEXT_SECONDARY)]
     if up is not None and target:
-        lines.append((f"UCUT {float(up) * 100:.0f}% → {_markup_safe(target)}", WARNING))
+        lines.append((f"UCUT {float(up) * 100:.0f}% → {target}", WARNING))
     else:
         lines.append(("no undercut target", TEXT_TERTIARY))
 
@@ -776,7 +725,7 @@ def _format_article_refs(articles: list[Any] | None) -> str:
         return ""
     head = cleaned[:3]
     tail = ", ..." if len(cleaned) > 3 else ""
-    return "Art. " + ", ".join(_markup_safe(item) for item in head) + tail
+    return "Art. " + ", ".join(head) + tail
 
 
 def rag_tooltip(r: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -807,7 +756,7 @@ def rag_tooltip(r: dict[str, Any] | None) -> dict[str, Any] | None:
     question = (r.get("question") or "").strip()
     if question:
         sections.append({"title": "Question", "rows": [{"lead": "", "text": question}]})
-    # **The answer, in full.** The card renders it through `_escaped`'s 70
+    # **The answer, in full.** The card renders it through `_truncate`'s 70
     # character budget, so anything longer was truncated there and absent here -
     # the model's actual answer reachable NOWHERE, while this function's own
     # docstring said "the full answer text ... lives in the tooltip". Every
@@ -867,7 +816,7 @@ def format_rag(rag: dict[str, Any] | str | None, active: bool) -> Formatted:
         return (
             "legacy regulation context",
             TEXT_PRIMARY,
-            [(_escaped(legacy_text), TEXT_SECONDARY)],
+            [(_truncate(legacy_text), TEXT_SECONDARY)],
             STATUS_WATCH,
         )
     if rag is None:
@@ -887,7 +836,7 @@ def format_rag(rag: dict[str, Any] | str | None, active: bool) -> Formatted:
             [],
             STATUS_IDLE,
         )
-    body: list[Line] = [(_escaped(text), TEXT_SECONDARY)]
+    body: list[Line] = [(_truncate(text), TEXT_SECONDARY)]
     refs = _format_article_refs(rag.get("articles"))
     if refs:
         body.append((refs, TEXT_TERTIARY))

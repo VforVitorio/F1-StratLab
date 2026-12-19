@@ -33,7 +33,8 @@ from src.pitwall.agents_view.timeline import build_plan_timeline
 # Bumped when the view's shape changes in a way a built UI bundle would
 # misread. Separate from the wire's `schema_version`, which describes the
 # producer: this describes what the host hands the window.
-AGENTS_VIEW_VERSION: int = 1
+# Version 2 carries typed badge segments in AGENTS readouts.
+AGENTS_VIEW_VERSION: int = 2
 
 logger = logging.getLogger(__name__)
 

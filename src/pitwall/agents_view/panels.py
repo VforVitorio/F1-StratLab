@@ -31,6 +31,7 @@ from src.arcade.palette import (
 
 __all__ = ["CONNECTION_COLOURS", "STATUS_GLYPHS", "build_cards", "build_header", "build_status_bar"]
 from src.pitwall.agent_formatters import (
+    Formatted,
     format_pace,
     format_pit,
     format_radio,
@@ -131,7 +132,7 @@ def build_header(payload: dict[str, Any], connection: str) -> dict[str, Any]:
     }
 
 
-def _card(formatted: tuple, tooltip: dict[str, Any] | None = None) -> dict[str, Any]:
+def _card(formatted: Formatted, tooltip: dict[str, Any] | None = None) -> dict[str, Any]:
     """One formatter tuple as JSON: `(headline, colour, lines, status)`."""
     headline, headline_colour, lines, status = formatted
     glyph, glyph_colour = STATUS_GLYPHS.get(status, STATUS_GLYPHS["IDLE"])
