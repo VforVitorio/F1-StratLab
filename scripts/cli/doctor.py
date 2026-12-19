@@ -181,7 +181,8 @@ def _check_data(env: dict[str, str]) -> bool:
     except (OSError, RuntimeError, ValueError):
         print("[FAIL] Data - check that F1_STRAT_DATA_ROOT points to a readable directory.")
         return False
-    print(f"[INFO] Data root - {root}")
+    if env.get("F1_STRAT_DATA_ROOT"):
+        print("[INFO] Data root set by F1_STRAT_DATA_ROOT")
     _check_space(root)
     if not missing:
         print("[OK] Data - required local assets present")

@@ -88,7 +88,7 @@ def test_installed_tool_under_repo_is_ready_without_provider(
     output = capsys.readouterr().out
     assert "installed tool" in output
     assert "[WARN] Telemetry" in output
-    assert str(ready_data) in output
+    assert str(ready_data) not in output
     assert "GiB free on the data volume" in output
     assert "CPU (CUDA unavailable)" in output
     assert "none configured" in output
@@ -176,6 +176,15 @@ def test_doctor_uses_process_values_before_dotenv_without_showing_key(
     monkeypatch.setenv("F1_LLM_PROVIDER", "")
     assert doctor.run_doctor(tmp_path) == 0
     assert "none configured" in capsys.readouterr().out
+
+    monkeypatch.delenv("F1_STRAT_DATA_ROOT")
+    monkeypatch.delenv("OPENAI_API_KEY")
+    env.write_text(
+        f"OPENAI_API_KEY={secret}\nF1_STRAT_DATA_ROOT={tmp_path.as_posix()}/${{OPENAI_API_KEY}}/data\n",
+        encoding="utf-8",
+    )
+    assert doctor.run_doctor(tmp_path) == 1
+    assert secret not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("host", ["localhost", "[::1]", "https://example.test", "192.0.2.1"])

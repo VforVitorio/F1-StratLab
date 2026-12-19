@@ -152,7 +152,8 @@ jobs:
               r"\b(?:STAY_OUT|PIT_NOW|UNDERCUT|OVERCUT|ALERT)·([1-9]\d*)\b",
               actions[1] if actions else "",
           )
-          assert re.search(r"\bLaps\s+5–7\s+/", output), f"{log.name}: wrong lap range"
+          assert re.search(r"\bGP\s+Melbourne\s+Mode\s+no-LLM\b", output), f"{log.name}: wrong race or mode"
+          assert re.search(r"\bDriver\s+NOR\s+McLaren\s+Laps\s+5–7\s+/", output), f"{log.name}: wrong driver or laps"
           assert "[ERROR]" not in output, f"{log.name}: CLI logged a lap error"
           assert summary_title, f"{log.name}: no final summary"
           assert re.search(r"\bStatus\s+All 3 lap\(s\) OK\b", summary), (
