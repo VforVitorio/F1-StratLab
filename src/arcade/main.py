@@ -10,16 +10,17 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from typing import TYPE_CHECKING
 
 from dotenv import load_dotenv
 
-import arcade
 from src.arcade.config import SCREEN_HEIGHT, SCREEN_WIDTH, WINDOW_TITLE
 from src.f1_strat_manager.provider import ProviderError, resolve_provider
 
 if TYPE_CHECKING:
+    import arcade
     from src.arcade.views import LaunchConfig
 
 # Load repo-root ``.env`` so OPENAI_API_KEY / F1_LLM_PROVIDER / HF_TOKEN are
@@ -36,6 +37,14 @@ logger = logging.getLogger(__name__)
 def main() -> None:
     """Parse CLI, create the Window, dispatch to menu (default) or --viewer shortcut."""
     args = _parse_args()
+    if sys.platform == "win32":
+        # pyglet selects audio during Arcade import. XAudio2 can fail at interpreter
+        # shutdown (0xc000071c) even when the replay plays no sound.
+        preferred = os.getenv("PYGLET_AUDIO", "").strip() or os.getenv("ARCADE_SOUND_BACKENDS", "")
+        drivers = [name.strip() for name in preferred.split(",") if name.strip()]
+        os.environ["PYGLET_AUDIO"] = ",".join(drivers) or "openal,directsound,silent"
+    import arcade
+
     viewer_config = _viewer_config(args) if args.viewer else None
     window = arcade.Window(SCREEN_WIDTH, SCREEN_HEIGHT, WINDOW_TITLE, resizable=True)
     if viewer_config is not None:

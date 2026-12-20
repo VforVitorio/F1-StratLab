@@ -12,8 +12,11 @@ from pathlib import Path
 from threading import Thread
 
 import pandas as pd
+import pytest
 
+from src.arcade import strategy_policy, strategy_setup
 from src.arcade.strategy import SimConnector, SimulateRequestDTO, StrategyState
+from src.arcade.strategy_context import ReplayContext
 
 
 def _connector(*, current_lap_provider=None, lap_range=None, no_llm=True) -> SimConnector:
@@ -56,94 +59,83 @@ def test_stop_admissibility_reuses_the_existing_rail_and_cliff_exception():
     assert not stop_is_admissible(54, 57, "MEDIUM", 20, False, cliff_p10=99)
 
 
-def test_dormant_laps_still_ingest_context_and_keep_the_step_boundary(monkeypatch):
+@pytest.mark.parametrize(("no_llm", "expected"), [(True, [6, 7, 8]), (False, list(range(4, 13)))])
+def test_replay_ingests_every_lap_but_only_steps_when_eligible(monkeypatch, no_llm, expected):
     import src.simulation.replay_engine as replay_module
 
-    connector = _connector(lap_range=(4, 12))
-    state = connector._state
-    connector._load_laps_df = lambda _year: pd.DataFrame()
-    connector._resolve_race_dir = lambda _year, _gp: Path(".")
-    connector._emit_start = lambda *_args: None
-    connector._warmup_models = lambda: None
-    connector._load_radio_corpus = lambda _laps_df: None
+    ingested = []
+    stepped = []
 
-    laps = [_lap(lap) for lap in range(1, 13)]
+    class Runner:
+        def radios_for_lap(self, lap):
+            ingested.append(lap)
+            return [], []
 
-    class FakeEngine:
+    class Engine:
         total_laps = 12
 
-        def __init__(self, *_args, **_kwargs):
-            pass
-
         def replay(self):
-            return iter(laps)
+            return map(_lap, range(1, 13))
 
-    monkeypatch.setattr(replay_module, "RaceReplayEngine", FakeEngine)
-
-    ingested: list[int] = []
-    stepped: list[int] = []
-
-    def collect(lap_number: int):
-        ingested.append(lap_number)
-        return [], []
-
-    def step(_laps_df, lap_state, _prev_lap_time):
-        stepped.append(lap_state["lap_number"])
-        return 90.0
-
-    connector._collect_lap_context = collect
-    connector._step_once = step
-    connector._drive_pipeline()
+    monkeypatch.setattr(strategy_setup, "load_laps_df", lambda year: pd.DataFrame())
+    monkeypatch.setattr(strategy_setup, "resolve_race_dir", lambda year, gp: Path("."))
+    monkeypatch.setattr(strategy_setup, "warmup_models", lambda: None)
+    monkeypatch.setattr(strategy_setup, "load_radio_corpus", lambda *_: Runner())
+    monkeypatch.setattr(replay_module, "RaceReplayEngine", lambda *args, **kwargs: Engine())
+    connector = _connector(lap_range=(4, 12), no_llm=no_llm)
+    connector._step_once = lambda _df, lap_state, _context: stepped.append(lap_state["lap_number"])
+    connector.run()
 
     assert ingested == list(range(1, 13))
-    assert stepped == [6, 7, 8]
-    assert state.finished is True
+    assert stepped == expected
+    assert connector._state.finished
+    if not no_llm:
+        assert connector._state.wake_state == "awake · rich profile ungated"
+
+
+def test_replay_keeps_one_lap_of_display_lag():
+    assert not strategy_policy.is_stale(5, None)
+    assert not strategy_policy.is_stale(5, 6)
+    assert strategy_policy.is_stale(5, 7)
+
+
+@pytest.mark.parametrize("field", ["position", "tyre_life", "lap_time_s"])
+def test_incomplete_measurements_skip_inference(field):
+    driver = _lap(4)["driver"]
+    assert strategy_policy.lap_skip_reason(driver) is None
+    assert strategy_policy.lap_skip_reason({}) == "DNF"
+    driver[field] = None
+    assert "incomplete lap" in strategy_policy.lap_skip_reason(driver)
 
 
 def test_track_status_wakes_when_the_radio_corpus_has_no_deploy_event():
-    connector = _connector()
-
-    reason = connector._wake_reason(
-        _lap(2, track_status="4"),
-        total_laps=12,
-        sc_active=False,
-        manual_override=False,
+    assert (
+        strategy_policy.wake_reason(
+            _lap(2, track_status="4"), 12, sc_active=False, manual_override=False
+        )
+        == "track neutralisation"
     )
 
-    assert reason == "track neutralisation"
 
+def test_safety_car_persists_across_a_bad_radio_row_until_release():
+    class Runner:
+        def radios_for_lap(self, lap):
+            if lap == 2:
+                raise ValueError("malformed radio")
+            event = "SAFETY_CAR_DEPLOYED" if lap == 1 else "SAFETY_CAR_ENDING"
+            return [], [{"event_type": event}]
 
-def test_rich_profile_remains_ungated_until_its_paid_measurement(monkeypatch):
-    import src.simulation.replay_engine as replay_module
-
-    connector = _connector(lap_range=(1, 3), no_llm=False)
-    connector._load_laps_df = lambda _year: pd.DataFrame()
-    connector._resolve_race_dir = lambda _year, _gp: Path(".")
-    connector._emit_start = lambda *_args: None
-    connector._warmup_models = lambda: None
-    connector._load_radio_corpus = lambda _laps_df: None
-    laps = [_lap(lap) for lap in range(1, 4)]
-
-    class FakeEngine:
-        total_laps = 3
-
-        def __init__(self, *_args, **_kwargs):
-            pass
-
-        def replay(self):
-            return iter(laps)
-
-    monkeypatch.setattr(replay_module, "RaceReplayEngine", FakeEngine)
-    stepped: list[int] = []
-    connector._collect_lap_context = lambda _lap_number: ([], [])
-    connector._step_once = lambda _df, lap_state, _prev: (
-        stepped.append(lap_state["lap_number"]) or 90.0
+    context = ReplayContext(Runner())
+    assert len(context.collect(1)[1]) == 1
+    radios, events = context.collect(2)
+    assert not radios and len(events) == 1 and context.sc_active
+    assert (
+        strategy_policy.wake_reason(_lap(2), 12, sc_active=context.sc_active, manual_override=False)
+        == "Safety Car/VSC tracker"
     )
-
-    connector._drive_pipeline()
-
-    assert stepped == [1, 2, 3]
-    assert connector._state.wake_state == "awake · rich profile ungated"
+    context.collect(3)
+    assert not context.sc_active
+    assert ReplayContext(None).collect(2) == ([], [])
 
 
 def test_manual_wake_releases_a_current_dormant_lap():

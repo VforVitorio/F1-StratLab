@@ -24,18 +24,16 @@ from typing import Any, Callable
 
 import pandas as pd
 
+from src.arcade import strategy_context, strategy_policy, strategy_setup
 from src.arcade.config import (
     ACCENT,
     DANGER,
-    GP_TO_LOCATION,
     INFO,
     SUCCESS,
     TEXT_SECONDARY,
     WARNING,
 )
-from src.f1_strat_manager.laps_augment import augment_featured_laps
 from src.f1_strat_manager.provider import resolve_provider
-from src.strategy.inference.guard_rails import stop_is_admissible
 
 logger = logging.getLogger(__name__)
 
@@ -290,30 +288,15 @@ class SimConnector(threading.Thread):
         # smoke tests) the loop runs as fast as the LLM allows, preserving
         # pre-existing behaviour.
         self._current_lap_provider = current_lap_provider
-        # RadioPipelineRunner is materialised in _warmup_models after the
-        # corpus is ensured on disk; ``None`` until then (graceful
-        # degrade path: the agents run with empty radio_msgs if the
-        # corpus cannot be loaded).
-        self._radio_runner: Any = None
-        # One Safety-Car tracker for the whole replay: a "SAFETY CAR DEPLOYED"
-        # corpus message is announced once (at the deploy lap), so without this
-        # the per-lap RCM window is empty on laps 8-10 of the same neutralisation
-        # and the SC override drops mid-stint. Persists the state across laps and
-        # re-asserts it in _build_race_state (#305, #398; same wiring the
-        # CLI uses).
-        from src.nlp.rcm_state import RaceControlStateTracker
-
-        self._sc_tracker = RaceControlStateTracker()
-        # One DecisionMemory for the whole replay, same lifetime and shape as the
-        # SC tracker above: without it the Layer 3 prompt is stateless and
-        # re-argues an unrelated case every lap instead of building on its own
-        # previous call.
+        # One memory per replay, shared across eligible laps.
         from src.strategy.inference.decision_memory import DecisionMemory
 
         self._memory = DecisionMemory()
 
     def stop(self) -> None:
-        self._stop_event.set()
+        """Cancel pending laps and prevent publication after this call returns."""
+        with self._state._lock:
+            self._stop_event.set()
 
     def toggle_manual_override(self) -> bool:
         """Toggle the override through the connector's serialized control path."""
@@ -341,23 +324,6 @@ class SimConnector(threading.Thread):
                 return False
         return True
 
-    # Number of laps the agent loop is allowed to lag behind the arcade
-    # before the lap counts as "stale" and the LLM call is skipped.  One lap
-    # of buffer absorbs the natural drift between the ~5 s agent step and
-    # the visual replay without making the dashboard miss the lap the
-    # user is actively watching.
-    _STALE_LAP_TOLERANCE: int = 1
-
-    def _should_skip_stale(self, lap_num: int) -> bool:
-        """True when arcade has seeked far enough ahead to drop this lap.
-
-        Always ``False`` when no playback provider is wired: CLI / smoke
-        tests must keep processing every lap end-to-end.
-        """
-        if self._current_lap_provider is None:
-            return False
-        return self._current_lap_provider() > lap_num + self._STALE_LAP_TOLERANCE
-
     def _wait_for_dormant_progress(self, lap_num: int, poll_interval_s: float = 0.2) -> bool:
         """Wait for the replay to advance, or let a manual wake reuse this lap."""
         if self._current_lap_provider is None:
@@ -369,49 +335,6 @@ class SimConnector(threading.Thread):
                 return False
         return False
 
-    @staticmethod
-    def _track_neutralisation_is_visible(lap_state: dict[str, Any]) -> bool:
-        """Return whether raw own-car status conservatively signals SC or VSC."""
-        weather = lap_state.get("weather") or {}
-        track_status = str(weather.get("track_status") or "")
-        return "4" in track_status or "6" in track_status
-
-    def _wake_reason(
-        self,
-        lap_state: dict[str, Any],
-        total_laps: int,
-        *,
-        sc_active: bool,
-        manual_override: bool,
-    ) -> str | None:
-        """Return the reason to run this lap, or ``None`` for dormancy.
-
-        The early check forecasts only the deterministic lap and tyre-age
-        boundary. It never reads the next recorded row, so it cannot leak a
-        later stop or a later track event into the current lap.
-        """
-        if manual_override:
-            return "manual override"
-        if sc_active:
-            return "Safety Car/VSC tracker"
-        if self._track_neutralisation_is_visible(lap_state):
-            return "track neutralisation"
-
-        driver = lap_state.get("driver") or {}
-        lap = int(lap_state.get("lap_number") or 0)
-        compound = str(driver.get("compound") or "")
-        tyre_life = int(driver.get("tyre_life"))
-        if stop_is_admissible(lap, total_laps, compound, tyre_life):
-            return "stop admissible"
-        if lap < total_laps and stop_is_admissible(
-            lap + 1,
-            total_laps,
-            compound,
-            tyre_life + 1,
-        ):
-            return "early wake"
-        return None
-
     def _set_wake_state(self, value: str) -> None:
         with self._state._lock:
             self._state.wake_state = value
@@ -419,45 +342,6 @@ class SimConnector(threading.Thread):
     def _manual_override_enabled(self) -> bool:
         with self._state._lock:
             return self._state.manual_override
-
-    @staticmethod
-    def _lap_time_from_state(lap_state: dict[str, Any], fallback: float) -> float:
-        """Pull the real lap time out of a skipped lap_state, falling back.
-
-        Keeps the next agent call's ``prev_lap_time`` baseline accurate
-        even when one or several intermediate laps were skipped; using the
-        actual recorded lap time is more truthful than carrying the last
-        predicted value forward.
-        """
-        driver = lap_state.get("driver") or {}
-        return float(driver.get("lap_time_s") or fallback)
-
-    @staticmethod
-    def _lap_skip_reason(driver_st: dict[str, Any]) -> str | None:
-        """Reason this lap must skip the strategy pipeline, or None when safe.
-
-        Mirrors the two guards the CLI PMV applies before building a RaceState
-        (scripts/run_simulation_cli.py L1551-1584):
-
-        - DNF: ``RaceStateManager.get_driver_state`` returns an empty dict once
-          the driver retires, so an empty ``driver`` state means the car is out.
-        - Incomplete lap: FastF1 lands a NaN position / tyre_life / lap_time on
-          some opening laps (RSM emits them as None). A None position would be
-          coerced into a searchable number and a None lap_time into a physically
-          impossible pace delta.
-
-        Skipping keeps the arcade from fabricating a P10 MEDIUM car for a
-        retired driver and invoking the pipeline once per remaining lap (#441).
-        """
-        if not driver_st:
-            return "DNF"
-        if driver_st.get("position") is None:
-            return "incomplete lap (position is None)"
-        if driver_st.get("tyre_life") is None:
-            return "incomplete lap (tyre_life is None)"
-        if driver_st.get("lap_time_s") is None:
-            return "incomplete lap (lap_time is None)"
-        return None
 
     def run(self) -> None:
         """Drive the local strategy loop and capture fatal errors.
@@ -470,23 +354,20 @@ class SimConnector(threading.Thread):
             self._drive_pipeline()
         except Exception as exc:
             logger.exception("Arcade strategy driver crashed: %s", exc)
-            with self._state._lock:
-                self._state.error = f"driver error: {exc}"
+            self._set_error(f"driver error: {exc}")
 
     def _drive_pipeline(self) -> None:
         """One-shot replay loop: load data, emit start, iterate laps."""
         self._provider = resolve_provider(self._request.provider, no_llm=self._request.no_llm)
 
-        laps_df = self._load_laps_df(self._request.year)
+        laps_df = strategy_setup.load_laps_df(self._request.year)
         if laps_df is None:
-            with self._state._lock:
-                self._state.error = f"laps_featured_{self._request.year}.parquet missing"
+            self._set_error(f"laps_featured_{self._request.year}.parquet missing")
             return
 
-        race_dir = self._resolve_race_dir(self._request.year, self._request.gp)
+        race_dir = strategy_setup.resolve_race_dir(self._request.year, self._request.gp)
         if not race_dir.exists():
-            with self._state._lock:
-                self._state.error = f"race dir missing: {race_dir.name}"
+            self._set_error(f"race dir missing: {race_dir.name}")
             return
 
         from src.simulation.replay_engine import RaceReplayEngine
@@ -501,103 +382,108 @@ class SimConnector(threading.Thread):
         lap_start = self._request.lap_range[0] if self._request.lap_range else 1
         lap_end = self._request.lap_range[1] if self._request.lap_range else engine.total_laps
         self._emit_start(lap_start, lap_end, engine.total_laps)
-        self._warmup_models()
-        self._load_radio_corpus(laps_df)
+
+        self._set_error("Warming up strategy models…")
+        strategy_setup.warmup_models()
+        if self._stop_event.is_set():
+            self._set_error(None)
+            return
+        self._set_error("Loading radio corpus…")
+        runner = strategy_setup.load_radio_corpus(self._request.year, self._request.gp, laps_df)
+        self._set_error(None)
+        context = strategy_context.ReplayContext(runner)
         if self._request.no_llm:
             self._set_wake_state("dormant · awaiting admissible stop")
         else:
             self._set_wake_state("awake · rich profile ungated")
 
-        prev_lap_time = 0.0
         for lap_state in engine.replay():
             if self._stop_event.is_set():
                 return
-            lap_num = int(lap_state.get("lap_number") or 0)
-            if lap_num < lap_start:
-                try:
-                    self._collect_lap_context(lap_num)
-                except Exception as exc:
-                    logger.warning("Lap %d context preparation failed: %s", lap_num, exc)
-                continue
-            if lap_num > lap_end:
+            lap = int(lap_state.get("lap_number") or 0)
+            if lap > lap_end:
                 break
-            # Block until the arcade replay reaches this lap.  Without this
-            # gate the agent thread storms ahead of the visual replay (one
-            # LLM call per lap, ~5-10 s), so pausing arcade in V2 used to
-            # leave the dashboard rendering recommendations for V3, V4, …
-            # ``_wait_for_arcade`` is a no-op when no provider is wired
-            # (CLI / smoke tests preserve the as-fast-as-possible loop).
-            if not self._wait_for_arcade(lap_num):
+            if lap < lap_start:
+                # Earlier messages can keep a Safety Car active inside the selected range.
+                try:
+                    context.collect(lap)
+                except Exception as exc:
+                    logger.warning("Lap %d context preparation failed: %s", lap, exc)
+                continue
+            if not self._wait_for_arcade(lap):
                 return
             try:
-                radio_msgs, rcm_events = self._collect_lap_context(lap_num)
+                events = context.collect(lap)
             except Exception as exc:
-                logger.exception("Lap %d context preparation failed: %s", lap_num, exc)
-                with self._state._lock:
-                    self._state.error = f"lap {lap_num}: {exc}"
+                logger.exception("Lap %d context preparation failed: %s", lap, exc)
+                self._set_error(f"lap {lap}: {exc}")
                 continue
-            # Skip stale laps when the user has seeked the arcade well ahead
-            # of where the agent loop sits.  Without this, a fast-forward
-            # from V2 to V20 would burn ~17 LLM calls for laps the user
-            # never sees again.  We still keep ``prev_lap_time`` accurate
-            # so the next processed lap sees a sensible baseline.
-            if self._should_skip_stale(lap_num):
-                prev_lap_time = self._lap_time_from_state(lap_state, prev_lap_time)
-                self._set_wake_state("dormant · stale lap")
+            ready = self._ready_for_inference(lap_state, engine.total_laps, context.sc_active)
+            # A seek or manual wake can release a wait at the same time as stop().
+            if self._stop_event.is_set():
+                return
+            if not ready:
                 continue
-            # DNF + incomplete-lap guard (mirrors the CLI, run_simulation_cli.py
-            # L1551-1584). Without it _build_race_state defaults an empty driver
-            # state to a P10 MEDIUM car and the loop keeps invoking the pipeline
-            # for a car that retired, and a None position / lap_time reaches
-            # RaceState (#441).
-            skip_reason = self._lap_skip_reason(lap_state.get("driver", {}))
-            if skip_reason is not None:
-                logger.info("Lap %d skipped (%s): no strategy pipeline call", lap_num, skip_reason)
-                self._set_wake_state(f"dormant · {skip_reason}")
-                continue
-            if self._request.no_llm:
-                wake_reason = self._wake_reason(
-                    lap_state,
-                    engine.total_laps,
-                    sc_active=self._sc_tracker.sc_active,
-                    manual_override=self._manual_override_enabled(),
-                )
-                if wake_reason is None:
-                    self._set_wake_state("dormant · no admissible stop")
-                    if not self._wait_for_dormant_progress(lap_num):
-                        continue
-                    if not self._manual_override_enabled():
-                        continue
-                    self._manual_wake_event.clear()
-                    wake_reason = "manual override"
-            else:
-                wake_reason = "rich profile ungated"
-            self._set_wake_state(f"awake · {wake_reason}")
-            lap_for_step = {
-                **lap_state,
-                "_arcade_context": (radio_msgs, rcm_events),
-            }
             try:
-                prev_lap_time = self._step_once(laps_df, lap_for_step, prev_lap_time)
+                self._step_once(laps_df, lap_state, events)
             except Exception as exc:
-                logger.exception("Lap %d pipeline failed: %s", lap_num, exc)
-                with self._state._lock:
-                    self._state.error = f"lap {lap_num}: {exc}"
+                logger.exception("Lap %d pipeline failed: %s", lap, exc)
+                self._set_error(f"lap {lap}: {exc}")
 
         with self._state._lock:
+            if self._stop_event.is_set():
+                return
             self._state.finished = True
         logger.info("Arcade strategy driver finished (lap_end=%d)", lap_end)
 
+    def _set_error(self, message: str | None) -> None:
+        with self._state._lock:
+            self._state.error = message
+
+    def _ready_for_inference(
+        self, lap_state: dict[str, Any], total_laps: int, sc_active: bool
+    ) -> bool:
+        """Synchronize the wake policy with playback and manual activation."""
+        lap = int(lap_state.get("lap_number") or 0)
+        displayed = self._current_lap_provider() if self._current_lap_provider is not None else None
+        if strategy_policy.is_stale(lap, displayed):
+            self._set_wake_state("dormant · stale lap")
+            return False
+        skip = strategy_policy.lap_skip_reason(lap_state.get("driver", {}))
+        if skip is not None:
+            logger.info("Lap %d skipped (%s): no strategy pipeline call", lap, skip)
+            self._set_wake_state(f"dormant · {skip}")
+            return False
+        if not self._request.no_llm:
+            self._set_wake_state("awake · rich profile ungated")
+            return True
+
+        reason = strategy_policy.wake_reason(
+            lap_state,
+            total_laps,
+            sc_active=sc_active,
+            manual_override=self._manual_override_enabled(),
+        )
+        if reason is None:
+            self._set_wake_state("dormant · no admissible stop")
+            if not self._wait_for_dormant_progress(lap) or not self._manual_override_enabled():
+                return False
+            self._manual_wake_event.clear()
+            reason = "manual override"
+        self._set_wake_state(f"awake · {reason}")
+        return True
+
     def _step_once(
-        self,
-        laps_df: pd.DataFrame,
-        lap_state: dict[str, Any],
-        prev_lap_time: float,
-    ) -> float:
-        """Process one lap end-to-end and return the lap_time to carry forward."""
+        self, laps_df: pd.DataFrame, lap_state: dict[str, Any], context: strategy_context.LapContext
+    ) -> None:
+        """Publish a successful decision with its pre-inference memory snapshot."""
         from src.arcade.strategy_pipeline import run_strategy_pipeline
 
-        race_state = self._build_race_state(lap_state, prev_lap_time)
+        race_state = strategy_context.race_state_for_lap(
+            lap_state, self._request.risk_tolerance, context
+        )
+        if self._stop_event.is_set():
+            return
         # Captured BEFORE the pipeline call: this is the block as the model
         # actually saw it. `record()` below mutates the accumulator, so reading
         # it after would show this lap's own decision back to the dashboard
@@ -618,101 +504,11 @@ class SimConnector(threading.Thread):
             rec, race_state, lap_time_s, agent_outputs, memory_block, plan_changed
         )
         with self._state._lock:
+            if self._stop_event.is_set():
+                return
             self._state.latest = decision
             self._state.history.append(decision)
             self._state.error = None
-        return float(lap_time_s) if lap_time_s else prev_lap_time
-
-    def _warmup_models(self) -> None:
-        """Force-load the strategy pipeline and every sub-agent singleton
-        before the first lap so the user sees a clear "warming up" banner
-        in the dashboard instead of an empty card grid for 20 seconds.
-
-        - Importing ``src.arcade.strategy_pipeline`` triggers the chain of
-          ``src.agents.*`` imports (xgboost, torch, transformers, etc.).
-        - Calling ``_get_default_*_agent()`` on the four agents that expose
-          a singleton accessor materialises their model weights on GPU.
-        - Radio / RAG have no simple accessor and warm up naturally on the
-          first lap; still relatively cheap.
-        - The warmup runs after ``_emit_start`` so the dashboard already
-          has the StartEventDTO and can render the header immediately."""
-        with self._state._lock:
-            self._state.error = "Warming up strategy models…"
-        try:
-            import src.arcade.strategy_pipeline  # noqa: F401  (import for side effects)
-            from src.agents.pace_agent import _get_default_pace_agent
-            from src.agents.pit_strategy_agent import _get_default_pit_agent
-            from src.agents.race_situation_agent import _get_default_situation_agent
-            from src.agents.tire_agent import _get_default_tire_agent
-
-            _get_default_pace_agent()
-            _get_default_tire_agent()
-            _get_default_situation_agent()
-            _get_default_pit_agent()
-            logger.info("Strategy models warmed up")
-        except Exception as exc:
-            logger.warning("Warmup failed: %s — first lap will bear the cost", exc)
-        finally:
-            with self._state._lock:
-                self._state.error = None
-
-    def _load_radio_corpus(self, laps_df: pd.DataFrame) -> None:
-        """Mount the OpenF1 radio + RCM corpus for this GP and wire the NLP
-        pipeline the CLI uses.
-
-        Mirrors ``scripts/run_simulation_cli.py`` L1600-1638: ensure the
-        per-GP audio tree is on disk (lazy download on first run),
-        build a ``RadioPipelineRunner`` that the per-lap loop queries
-        for ``(radios, rcms)`` dicts shaped as the radio agent expects.
-        Without this step the Radio card / alerts feed stay silent for
-        the whole race and N28/N30 never fire on radio triggers.
-
-        Graceful degrade: on any failure (corpus missing, Whisper
-        unavailable, transcript cache corrupt), a warning is logged and
-        ``_radio_runner`` is left as ``None``; ``_build_race_state`` then
-        falls back to empty ``radio_msgs`` / ``rcm_events`` just like
-        before.
-        """
-        try:
-            from src.f1_strat_manager.data_cache import (
-                ensure_radio_corpus,
-                get_data_root,
-            )
-            from src.nlp.radio_runner import RadioPipelineRunner
-        except Exception as exc:
-            logger.warning(
-                "Radio corpus deps unavailable (%s) — radio agent will see no events", exc
-            )
-            return
-
-        with self._state._lock:
-            self._state.error = "Loading radio corpus…"
-        try:
-            ensure_radio_corpus(self._request.year, self._request.gp)
-            self._radio_runner = RadioPipelineRunner(
-                year=self._request.year,
-                gp_name=self._request.gp,
-                laps_df=laps_df,
-                data_root=get_data_root(),
-                whisper_model_name="turbo",
-                eager_transcribe=True,
-            )
-            logger.info(
-                "Radio corpus loaded: %d radios + %d rcms (%s)",
-                self._radio_runner.total_radios(),
-                self._radio_runner.total_rcms(),
-                self._radio_runner.slug,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Radio corpus load failed (%s: %s) — falling back to empty radios",
-                exc.__class__.__name__,
-                exc,
-            )
-            self._radio_runner = None
-        finally:
-            with self._state._lock:
-                self._state.error = None
 
     def _emit_start(self, lap_start: int, lap_end: int, total_laps: int) -> None:
         with self._state._lock:
@@ -737,107 +533,6 @@ class SimConnector(threading.Thread):
             lap_start,
             lap_end,
         )
-
-    def _load_laps_df(self, year: int) -> pd.DataFrame | None:
-        """Load the featured laps for `year`, augmented, for the agents to consume.
-
-        Never `read_parquet` this file raw. N04 drops `Time` and no published featured
-        parquet carries a `Time_s`, which is the column N11 trains its overtake gap on,
-        so a direct read silently degrades that gap to a lap-time delta: at Lusail the
-        model reads a 0.49 s mean gap where the actual gap is 3.29 s, and 90% of pairs look
-        like they are in the DRS window when 20% are.
-
-        The backend's loader had this fix and the CLI did not; the arcade did not either.
-        `augment_featured_laps` is the one place that owns it now.
-        """
-        from src.f1_strat_manager.data_cache import get_data_root
-
-        data_root = get_data_root()
-        path = data_root / "processed" / f"laps_featured_{year}.parquet"
-        if not path.exists():
-            logger.error("Featured laps parquet missing: %s", path)
-            return None
-        return augment_featured_laps(pd.read_parquet(path), year, data_root=data_root)
-
-    @staticmethod
-    def _resolve_race_dir(year: int, gp: str):
-        """Map a friendly GP name (``Australia``) to the on-disk folder
-        (``Melbourne``).
-
-        The arcade menu / CLI propagate the country-style labels in
-        ``GP_NAMES``, but the race data folders under ``data/raw/<year>/``
-        follow the FastF1 Location convention. ``GP_TO_LOCATION`` is the
-        single translation table; falls back to the raw name when already
-        a Location so ``--gp Melbourne`` shortcuts keep working. Also
-        tries the underscore variant because FastF1 emits ``Marina Bay``
-        / ``São Paulo`` with spaces but the raw folders use underscores."""
-        from src.f1_strat_manager.data_cache import get_data_root
-
-        base = get_data_root() / "raw" / str(year)
-        folder = GP_TO_LOCATION.get(gp, gp)
-        candidate = base / folder
-        if candidate.exists():
-            return candidate
-        alt = base / folder.replace(" ", "_")
-        if alt.exists():
-            return alt
-        return candidate  # report the primary miss so error messaging stays clean
-
-    def _build_race_state(self, lap_state: dict[str, Any], prev_lap_time: float):
-        """Delegate to the canonical builder, keeping only the arcade-side inputs.
-
-        The lap_state -> RaceState mapping lives in
-        ``src.agents.race_state_builder.build_race_state`` (#784): one
-        implementation shared by all three surfaces: this arcade, the CLI, and
-        the telemetry backend, which reaches it through a re-export shim (#786)
-        rather than keeping the copy it used to carry. So the defaults the
-        models receive no longer drift per surface.
-        The #465 position guard, the gap fallback rationale and
-        the #750 pace-delta axis are all documented there now. What stays here
-        is exactly what needs arcade instance state: sourcing ``radio_msgs`` /
-        ``rcm_events`` from the ``RadioPipelineRunner`` corpus so the Radio
-        agent sees the real OpenF1 team messages (same as the CLI; empty lists
-        when the corpus could not load), and the stateful Safety-Car
-        re-injection. Both are passed to the builder as parameters.
-
-        ``prev_lap_time`` is accepted but no longer read here: ``pace_delta_s``
-        was computed from it, and that was the wrong axis (#750, now
-        enforced by the canonical builder). Left in the signature rather than
-        removed, since the caller's per-lap bookkeeping that produces it
-        (``_step_once`` / ``_lap_time_from_state``) serves no other purpose
-        today and dropping it is a small cleanup outside this fix's scope.
-        """
-        from src.agents.race_state_builder import build_race_state
-
-        prepared = lap_state.get("_arcade_context")
-        if prepared is None:
-            lap_num = int(lap_state.get("lap_number", 1) or 1)
-            radio_msgs, rcm_events = self._collect_lap_context(lap_num)
-        else:
-            radio_msgs, rcm_events = prepared
-
-        return build_race_state(
-            lap_state,
-            risk_tolerance=self._request.risk_tolerance,
-            radio_msgs=radio_msgs,
-            rcm_events=rcm_events,
-        )
-
-    def _collect_lap_context(self, lap_num: int) -> tuple[list[dict], list[dict]]:
-        """Read this lap's radio context and advance the RCM tracker once."""
-        radio_msgs: list[dict] = []
-        rcm_events: list[dict] = []
-        if self._radio_runner is not None:
-            try:
-                radio_msgs, rcm_events = self._radio_runner.radios_for_lap(lap_num)
-            except (KeyError, ValueError, TypeError) as exc:
-                # A malformed lap or missing corpus column must not end the run.
-                logger.debug("radios_for_lap(%d) failed: %s", lap_num, exc)
-
-        self._sc_tracker.ingest(lap_num, rcm_events)
-        if self._sc_tracker.should_inject(lap_num):
-            rcm_events = list(rcm_events) + [self._sc_tracker.synthetic_event()]
-        return radio_msgs, rcm_events
 
 
 # --- Helpers exposed to the panel ----------------------------------------
@@ -909,7 +604,7 @@ def _dump_dataclass(obj: Any) -> dict[str, Any] | None:
     from dataclasses import asdict as _asdict
     from dataclasses import is_dataclass
 
-    if is_dataclass(obj):
+    if is_dataclass(obj) and not isinstance(obj, type):
         return _asdict(obj)
     return obj if isinstance(obj, dict) else None
 

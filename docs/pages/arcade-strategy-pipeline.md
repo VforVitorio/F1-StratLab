@@ -22,7 +22,10 @@ graph LR
         C2 -. startup failure before RUN .-> C5["f1-sim · PMV runner"]
     end
     subgraph arc["Arcade"]
-        A1[SimConnector thread] -->|lap state| A2[strategy_pipeline.py]
+        A1[SimConnector thread] -->|prepare race| AS[strategy_setup.py]
+        A1 -->|collect radio and race control| AC[strategy_context.py]
+        A1 -->|check eligibility| AP[strategy_policy.py]
+        A1 -->|eligible lap| A2[strategy_pipeline.py]
     end
     subgraph web["Web app"]
         W1[React SPA] -->|HTTP| W2["/api/v1/strategy/recommend"]
@@ -102,11 +105,25 @@ The lesson generalises beyond the arcade, and the strategy engine relearned it t
 
 ## SimConnector threading
 
-The arcade strategy driver is `src/arcade/strategy.py::SimConnector`. It is a plain Python class, not a Qt object, spawned as a `threading.Thread` from `F1ArcadeView._init_strategy_layer`.
+`F1ArcadeView._init_strategy_layer` starts one `SimConnector` thread per replay.
+The thread owns playback waits, manual activation and decision memory. Arcade
+and PITWALL read snapshots of the same locked `StrategyState`.
 
-- Owns a `StrategyState` dataclass caching the latest `LapDecision`, the per-agent outputs and playback metadata, behind a `threading.Lock`.
-- Owns the background thread that iterates `RaceReplayEngine.replay()` and calls `run_strategy_pipeline(race_state, laps_df, lap_state, memory=self._memory)` per lap. Passing `lap_state` is not optional: with it `None` the Monte Carlo falls back to the legacy seconds path and the projection layer is silently amputated, which is the one call shape these pages used to show.
-- Emits `StartEventDTO` once on the first frame, then `LapDecisionDTO` per lap.
+1. The connector loads the race via `strategy_setup`, publishes `StartEventDTO`,
+   then warms the models and loads optional radio data in that order.
+2. `ReplayContext` consumes radio and race control messages once per lap,
+   including laps before the selected range. A Safety Car deployment can
+   therefore affect a later lap even when inference skipped the deployment lap.
+3. `strategy_policy` checks playback lag and incomplete data. In deterministic
+   mode it also checks whether strategy should wake. The rich profile skips
+   this last gate.
+4. On eligible laps the connector passes the canonical race state, featured
+   data, raw lap and decision memory to `run_strategy_pipeline`. Monte Carlo
+   needs the raw lap for position projections. A successful call publishes
+   one `LapDecisionDTO` and appends it to history under the same lock.
+
+Escape and the window close button both request strategy cancellation,
+stop the broadcast and terminate the PITWALL companion.
 
 ## Why not SSE from the backend
 
