@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from src.arcade import strategy as arcade_strategy
-from src.arcade.strategy import SimConnector
+from src.arcade import strategy_setup
 
 
 def test_arcade_strategy_uses_the_shared_data_root(tmp_path, monkeypatch):
@@ -23,16 +22,15 @@ def test_arcade_strategy_uses_the_shared_data_root(tmp_path, monkeypatch):
         }
     ).to_parquet(featured_path, index=False)
 
-    connector = object.__new__(SimConnector)
-    real_augment = arcade_strategy.augment_featured_laps
+    real_augment = strategy_setup.augment_featured_laps
     forwarded_roots = []
 
     def record_data_root(frame, year, *, data_root=None):
         forwarded_roots.append(data_root)
         return real_augment(frame, year, data_root=data_root)
 
-    monkeypatch.setattr(arcade_strategy, "augment_featured_laps", record_data_root)
-    laps = connector._load_laps_df(2024)
+    monkeypatch.setattr(strategy_setup, "augment_featured_laps", record_data_root)
+    laps = strategy_setup.load_laps_df(2024)
 
     assert laps is not None
     assert laps[["GP_Name", "Driver", "LapNumber"]].to_dict("records") == [
@@ -42,4 +40,4 @@ def test_arcade_strategy_uses_the_shared_data_root(tmp_path, monkeypatch):
 
     race_dir = data_root / "raw" / "2099" / "Melbourne"
     race_dir.mkdir(parents=True)
-    assert connector._resolve_race_dir(2099, "Australia") == race_dir
+    assert strategy_setup.resolve_race_dir(2099, "Australia") == race_dir

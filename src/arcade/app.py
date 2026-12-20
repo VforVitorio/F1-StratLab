@@ -932,6 +932,8 @@ class F1ArcadeView(arcade.View):
             # key dismisses it.
             self._controls_legend.toggle()
         elif symbol == arcade.key.ESCAPE:
+            # Window.close() bypasses the window manager's on_close handler.
+            self.on_hide_view()
             self.window.close()
         elif symbol == arcade.key.SPACE:
             self._is_paused = not self._is_paused

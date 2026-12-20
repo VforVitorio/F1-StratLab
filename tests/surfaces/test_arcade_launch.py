@@ -74,6 +74,46 @@ def _finish_launch(menu, window) -> F1ArcadeView:
     return replay
 
 
+def test_escape_stops_strategy_and_companion_before_closing(monkeypatch, launch_window):
+    menu = _launch(monkeypatch, launch_window, "viewer", 2025, no_llm=True)
+    replay = _finish_launch(menu, launch_window)
+    stopped = []
+    launch_window.remove_handlers = lambda **kwargs: None
+    launch_window.close = lambda: stopped.append("window")
+    replay._strategy_connector.stop = lambda: stopped.append("strategy")
+    replay._stream_server.stop = lambda: stopped.append("stream")
+    replay._pitwall_proc = SimpleNamespace(
+        terminate=lambda: stopped.append("pitwall"), wait=lambda timeout: None
+    )
+    replay.on_key_press(arcade.key.ESCAPE, 0)
+    assert stopped[-1] == "window"
+    assert sorted(stopped[:-1]) == ["pitwall", "strategy", "stream"]
+
+
+@pytest.mark.parametrize(
+    ("pyglet", "backend", "expected"),
+    [
+        (None, None, "openal,directsound,silent"),
+        ("", None, "openal,directsound,silent"),
+        (None, "", "openal,directsound,silent"),
+        (" ", "openal, directsound, silent", "openal,directsound,silent"),
+        (None, "silent", "silent"),
+        ("openal", "silent", "openal"),
+    ],
+)
+def test_windows_launcher_respects_explicit_audio_preferences(
+    monkeypatch, launch_window, pyglet, backend, expected
+):
+    monkeypatch.setattr(arcade_main, "sys", SimpleNamespace(platform="win32"))
+    for name, value in (("PYGLET_AUDIO", pyglet), ("ARCADE_SOUND_BACKENDS", backend)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    _launch(monkeypatch, launch_window, "menu", 2025, no_llm=True)
+    assert os.environ["PYGLET_AUDIO"] == expected
+
+
 @pytest.mark.parametrize("route", ["menu", "viewer"])
 @pytest.mark.parametrize(
     ("explicit", "environment", "expected"),
