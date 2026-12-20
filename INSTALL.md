@@ -20,6 +20,15 @@ First-run downloads use the pinned snapshot. Use a fresh directory ending in
 from an earlier installation. The pin does not replace existing local files
 or cover external checkpoints such as RoBERTa and Whisper.
 
+### Upgrading an existing N14 cache
+
+The safety car model now counts each previous race once when computing the
+cluster prior. Its classifier, calibrator, feature manifest and labeled laps
+must come from the same snapshot. To keep your existing data, point
+`F1_STRAT_DATA_ROOT` at a new empty directory ending in `data` and run the
+[installation check](#check-the-installation). Keep that setting for later
+sessions. The first run downloads the full starter dataset.
+
 ## Prerequisites
 
 - Python **3.11.5 or later in the 3.11 series, or 3.12** (the project pins

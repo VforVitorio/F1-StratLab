@@ -55,7 +55,7 @@ COL_HEADLINE = "bright_white"
 # ── HuggingFace dataset identity ───────────────────────────────────────────────
 # Race data and model weights ship together. Update this commit as a single unit.
 HF_DATASET_REPO_ID: str = "VforVitorio/f1-strategy-dataset"
-HF_DATASET_REVISION: str = "7cc88c9ddfc8ab164f24257dca64c7e0253834d2"
+HF_DATASET_REVISION: str = "f42c686616d6c0ec60346a9c68192e119c4251fe"
 
 # ── Sentinel race for first-run smoke tests ────────────────────────────────────
 # We always pull at least one full GP folder during the default setup so the
