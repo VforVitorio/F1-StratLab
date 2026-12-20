@@ -162,19 +162,8 @@ def test_situation_no_llm_skips_rival_lookup_when_position_is_none(monkeypatch):
 
 @_skip_no_models
 def test_build_race_state_fails_loudly_instead_of_defaulting_position():
-    """F6 (arcade): ``_build_race_state`` must not fabricate a searchable P10/P99
-    car when ``position`` is ``None``.
-
-    The DNF/incomplete-lap guard (``_lap_skip_reason``) is supposed to skip this
-    lap before ``_build_race_state`` ever runs; reaching this method with
-    ``position=None`` means that invariant broke, and #465 makes it fail loudly
-    (caught by the driver loop's ``except Exception``, surfaced as ``state.error``)
-    instead of silently building a fake P10 car.
-    """
-    from src.arcade.strategy import SimConnector, SimulateRequestDTO, StrategyState
-
-    request = SimulateRequestDTO(year=2025, gp="Lusail", driver="VER", team="Red Bull Racing")
-    connector = SimConnector(request, StrategyState())
+    """Arcade must never fabricate a position for an incomplete lap."""
+    from src.arcade.strategy_context import race_state_for_lap
 
     lap_state = {
         "driver": {"position": None, "lap_time_s": 90.0, "compound": "MEDIUM", "tyre_life": 5},
@@ -185,4 +174,4 @@ def test_build_race_state_fails_loudly_instead_of_defaulting_position():
     }
 
     with pytest.raises(ValueError, match="position"):
-        connector._build_race_state(lap_state, prev_lap_time=89.0)
+        race_state_for_lap(lap_state, risk_tolerance=0.5, context=([], []))

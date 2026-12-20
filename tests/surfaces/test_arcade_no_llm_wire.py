@@ -1,25 +1,7 @@
-"""#1155: `no_llm` reaches `run_lap`'s profile, all the way from the request.
+"""Verify the Arcade request reaches the selected inference profile (#1155).
 
-`no_llm` was carried through two dataclasses and a constructor call and dropped
-at the last hop: `SimConnector._step_once` (`strategy.py:485`) called
-`run_strategy_pipeline` without it, and `run_strategy_pipeline`
-(`strategy_pipeline.py:33-38`) had no parameter to receive it and hardcoded
-`profile="rich"` (`:64`). Setting the flag on the arcade's request changed
-nothing, and a unit test of either end would have passed throughout: the
-request held the value, and `run_lap` already accepted a `profile` keyword.
-The defect lived in the hop between them, so the guard has to sit there too.
-
-`run_lap` is the only thing patched below. `_step_once`, `run_strategy_pipeline`
-and `_build_decision` all run for real, so a "fix" that reconnects the wire at
-the wrong hop (patching the middle back to a hardcoded profile, say) still
-fails this file, not just the line it touched.
-
-Data-tier (`skip_no_tire_models`): importing `src.arcade.strategy_pipeline` pulls
-in `src.strategy.inference.engine`, which pulls in the full agent stack, and
-`TireAgentConfig` reads `data/models/tire_degradation/routing_config.json` at
-import time regardless of which profile a test exercises. Runs locally + on the
-data tier; skips on bare CI, same as `tests/engine/test_engine_no_llm.py` and
-`tests/audit/test_engine_scope_defaults.py`, which import the same chain.
+Stub race-state construction and model inference. Exercise the real connector
+step, provider selection, pipeline wrapper and decision serialization.
 """
 
 from __future__ import annotations
@@ -90,7 +72,7 @@ def _fake_run_lap(captured: dict[str, Any]):
 def test_the_request_reaches_run_lap_as_the_matching_profile(monkeypatch, no_llm, expected_profile):
     """`no_llm=True/False` on the request must reach `run_lap` as `profile="no-llm"`/`"rich"`.
 
-    Drives the real `_step_once` end to end. `_build_race_state` is stubbed
+    Drives the real `_step_once` end to end. `race_state_for_lap` is stubbed
     because race-state construction is not the wire under test here (it has
     its own coverage elsewhere); `run_lap` is stubbed because calling it for
     real needs model weights and, on the rich profile, an LLM client. Every
@@ -105,10 +87,12 @@ def test_the_request_reaches_run_lap_as_the_matching_profile(monkeypatch, no_llm
 
     connector = _connector(no_llm)
     monkeypatch.setattr(
-        connector, "_build_race_state", lambda lap_state, prev_lap_time: _fake_race_state()
+        "src.arcade.strategy_context.race_state_for_lap", lambda *_args: _fake_race_state()
     )
 
-    connector._step_once(pd.DataFrame(), {"lap_number": 1, "driver": {"lap_time_s": 90.0}}, 90.0)
+    connector._step_once(
+        pd.DataFrame(), {"lap_number": 1, "driver": {"lap_time_s": 90.0}}, ([], [])
+    )
 
     assert captured.get("profile") == expected_profile, (
         f"no_llm={no_llm} on the request reached run_lap as "
