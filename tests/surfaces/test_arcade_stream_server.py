@@ -24,6 +24,34 @@ import pytest
 from src.arcade.stream import TelemetryStreamServer
 
 
+def test_accept_finishing_after_stop_cannot_subscribe(monkeypatch):
+    import socket
+
+    server = TelemetryStreamServer()
+    with socket.socket() as listener, socket.socket() as peer:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        peer.settimeout(2)
+        peer.connect(listener.getsockname())
+        accept = socket.socket.accept
+
+        def finish_during_shutdown(sock):
+            connection = accept(sock)
+            server.stop()
+            return connection
+
+        server._server_socket = listener
+        server._running = True
+        monkeypatch.setattr(socket.socket, "accept", finish_during_shutdown)
+        monkeypatch.setattr(server, "_keepalive_loop", lambda client: None)
+        try:
+            server._accept_loop()
+            assert server.client_count() == 0
+            assert peer.recv(1) == b""
+        finally:
+            server.stop()
+
+
 class _StalledClient:
     """A socket that never finishes a write, like a subscriber that stopped reading."""
 

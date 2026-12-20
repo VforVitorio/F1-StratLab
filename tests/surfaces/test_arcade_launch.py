@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import importlib
 import os
+import subprocess
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import dotenv.main
 import pytest
@@ -88,6 +90,26 @@ def test_escape_stops_strategy_and_companion_before_closing(monkeypatch, launch_
     replay.on_key_press(arcade.key.ESCAPE, 0)
     assert stopped[-1] == "window"
     assert sorted(stopped[:-1]) == ["pitwall", "strategy", "stream"]
+
+
+def test_slow_companion_is_reaped_after_kill():
+    proc = Mock(spec=subprocess.Popen)
+    proc.wait.side_effect = [subprocess.TimeoutExpired("pitwall", 3), 0]
+    proc.poll.return_value = None
+    assert F1ArcadeView._terminate(proc, "Pitwall") is None
+    proc.kill.assert_called_once()
+    assert proc.wait.call_count == 2
+
+
+def test_failed_shutdown_keeps_the_handle_for_retry():
+    proc = Mock(spec=subprocess.Popen)
+    proc.terminate.side_effect = PermissionError()
+    proc.poll.return_value = None
+    proc.kill.side_effect = PermissionError()
+    assert F1ArcadeView._terminate(proc, "Pitwall") is proc
+    proc.terminate.side_effect = None
+    proc.wait.return_value = 0
+    assert F1ArcadeView._terminate(proc, "Pitwall") is None
 
 
 @pytest.mark.parametrize(

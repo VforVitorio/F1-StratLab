@@ -544,28 +544,24 @@ class F1ArcadeView(arcade.View):
             self._close_handler = None
 
     @staticmethod
-    def _terminate(proc: subprocess.Popen | None, name: str) -> None:
-        """Stop a companion window process, whatever state it is in.
-
-        Three outcomes: it exits, it does not and gets killed, or it was
-        already gone. Every companion window goes through here, which is
-        the point: a second copy of this block would be the twin that stops
-        getting fixed, and for one release the Qt dashboard's teardown was
-        exactly that copy. One window is left and the helper stays anyway -
-        the reason it exists is about the block, not about the count.
-        """
+    def _terminate(proc: subprocess.Popen | None, name: str) -> subprocess.Popen | None:
+        """Retain the handle for a retry if neither shutdown attempt confirms exit."""
         if proc is None:
             return None
         try:
             proc.terminate()
             proc.wait(timeout=3.0)
-        except subprocess.TimeoutExpired:
-            logger.warning("%s did not exit in 3s — killing", name)
-            proc.kill()
-        except OSError as exc:
-            # terminate()/wait() on an already-dead or inaccessible process
-            # raise OSError subclasses; nothing else is documented for these.
-            logger.warning("%s teardown error: %s", name, exc)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            if proc.poll() is not None:
+                return None
+            logger.warning("%s did not stop gracefully (%s), forcing exit", name, exc)
+            try:
+                proc.kill()
+                proc.wait(timeout=3.0)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                if proc.poll() is None:
+                    logger.error("%s shutdown unconfirmed: %s", name, error)
+                    return proc
         return None
 
     # --- Arcade event loop -----------------------------------------------
