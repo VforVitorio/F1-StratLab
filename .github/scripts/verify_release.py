@@ -87,6 +87,9 @@ def _checkout(root: Path, tag: str) -> tuple[dict[str, str], dict]:
     telemetry_head = _git(root / TELEMETRY, "rev-parse", "--verify", "HEAD").decode().strip()
     if telemetry_head != telemetry_commit:
         raise ValueError(f"Telemetry HEAD {telemetry_head} differs from gitlink {telemetry_commit}")
+    for checkout in (root, root / TELEMETRY):
+        if _git(checkout, "diff", "--name-only", "--ignore-submodules=dirty", "HEAD", "--"):
+            raise ValueError(f"Tracked files differ from the tagged checkout in {checkout}")
     return {
         "tag": tag,
         "version": version,

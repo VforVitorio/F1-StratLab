@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing release tag to rebuild and upload
+        description: Existing vX.Y.Z tag containing the release verifier and immutable dataset pin
         required: true
         type: string
 
@@ -75,7 +75,12 @@ jobs:
           python-version: "3.11.5"
 
       - name: Verify release checkout
-        run: uv run --no-project python .github/scripts/verify_release.py --tag "$RELEASE_TAG"
+        run: |
+          if [[ ! -f .github/scripts/verify_release.py ]]; then
+            echo 'This tag predates release verification and cannot be rebuilt by this workflow.' >&2
+            exit 1
+          fi
+          uv run --no-project python .github/scripts/verify_release.py --tag "$RELEASE_TAG"
 
       - name: Set up Node
         uses: actions/setup-node@v7

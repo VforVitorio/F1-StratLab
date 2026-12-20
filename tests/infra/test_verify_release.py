@@ -151,6 +151,7 @@ def test_wheel_mismatch_blocks_manifest(
 
 def test_crlf_wheel_requires_matching_windows_checkout(release_repo: Path) -> None:
     source = "value = 1\r\n"
+    _git(release_repo / TELEMETRY, "config", "core.autocrlf", "true")
     _write(release_repo, SOURCE, source)
     wheel = _wheel(release_repo, source=source)
     manifest = release_repo / "release-artifacts.json"
@@ -175,6 +176,17 @@ def test_wrong_checkout_fails_preflight(
     result = _verify(release_repo)
     assert result.returncode == 1
     assert message in result.stderr
+
+
+@pytest.mark.parametrize("path, staged", [(DATA_CACHE, False), (DATA_CACHE, True), (SOURCE, False)])
+def test_uncommitted_source_fails_preflight(release_repo: Path, path: str, staged: bool) -> None:
+    with (release_repo / path).open("ab") as source:
+        source.write(b"\nextra = True\n")
+    if staged:
+        _git(release_repo, "add", DATA_CACHE)
+    result = _verify(release_repo)
+    assert result.returncode == 1
+    assert "Tracked files differ" in result.stderr
 
 
 def test_moving_dataset_revision_fails_preflight(release_repo: Path) -> None:
