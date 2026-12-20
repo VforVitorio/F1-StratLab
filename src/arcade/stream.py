@@ -198,22 +198,21 @@ class TelemetryStreamServer:
 
     def stop(self) -> None:
         """Close all sockets and signal the accept thread to exit."""
-        self._running = False
-        if self._server_socket is not None:
+        with self._clients_lock:
+            self._running = False
+            listener, self._server_socket = self._server_socket, None
+            clients, self._clients = self._clients, []
+        if listener is not None:
             try:
-                self._server_socket.close()
+                listener.close()
             except OSError:
                 # Already closed/broken (e.g. peer reset first), nothing to undo.
                 pass
-            self._server_socket = None
-        with self._clients_lock:
-            for client in list(self._clients):
-                try:
-                    client.close()
-                except OSError:
-                    # Same idempotent-close rationale as the server socket above.
-                    pass
-            self._clients.clear()
+        for client in clients:
+            try:
+                client.close()
+            except OSError:
+                pass
         logger.info("TelemetryStreamServer stopped")
 
     def broadcast(self, build: Callable[[], dict]) -> None:
@@ -352,9 +351,10 @@ class TelemetryStreamServer:
         # one DEBUG line the arcade's INFO level never shows: no PITWALL or Qt
         # window could ever attach again and nothing said why.
         consecutive_errors = 0
-        while self._running and self._server_socket is not None:
+        listener = self._server_socket
+        while self._running and listener is not None and listener is self._server_socket:
             try:
-                client_socket, addr = self._server_socket.accept()
+                client_socket, addr = listener.accept()
             except socket.timeout:
                 continue
             except OSError as err:
@@ -373,12 +373,15 @@ class TelemetryStreamServer:
                 time.sleep(ACCEPT_RETRY_DELAY_S)
                 continue
             consecutive_errors = 0
-            logger.info("Stream client connected from %s", addr)
             # Bounded so one stalled subscriber cannot freeze the replay's
             # own frame loop; a timeout is then treated as death, below.
             client_socket.settimeout(CLIENT_SEND_TIMEOUT_S)
             with self._clients_lock:
+                if not self._running or listener is not self._server_socket:
+                    client_socket.close()
+                    return
                 self._clients.append(client_socket)
+            logger.info("Stream client connected from %s", addr)
             threading.Thread(
                 target=self._keepalive_loop,
                 args=(client_socket,),
