@@ -6,6 +6,18 @@ PITWALL UI before installing the tool.
 
 ---
 
+## Release artifacts
+
+For releases that include `release-artifacts.json`, match the wheel's SHA-256
+to the digest in that file. The manifest identifies the exact release commit,
+the Telemetry commit bundled in the wheel and the Hugging Face dataset commit.
+F1 StratLab publishes its race data and trained weights in that same snapshot.
+
+First-run downloads use the pinned snapshot. Use a fresh directory ending in
+`data` for `F1_STRAT_DATA_ROOT` to reproduce a release without reusing files
+from an earlier installation. The pin does not replace existing local files
+or cover external checkpoints such as RoBERTa and Whisper.
+
 ## Prerequisites
 
 - Python **3.11.5 or later in the 3.11 series, or 3.12** (the project pins

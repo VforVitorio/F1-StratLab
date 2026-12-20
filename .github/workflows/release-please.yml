@@ -11,8 +11,7 @@ on:
         type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: release-please-${{ github.ref }}
@@ -20,8 +19,12 @@ concurrency:
 
 jobs:
   release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
@@ -37,20 +40,42 @@ jobs:
 
   publish-wheel:
     needs: release-please
-    if: ${{ needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch' }}
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
+          (needs.release-please.result == 'success' && needs.release-please.outputs.release_created == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || needs.release-please.outputs.tag_name }}
     steps:
+      - name: Validate release tag format
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Expected a release tag in vX.Y.Z format.' >&2
+            exit 1
+          fi
+
       # `submodules: recursive` bakes src/telemetry (the FastAPI backend) into
       # the wheel (PK-01 lesson). The Streamlit surface is retired (#551);
       # un-baking the backend is a named follow-up. fetch-depth: 0 so the build
       # is identical regardless of checkout depth.
       - uses: actions/checkout@v7
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: latest
+          python-version: "3.11.5"
+
+      - name: Verify release checkout
+        run: uv run --no-project python .github/scripts/verify_release.py --tag "$RELEASE_TAG"
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -67,19 +92,11 @@ jobs:
         working-directory: src/pitwall/ui
         run: npm run build
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          version: latest
-          python-version: "3.11.5"
-
-      - name: Verify release tag matches the package version
-        run: |
-          VERSION=$(grep -m1 '^version' pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')
-          test "$RELEASE_TAG" = "v$VERSION"
-
       - name: Build wheel and sdist
         run: uv build --python 3.11.5
+
+      - name: Verify wheel and write release manifest
+        run: uv run --no-project python .github/scripts/verify_release.py --tag "$RELEASE_TAG" --wheel dist/*.whl --manifest dist/release-artifacts.json
 
       - name: Install locked runtime dependencies
         run: uv sync --all-extras --frozen
@@ -102,7 +119,9 @@ jobs:
           from io import BytesIO
 
           from PIL import Image
+          from src.f1_strat_manager.data_cache import _resolve_repo
 
+          _resolve_repo()
           requirements = [
               re.sub(r"\s+", "", requirement.split(";", 1)[0]).lower()
               for requirement in distribution("f1-strat-manager").requires or []
@@ -137,7 +156,7 @@ jobs:
       - name: Upload artefacts to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$RELEASE_TAG" dist/*.whl dist/*.tar.gz --clobber
+        run: gh release upload "$RELEASE_TAG" dist/*.whl dist/*.tar.gz dist/release-artifacts.json --clobber
 
   # PK-02: release-please bumps pyproject.toml's version but never uv.lock's own
   # root `version` field, so the next `uv sync --frozen` CI run reds on the

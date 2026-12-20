@@ -165,6 +165,25 @@ jobs:
 
           verify_run cold.log "${clean_env[@]}" "${sim[@]}"
           grep -Fq 'Setup complete. Cached under' cold.log
+          "${clean_env[@]}" "$UV_TOOL_DIR/f1-strat-manager/bin/python" -I - <<'PY'
+          import hashlib
+          from pathlib import Path
+          from huggingface_hub import HfApi
+          from src.f1_strat_manager import data_cache as cache
+
+          paths = {
+              "data/models/safety_car_probability/lgbm_sc_v1.pkl",
+              "data/processed/laps_featured_2025.parquet",
+              "data/raw/2025/Melbourne/laps.parquet",
+          }
+          files = HfApi(token=False).get_paths_info(
+              cache.HF_DATASET_REPO_ID, sorted(paths), repo_type="dataset", revision=cache.HF_DATASET_REVISION
+          )
+          assert {item.path for item in files} == paths
+          for item in files:
+              assert item.lfs and hashlib.sha256(Path(item.path).read_bytes()).hexdigest() == item.lfs.sha256, item.path
+          print("Verified data and model bytes at", cache.HF_DATASET_REVISION)
+          PY
           "${offline[@]}" "$UV_TOOL_BIN_DIR/f1-strat" --doctor
           verify_run offline.log "${offline[@]}" "${sim[@]}"
 
