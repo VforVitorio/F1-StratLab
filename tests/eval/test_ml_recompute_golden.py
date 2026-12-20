@@ -38,12 +38,12 @@ pytestmark = pytest.mark.slow
 @pytest.mark.data
 @pytest.mark.skipif(not _HAS_SC, reason="SC model absent (CI runner without weights)")
 def test_sc_auc_pr_reproduces_exactly():
-    """SC AUC-PR reproduces its 0.0723 headline via the in-memory feature rebuild."""
+    """Reproduce the installed N14 manifest, including older four-decimal scores."""
     from src.strategy.eval.reproduce import _sc_auc_pr
 
     result = _sc_auc_pr()
     assert result.status == "reproduced"
-    assert result.reproduced is not None and abs(result.reproduced - 0.0723) < 0.01
+    assert result.reproduced == pytest.approx(result.published, abs=0.00005)
 
 
 @pytest.mark.data
