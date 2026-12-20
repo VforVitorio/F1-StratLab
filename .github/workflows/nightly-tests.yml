@@ -173,6 +173,9 @@ jobs:
 
           paths = {
               "data/models/safety_car_probability/lgbm_sc_v1.pkl",
+              "data/models/safety_car_probability/calibrator_sc_v1.pkl",
+              "data/models/safety_car_probability/feature_list_v1.json",
+              "data/processed/sc_labeled/sc_labeled_2023_2025.parquet",
               "data/processed/laps_featured_2025.parquet",
               "data/raw/2025/Melbourne/laps.parquet",
           }
@@ -181,7 +184,13 @@ jobs:
           )
           assert {item.path for item in files} == paths
           for item in files:
-              assert item.lfs and hashlib.sha256(Path(item.path).read_bytes()).hexdigest() == item.lfs.sha256, item.path
+              data = Path(item.path).read_bytes()
+              if item.lfs:
+                  assert hashlib.sha256(data).hexdigest() == item.lfs.sha256, item.path
+              else:
+                  # Small metadata files are regular Git blobs.
+                  blob = b"blob %d\0" % len(data) + data
+                  assert hashlib.sha1(blob, usedforsecurity=False).hexdigest() == item.blob_id, item.path
           print("Verified data and model bytes at", cache.HF_DATASET_REVISION)
           PY
           "${offline[@]}" "$UV_TOOL_BIN_DIR/f1-strat" --doctor
