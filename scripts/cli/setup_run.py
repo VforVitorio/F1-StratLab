@@ -124,29 +124,13 @@ def quiet_startup() -> Iterator[None]:
         yield
 
 
-def _warm_agents(mode: RunMode) -> None:
-    from src.agents.pace_agent import _get_default_pace_agent
-    from src.agents.radio_agent import CFG
-
-    _get_default_pace_agent()
-    _ = CFG.pipeline  # Accessing the property loads the radio checkpoints.
-    if mode.profile == "no-llm":
-        return
-
-    from src.agents.pit_strategy_agent import _get_default_pit_agent
-    from src.agents.race_situation_agent import _get_default_situation_agent
-    from src.agents.tire_agent import _get_default_tire_agent
-
-    _get_default_situation_agent()
-    _get_default_pit_agent()
-    _get_default_tire_agent()
-
-
 def prewarm_agents(mode: RunMode) -> bool:
     """Warm the shared models and report whether every warmup completed."""
     try:
         with quiet_startup():
-            _warm_agents(mode)
+            from src.strategy.startup import prewarm_models
+
+            prewarm_models(mode.profile, warm_nlp=True)
     except Exception:
         # Match the PMV's best-effort warmup. Inference reports actual failures.
         return False
