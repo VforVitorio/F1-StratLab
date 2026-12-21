@@ -66,8 +66,8 @@ def offline_race(tmp_path, monkeypatch):
         )
         return recommendation, {}
 
-    monkeypatch.setattr(strategy_setup, "warmup_models", lambda: None)
-    monkeypatch.setattr(strategy_setup, "load_radio_corpus", lambda year, gp, laps_df: None)
+    monkeypatch.setattr(strategy_setup, "_warm_models", lambda profile: None)
+    monkeypatch.setattr(strategy_setup, "load_radio_corpus", lambda *_: None)
     monkeypatch.setattr(strategy_context, "race_state_for_lap", race_state_for_lap)
     # Importing the real inference module reads the tire agent's model configuration.
     pipeline = ModuleType("src.arcade.strategy_pipeline")
@@ -287,20 +287,21 @@ def test_inference_error_is_visible_until_the_next_successful_lap(offline_race, 
     assert snapshot["finished"] is True
 
 
-def test_start_is_visible_during_warmup_and_replay_finishes_after_setup(offline_race, monkeypatch):
+@pytest.mark.parametrize("cancel", [True, False])
+def test_start_is_visible_during_warmup(offline_race, monkeypatch, cancel):
     state = StrategyState()
     warming = Event()
     release_warmup = Event()
     radio_started = Event()
 
-    def warmup_models():
+    def warmup_models(profile):
         warming.set()
         assert release_warmup.wait(_TIMEOUT)
 
-    def load_radio_corpus(year, gp, laps_df):
+    def load_radio_corpus(year, gp, laps_df, cancelled):
         radio_started.set()
 
-    monkeypatch.setattr(strategy_setup, "warmup_models", warmup_models)
+    monkeypatch.setattr(strategy_setup, "_warm_models", warmup_models)
     monkeypatch.setattr(strategy_setup, "load_radio_corpus", load_radio_corpus)
     with _running(_request(), state) as connector:
         try:
@@ -311,11 +312,16 @@ def test_start_is_visible_during_warmup_and_replay_finishes_after_setup(offline_
             assert snapshot["latest"] is None
             assert snapshot["finished"] is False
             assert not radio_started.is_set()
+            if cancel:
+                connector.stop()
         finally:
             release_warmup.set()
         _join(connector)
 
     snapshot = state.snapshot_dict()
+    if cancel:
+        assert not radio_started.is_set() and not snapshot["finished"] and not snapshot["latest"]
+        return
     assert radio_started.is_set()
     assert _decision_laps(snapshot) == list(range(1, _TOTAL_LAPS + 1))
     assert snapshot["latest"]["lap_number"] == _TOTAL_LAPS
