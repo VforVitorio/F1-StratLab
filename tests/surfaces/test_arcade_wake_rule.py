@@ -79,7 +79,8 @@ def test_replay_ingests_every_lap_but_only_steps_when_eligible(monkeypatch, no_l
 
     monkeypatch.setattr(strategy_setup, "load_laps_df", lambda year: pd.DataFrame())
     monkeypatch.setattr(strategy_setup, "resolve_race_dir", lambda year, gp: Path("."))
-    monkeypatch.setattr(strategy_setup, "warmup_models", lambda: None)
+    monkeypatch.setattr(strategy_setup, "featured_path", lambda year: Path(__file__))
+    monkeypatch.setattr(strategy_setup, "_warm_models", lambda profile: None)
     monkeypatch.setattr(strategy_setup, "load_radio_corpus", lambda *_: Runner())
     monkeypatch.setattr(replay_module, "RaceReplayEngine", lambda *args, **kwargs: Engine())
     connector = _connector(lap_range=(4, 12), no_llm=no_llm)

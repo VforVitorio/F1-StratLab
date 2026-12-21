@@ -360,8 +360,7 @@ class SimConnector(threading.Thread):
         """One-shot replay loop: load data, emit start, iterate laps."""
         self._provider = resolve_provider(self._request.provider, no_llm=self._request.no_llm)
 
-        laps_df = strategy_setup.load_laps_df(self._request.year)
-        if laps_df is None:
+        if not strategy_setup.featured_path(self._request.year).is_file():
             self._set_error(f"laps_featured_{self._request.year}.parquet missing")
             return
 
@@ -384,13 +383,17 @@ class SimConnector(threading.Thread):
         self._emit_start(lap_start, lap_end, engine.total_laps)
 
         self._set_error("Warming up strategy models…")
-        strategy_setup.warmup_models()
+        laps_df = strategy_setup.prepare_laps(self._request.year, no_llm=self._request.no_llm)
         if self._stop_event.is_set():
             self._set_error(None)
             return
         self._set_error("Loading radio corpus…")
-        runner = strategy_setup.load_radio_corpus(self._request.year, self._request.gp, laps_df)
+        runner = strategy_setup.load_radio_corpus(
+            self._request.year, self._request.gp, laps_df, self._stop_event.is_set
+        )
         self._set_error(None)
+        if self._stop_event.is_set():
+            return
         context = strategy_context.ReplayContext(runner)
         if self._request.no_llm:
             self._set_wake_state("dormant · awaiting admissible stop")
