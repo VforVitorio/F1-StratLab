@@ -45,6 +45,9 @@ def _lap(session, number):
 def test_corpus_owns_silent_laps_and_tracker_stays_within_run(
     monkeypatch, tmp_path, args, console, kind
 ):
+    folder = tmp_path / "processed/race_radios/2025/australia"
+    folder.mkdir(parents=True)
+    (folder / "rcm.parquet").touch()
     calls = []
     laps_df = pd.DataFrame()
     radios = [{"driver": "NOR", "text": "Copy"}, {"driver": "VER", "text": "Understood"}]
@@ -62,8 +65,11 @@ def test_corpus_owns_silent_laps_and_tracker_stays_within_run(
                 "gp_name": "Melbourne",
                 "data_root": tmp_path,
                 "whisper_model_name": "base",
-                "eager_transcribe": True,
+                "eager_transcribe": False,
             }
+
+        def prepare_transcripts(self, cancelled):
+            calls.append("transcribe")
 
         def total_radios(self):
             return 2
@@ -108,12 +114,25 @@ def test_corpus_owns_silent_laps_and_tracker_stays_within_run(
     assert _lap(fresh, 6).rcm_events == []
     assert _lap(session, 7).rcm_events == [release]
     assert _lap(session, 8).rcm_events == []
-    assert calls == [(2025, "Melbourne"), "load", 5, 6, (2025, "Melbourne"), "load", 6, 7, 8]
+    assert calls == [
+        (2025, "Melbourne"),
+        "load",
+        "transcribe",
+        5,
+        6,
+        (2025, "Melbourne"),
+        "load",
+        "transcribe",
+        6,
+        7,
+        8,
+    ]
 
 
 @pytest.mark.parametrize("disabled", [True, False], ids=["disabled", "load-failure"])
-def test_positive_cadence_falls_back_to_synthetic(monkeypatch, args, console, disabled):
+def test_positive_cadence_falls_back_to_synthetic(monkeypatch, tmp_path, args, console, disabled):
     args.no_real_radios = disabled
+    monkeypatch.setattr(data_cache, "get_data_root", lambda: tmp_path)
     attempts = []
 
     def ensure_corpus(year, gp):
@@ -192,3 +211,12 @@ def test_reads_cached_transcript_through_real_corpus_loader(monkeypatch, tmp_pat
         {"driver": "NOR", "lap": 5, "text": "Copy that.", "timestamp": None}
     ]
     assert _lap(session, 6).radio_msgs == []
+
+
+def test_missing_tables_allow_synthetic_radio(monkeypatch, tmp_path, args, console):
+    monkeypatch.setenv("F1_STRAT_OFFLINE", "1")
+    monkeypatch.setattr(data_cache, "get_data_root", lambda: tmp_path)
+    session = radio.RadioSession(args, pd.DataFrame(), console)
+    assert session.corpus_counts is None
+    assert _lap(session, 6).radio_msgs
+    assert "radio corpus unavailable" in console.file.getvalue()

@@ -10,9 +10,9 @@ from types import ModuleType
 
 import pytest
 
-import scripts.cli.setup_run as setup_run_module
 from scripts.cli.setup_run import RunMode, prewarm_agents, quiet_startup, setup_run
 from src.f1_strat_manager.provider import ProviderError
+from src.strategy import startup
 
 _PROVIDER = "F1_LLM_PROVIDER"
 
@@ -142,10 +142,10 @@ def test_offline_ignores_provider_and_creates_no_clients(
 
 
 def test_prewarm_failure_is_reported_without_raising(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(_mode: RunMode) -> None:
+    def fail(_mode, **kwargs) -> None:
         raise RuntimeError("fixture failure")
 
-    monkeypatch.setattr(setup_run_module, "_warm_agents", fail)
+    monkeypatch.setattr(startup, "prewarm_models", fail)
 
     assert prewarm_agents(RunMode(provider=None)) is False
 

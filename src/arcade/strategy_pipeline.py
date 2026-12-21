@@ -21,7 +21,7 @@ import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pandas as pd
 
@@ -101,7 +101,7 @@ def run_strategy_pipeline(
 
     DEBUG and not INFO: this runs once per lap of every arcade race.
     """
-    profile = "no-llm" if no_llm else "rich"
+    profile: Literal["rich", "no-llm"] = "no-llm" if no_llm else "rich"
     with _lap_provider(provider, no_llm=no_llm):
         rec, agent_outputs, timings = run_lap(
             race_state, laps_df, lap_state, profile=profile, memory=memory

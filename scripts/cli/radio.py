@@ -111,22 +111,15 @@ def _load_corpus(
     args: Namespace, laps_df: DataFrame, console: Console
 ) -> RadioPipelineRunner | None:
     try:
-        from src.f1_strat_manager.data_cache import ensure_radio_corpus, get_data_root
-        from src.nlp.radio_runner import RadioPipelineRunner
+        from src.strategy.startup import load_radio
 
-        ensure_radio_corpus(args.year, args.gp_name)
         with console.status(
             f"[dim]Loading radio corpus + Whisper {args.whisper_model}…[/dim]",
             spinner="dots",
         ):
-            corpus = RadioPipelineRunner(
-                year=args.year,
-                gp_name=args.gp_name,
-                laps_df=laps_df,
-                data_root=get_data_root(),
-                whisper_model_name=args.whisper_model,
-                eager_transcribe=True,
-            )
+            corpus = load_radio(args.year, args.gp_name, laps_df, args.whisper_model)
+        if corpus is None:
+            return None
         console.print(
             f"[dim]radio corpus  : {corpus.total_radios()} radios + "
             f"{corpus.total_rcms()} rcms loaded for {corpus.slug}[/dim]"
@@ -168,7 +161,8 @@ class RadioSession:
         gap_ahead: float,
     ) -> None:
         """Attach messages to an eligible lap before its shared inference call."""
-        radios, rcms = [], []
+        radios: list[dict] = []
+        rcms: list[dict] = []
         sim_radio = sim_rcm = None
         if self._corpus is not None:
             radios, rcms = self._corpus.radios_for_lap(lap_num)
