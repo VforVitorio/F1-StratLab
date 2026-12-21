@@ -49,7 +49,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import pandas as pd
 
@@ -156,6 +156,8 @@ class WhisperTranscriber:
         if not audio_path.exists():
             raise FileNotFoundError(audio_path)
         self.ensure_loaded()
+        model = self._model
+        assert model is not None
         import librosa
         import numpy as np
         import soundfile as sf
@@ -167,7 +169,7 @@ class WhisperTranscriber:
         if src_sr != 16000:
             audio = librosa.resample(audio, orig_sr=src_sr, target_sr=16000)
         audio = np.ascontiguousarray(audio, dtype=np.float32)
-        result = self._model.transcribe(  # type: ignore[union-attr]
+        result = model.transcribe(
             audio,
             task="transcribe",
             language="en",
@@ -290,8 +292,13 @@ class RadioPipelineRunner:
         self._cache_path = self._resolve_cache_path()
         self.transcripts = self._load_transcript_cache(self._cache_path)
 
-        if self.eager_transcribe and not self.disable_transcription:
-            self._transcribe_all()
+        if self.eager_transcribe:
+            self.prepare_transcripts()
+
+    def prepare_transcripts(self, cancelled: Callable[[], bool] | None = None) -> None:
+        """Transcribe uncached audio, or return when transcription is disabled."""
+        if not self.disable_transcription and not (cancelled and cancelled()):
+            self._transcribe_all(cancelled)
 
     def close(self) -> None:
         """Release the parquet DataFrames so the GC can reclaim them.
@@ -511,7 +518,7 @@ class RadioPipelineRunner:
 
     # ── Transcription pass ──────────────────────────────────────────────────
 
-    def _transcribe_all(self) -> None:
+    def _transcribe_all(self, cancelled: Callable[[], bool] | None = None) -> None:
         """Transcribe every uncached MP3 referenced by the radio table.
 
         Iterates the radio rows in their natural (chronological) order,
@@ -552,6 +559,8 @@ class RadioPipelineRunner:
             if key in self.transcripts:
                 continue
 
+            if cancelled and cancelled():
+                break
             self._transcribe_one(rel)
             new_since_save += 1
             if new_since_save >= CHECKPOINT_EVERY:
