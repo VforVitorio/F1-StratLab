@@ -65,7 +65,7 @@ def read_transcripts(path: Path, year: int, slug: str, *, model: str | None = No
         source = (root / str(year) / resolve_gp_slug(slug) / "transcripts.json").resolve()
         if source.is_relative_to(root) and source != path.resolve():
             paths.append(source)
-    entries = {}
+    entries: dict[str, dict] = {}
     for source in paths:
         for key, entry in read_local_transcripts(source).items():
             if model is None or entry.get("model") == model:

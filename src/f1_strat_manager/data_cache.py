@@ -384,10 +384,11 @@ def _cached_snapshot_files(data_root: Path, allow_patterns: list[str]) -> list[s
     cached: list[str] = []
     for pattern in allow_patterns:
         relative = pattern.removeprefix("data/")
+        paths: Iterable[Path]
         if relative.endswith("/**"):
             paths = (data_root / relative.removesuffix("/**")).rglob("*")
         else:
-            paths = iter((data_root / relative,))
+            paths = (data_root / relative,)
         for path in paths:
             if path.is_file():
                 cached.append(escape(f"data/{path.relative_to(data_root).as_posix()}"))
