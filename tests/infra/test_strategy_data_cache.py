@@ -32,6 +32,29 @@ def test_data_root_is_canonical(tmp_path, monkeypatch, checkout, override):
     assert expected.is_dir()
 
 
+def test_local_race_prepares_shared_assets_only(tmp_path, monkeypatch):
+    from scripts.cli import runner
+
+    root = tmp_path / "assets"
+    race = root / "raw/2025/Local"
+    race.mkdir(parents=True)
+    (race / "laps.parquet").touch()
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(root))
+    monkeypatch.delenv("F1_STRAT_OFFLINE", raising=False)
+    monkeypatch.delenv("F1_STRAT_NO_FIRST_RUN", raising=False)
+    monkeypatch.setattr(runner, "pick_race", lambda races: races[0])
+
+    def download(patterns, **kwargs):
+        assert not any(pattern.startswith("data/raw/") for pattern in patterns)
+        for path in data_cache._missing_strategy_assets(root, 2025):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+    monkeypatch.setattr(data_cache, "_snapshot_download", download)
+    assert runner._pick_prepared_race(["Local"]) == race
+    assert (root / "processed/laps_featured_2025.parquet").is_file()
+
+
 def test_selected_strategy_race_prepares_and_reuses_custom_cache(tmp_path, monkeypatch):
     data_root = tmp_path / "strategy-assets"
     monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(data_root))

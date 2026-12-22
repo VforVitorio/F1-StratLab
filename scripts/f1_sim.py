@@ -149,9 +149,9 @@ def _prepare_strategy_cache(
 
             return ensure_strategy_data(args.year, race_dir.name, show_progress=True)
         if not args.featured and (race_dir / "laps.parquet").is_file():
-            from src.f1_strat_manager.data_cache import ensure_models
+            from src.f1_strat_manager.data_cache import ensure_strategy_assets
 
-            ensure_models(show_progress=True)
+            ensure_strategy_assets(args.year, args.gp_name)
     except (OSError, RuntimeError, ValueError) as error:
         parser.error(f"could not prepare {args.gp_name} {args.year}. {error}")
     return race_dir
@@ -408,17 +408,15 @@ def main() -> None:
             else:
                 os.environ[dotenv_disabled] = previous_dotenv_setting
 
-    if not args.no_real_radios and args.whisper_model != "turbo":
-        # The original runner checks only the default Whisper cache.
-        from src.f1_strat_manager.data_cache import ensure_radio_corpus
-
-        try:
-            ensure_radio_corpus(args.year, args.gp_name, whisper_model=args.whisper_model)
-        except Exception as exc:
-            print(f"Optional radio download failed ({type(exc).__name__})", file=sys.stderr)
+    from src.f1_strat_manager.data_cache import radio_model
 
     sys.argv = [sys.argv[0], *_runner_arguments(args)]
-    simulation_main()
+    # The original runner prepares audio without passing its model selection.
+    token = radio_model.set(args.whisper_model)
+    try:
+        simulation_main()
+    finally:
+        radio_model.reset(token)
 
 
 if __name__ == "__main__":

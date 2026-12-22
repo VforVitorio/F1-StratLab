@@ -346,6 +346,22 @@ def test_f1_sim_rejects_unverifiable_featured_season(
     assert "Traceback" not in error
 
 
+def test_delegated_radio_model_is_scoped_to_one_run(monkeypatch, strategy_input_paths):
+    from src.f1_strat_manager.data_cache import radio_model
+
+    metadata, featured = strategy_input_paths
+    metadata.write_text('{"year": 2025}', encoding="utf-8")
+    pd.DataFrame({"Year": [2025]}).to_parquet(featured)
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--whisper-model", "base"])
+    models = []
+    runner = ModuleType("scripts.run_simulation_cli")
+    runner.main = lambda: models.append(radio_model.get())
+    monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", runner)
+    f1_sim.main()
+    assert models == ["base"]
+    assert radio_model.get() == "turbo"
+
+
 @pytest.mark.parametrize("year_args", [[], ["--year", "2025"]], ids=["default", "explicit"])
 def test_f1_sim_preserves_2025_custom_data_paths(monkeypatch, strategy_input_paths, year_args):
     metadata, featured = strategy_input_paths
