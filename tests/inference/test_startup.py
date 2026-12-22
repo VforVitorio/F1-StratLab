@@ -43,7 +43,7 @@ def test_cancel_between_clips_keeps_completed_transcripts(monkeypatch, tmp_path)
     )
     monkeypatch.setattr(data_cache, "get_data_root", lambda: tmp_path)
 
-    monkeypatch.setattr(data_cache, "ensure_radio_corpus", lambda *_: None)
+    monkeypatch.setattr(data_cache, "ensure_radio_corpus", lambda *_, **kw: None)
     stopped = threading.Event()
 
     def transcribe(self, path):
@@ -66,7 +66,7 @@ def test_failed_audio_download_keeps_local_race_control(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(data_cache, "get_data_root", lambda: tmp_path)
 
-    def unavailable(*args):
+    def unavailable(*args, **kwargs):
         raise OSError("offline")
 
     monkeypatch.setattr(data_cache, "ensure_radio_corpus", unavailable)

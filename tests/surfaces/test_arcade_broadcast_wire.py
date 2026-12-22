@@ -264,12 +264,10 @@ def test_location_is_published_and_can_genuinely_disagree_with_the_label():
 
     Hand-setting the two fields to differ in the fixture and then asserting
     they differed would only verify that a dict copy copies two keys. This
-    one exercises the real resolver: on
-    the fallback path `get_gp_names` returns a hardcoded 2024 table, and a
-    2025 round then carries the wrong race. That fallback also names the
-    session pickle, so the divergence mislabels the cache too.
+    one exercises the real resolver for years without a dedicated calendar.
+    Their fallback can disagree with the actual location from FastF1.
     """
-    from src.arcade.config import GP_NAMES, get_gp_names
+    from src.arcade.config import get_gp_names
 
     wire = _snapshot(_session(), frame_idx=0)
     assert wire["location"], "the folder-resolving field must be on the wire"
@@ -277,7 +275,7 @@ def test_location_is_published_and_can_genuinely_disagree_with_the_label():
     canonical = get_gp_names(2025)
     fallback = get_gp_names(1999)  # no such calendar -> the hardcoded table
 
-    assert fallback is GP_NAMES, "an absent year must fall back, not raise"
+    assert fallback[3] == "Australia", "an absent year uses the legacy calendar"
     disagreeing = {rnd for rnd in canonical if rnd in fallback and canonical[rnd] != fallback[rnd]}
     assert disagreeing, "if the two tables agreed everywhere, location would be redundant"
 

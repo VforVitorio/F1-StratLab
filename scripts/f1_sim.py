@@ -125,23 +125,36 @@ def _verify_featured_season(featured: Path, parser: argparse.ArgumentParser) -> 
 
 def _prepare_strategy_cache(
     args: argparse.Namespace, raw_dir: Path, featured: Path, parser: argparse.ArgumentParser
-) -> None:
-    """Prepare missing default files before the driver data lookup."""
-    if args.no_first_run:
-        return
+) -> Path:
+    """Prepare default inputs while preserving explicit local file selections."""
+    from scripts.cli.pickers import _calendar_order
+    from src.f1_strat_manager.data_cache import race_folder
 
-    from src.f1_strat_manager.data_cache import ensure_setup, is_first_run
+    requested = raw_dir / args.gp_name
+    folder = race_folder(args.year, args.gp_name)
+    race_dir = (
+        requested if args.raw_dir or (requested / "laps.parquet").is_file() else raw_dir / folder
+    )
+    if args.no_first_run or os.environ.get("F1_STRAT_NO_FIRST_RUN") == "1":
+        return race_dir
 
-    if is_first_run():
-        race_dir = raw_dir / args.gp_name
-        if args.raw_dir or (race_dir / "metadata.json").exists():
-            _verify_raw_season(race_dir, parser)
-        if args.featured or featured.exists():
-            _verify_featured_season(featured, parser)
-        ensure_setup()
+    if args.raw_dir or (race_dir / "metadata.json").is_file():
+        _verify_raw_season(race_dir, parser)
+    if args.featured or featured.is_file():
+        _verify_featured_season(featured, parser)
 
-    # The runner must use the files checked after setup without refreshing the cache again.
-    args.no_first_run = True
+    try:
+        if not args.raw_dir and race_dir.name in _calendar_order(args.year):
+            from src.f1_strat_manager.data_cache import ensure_strategy_data
+
+            return ensure_strategy_data(args.year, race_dir.name, show_progress=True)
+        if not args.featured and (race_dir / "laps.parquet").is_file():
+            from src.f1_strat_manager.data_cache import ensure_strategy_assets
+
+            ensure_strategy_assets(args.year, args.gp_name)
+    except (OSError, RuntimeError, ValueError) as error:
+        parser.error(f"could not prepare {args.gp_name} {args.year}. {error}")
+    return race_dir
 
 
 def _runner_arguments(args: argparse.Namespace) -> list[str]:
@@ -321,7 +334,9 @@ def parse_and_validate(
     dotenv_path = _REPO_ROOT / ".env"
     load_cli_env(dotenv_path, no_llm=args.no_llm)
     raw_dir, featured = _resolve_data_paths(args)
-    _prepare_strategy_cache(args, raw_dir, featured, parser)
+    race_dir = _prepare_strategy_cache(args, raw_dir, featured, parser)
+    args.gp_name = race_dir.name
+    raw_dir = race_dir.parent
 
     from scripts.cli.pickers import _load_driver_data
 
@@ -357,7 +372,7 @@ def parse_and_validate(
         if not any(lap_range[0] <= lap <= lap_range[1] for lap in valid_laps):
             parser.error("the selected range contains no complete lap for this driver")
 
-    _verify_raw_season(raw_dir / args.gp_name, parser)
+    _verify_raw_season(race_dir, parser)
     _verify_featured_season(featured, parser)
     try:
         args.provider = resolve_launch_provider(
@@ -370,6 +385,7 @@ def parse_and_validate(
     args.no_llm = args.provider is None
     args.raw_dir = str(raw_dir)
     args.featured = str(featured)
+    args.no_first_run = True  # The PMV receives the validated paths and skips its bootstrap.
     args.lap_range = lap_range
     return args
 
@@ -392,8 +408,15 @@ def main() -> None:
             else:
                 os.environ[dotenv_disabled] = previous_dotenv_setting
 
+    from src.f1_strat_manager.data_cache import radio_model
+
     sys.argv = [sys.argv[0], *_runner_arguments(args)]
-    simulation_main()
+    # The original runner prepares audio without passing its model selection.
+    token = radio_model.set(args.whisper_model)
+    try:
+        simulation_main()
+    finally:
+        radio_model.reset(token)
 
 
 if __name__ == "__main__":

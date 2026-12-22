@@ -160,8 +160,8 @@ def test_single_and_h2h_runs_keep_fresh_state_in_one_worker(monkeypatch, tmp_pat
     )
     selection = ("Melbourne", "NOR", None, "5-7")
     monkeypatch.setattr(runner, "pick_race", lambda _races: selection[0])
-    monkeypatch.setattr(runner, "pick_driver", lambda *_args: (selection[1], "McLaren"))
-    monkeypatch.setattr(runner, "pick_rival_code", lambda *_args: selection[2])
+    monkeypatch.setattr(runner, "pick_driver", lambda *_args, raw_dir: (selection[1], "McLaren"))
+    monkeypatch.setattr(runner, "pick_rival_code", lambda *_args, raw_dir: selection[2])
     monkeypatch.setattr(runner, "pick_laps", lambda *_args: selection[3])
     monkeypatch.setattr(runner, "pick_provider", lambda _dotenv_path: "no-llm")
 
@@ -173,6 +173,7 @@ def test_single_and_h2h_runs_keep_fresh_state_in_one_worker(monkeypatch, tmp_pat
 
         def capture_run(args, fallback_cmd, *, request_id, t0_ns):
             assert (args.gp_name, args.driver, args.rival, args.laps) == selection
+            assert Path(args.raw_dir) == DATA_ROOT / "raw/2025"
             assert args.team == "McLaren" and args.no_llm and args.provider is None
             if selection not in baseline:
                 baseline[selection] = _run_legacy(fallback_cmd[2:], tmp_path / "pmv-capture")

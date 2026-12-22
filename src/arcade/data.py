@@ -537,7 +537,7 @@ def _repair_session_stints(session) -> None:
 def _enable_fastf1_cache() -> None:
     """Point FastF1 at the repo-local cache. Idempotent, safe across spawn."""
     FASTF1_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    fastf1.Cache.enable_cache(str(FASTF1_CACHE_DIR))
+    fastf1.Cache.configure(cache_dir=str(FASTF1_CACHE_DIR))
 
 
 def _compound_to_int(compound: Any) -> int:
