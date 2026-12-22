@@ -5,7 +5,7 @@ All interactive Rich prompts for the F1 CLI launcher.
 Functions
 ---------
 discover_races(repo_root, year) → list[str]
-    Scan data/raw/<year>/ and return sorted race names.
+    List the supported calendar and any additional local races.
 
 pick_mode()           → 'single' | 'h2h' | 'quit'
 pick_race(races)      → str
@@ -210,12 +210,13 @@ def _calendar_order(year: int) -> dict[str, int]:
     except ImportError:
         return {}
 
-    rounds_by_folder = {race_folder(year, name): rnd for rnd, name in get_gp_names(year).items()}
+    rounds = get_gp_names(year)
+    rounds_by_folder = {race_folder(year, name): rnd for rnd, name in rounds.items()}
     return rounds_by_folder
 
 
 def discover_races(repo_root: Path, year: int = 2025) -> list[str]:
-    """Return the race directories under the data root, in calendar order.
+    """Return the strategy calendar even when the data root is empty.
 
     Historically this joined ``repo_root / "data" / "raw" / <year>`` because
     the CLI only ran from a git checkout. Now that ``f1-strat`` can be
@@ -232,13 +233,10 @@ def discover_races(repo_root: Path, year: int = 2025) -> list[str]:
     except ImportError:
         raw_dir = repo_root / "data" / "raw" / str(year)
 
-    if not raw_dir.exists():
-        return []
-    # Only return folders that actually contain race files: empty
-    # placeholders from a partial download would otherwise crash the
-    # downstream RaceReplayEngine.
-    downloaded = [d.name for d in raw_dir.iterdir() if d.is_dir() and any(d.iterdir())]
     rounds_by_folder = _calendar_order(year)
+    races = set(rounds_by_folder) if year == 2025 else set()
+    if raw_dir.is_dir():
+        races.update(path.name for path in raw_dir.iterdir() if (path / "laps.parquet").is_file())
 
     def by_round_then_name(folder: str) -> tuple[int, str]:
         """A folder the calendar does not know keeps its place at the end.
@@ -248,7 +246,7 @@ def discover_races(repo_root: Path, year: int = 2025) -> list[str]:
         """
         return (rounds_by_folder.get(folder, _UNKNOWN_ROUND), folder)
 
-    return sorted(downloaded, key=by_round_then_name)
+    return sorted(races, key=by_round_then_name)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -358,13 +356,19 @@ def pick_driver(
     label: str = "Driver",
     repo_root: Path | None = None,
     gp_name: str | None = None,
+    *,
+    raw_dir: Path | None = None,
 ) -> tuple[str, str]:
     """Select a participant from the chosen race and resolve its team.
 
     If race participants cannot be read, fall back to manual entry.
     """
     console.print()
-    drivers = _load_driver_data(repo_root, gp_name) if repo_root is not None and gp_name else {}
+    drivers = (
+        _load_driver_data(repo_root, gp_name, raw_dir=raw_dir)
+        if repo_root is not None and gp_name
+        else {}
+    )
     if drivers:
         codes = sorted(drivers)
         options = [f"{code}  ·  {drivers[code][0]}" for code in codes]
@@ -411,10 +415,16 @@ def pick_rival_code(
     repo_root: Path | None = None,
     gp_name: str | None = None,
     driver_code: str | None = None,
+    *,
+    raw_dir: Path | None = None,
 ) -> str:
     """Ask for a rival driver code; resolves and displays team for confirmation."""
     console.print()
-    drivers = _load_driver_data(repo_root, gp_name) if repo_root is not None and gp_name else {}
+    drivers = (
+        _load_driver_data(repo_root, gp_name, raw_dir=raw_dir)
+        if repo_root is not None and gp_name
+        else {}
+    )
     if drivers:
         codes = [code for code in sorted(drivers) if code != (driver_code or "").upper()]
         if codes:

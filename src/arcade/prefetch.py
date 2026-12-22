@@ -156,7 +156,14 @@ def _attempt(
     end an unattended run. Returns the outcome and the detail worth printing.
     """
     try:
-        prepare_race(year, round_, gp_name, strategy_enabled=with_radio, on_progress=on_progress)
+        prepare_race(
+            year,
+            round_,
+            gp_name,
+            strategy_enabled=False,
+            with_radio=with_radio,
+            on_progress=on_progress,
+        )
     except RaceDataUnavailable as exc:
         return Outcome.UNAVAILABLE, str(exc)
     except Exception as exc:  # noqa: BLE001 - counted and reported, the run goes on

@@ -389,7 +389,11 @@ class SimConnector(threading.Thread):
             return
         self._set_error("Loading radio corpus…")
         runner = strategy_setup.load_radio_corpus(
-            self._request.year, self._request.gp, laps_df, self._stop_event.is_set
+            self._request.year,
+            self._request.gp,
+            laps_df,
+            self._stop_event.is_set,
+            self._request.driver if self._current_lap_provider is not None else None,
         )
         self._set_error(None)
         if self._stop_event.is_set():

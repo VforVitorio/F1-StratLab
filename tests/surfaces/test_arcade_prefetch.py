@@ -5,10 +5,8 @@ whose pickle exists, so what is asserted here is the loop's own behaviour: the
 rounds spec, the skip and its `--force` override, one round's failure not
 ending the run, the flags reaching the call, and the exit code.
 
-**`prepare_race` is always faked.** A real call is a download plus a build of
-several minutes, and the cache directory is always a `tmp_path`: the six
-pickles under `data/cache/arcade/` cost that much each and nothing here may
-touch them.
+Loop tests replace `prepare_race`. The radio failure test runs it against a
+temporary cache and replaces the download and telemetry I/O.
 """
 
 from __future__ import annotations
@@ -17,7 +15,11 @@ import io
 import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
+import huggingface_hub
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from src.arcade import prefetch as prefetch_module
@@ -46,9 +48,15 @@ class _FakePrepare:
         self.calls: list[dict] = []
         self.raising: dict[int, Exception] = {}
 
-    def __call__(self, year, round_, gp_name, *, strategy_enabled, on_progress=None):
+    def __call__(self, year, round_, gp_name, *, strategy_enabled, with_radio, on_progress=None):
         self.calls.append(
-            {"year": year, "round": round_, "gp": gp_name, "strategy_enabled": strategy_enabled}
+            {
+                "year": year,
+                "round": round_,
+                "gp": gp_name,
+                "strategy_enabled": strategy_enabled,
+                "with_radio": with_radio,
+            }
         )
         if on_progress is not None:
             on_progress(
@@ -163,11 +171,54 @@ def test_a_genuine_failure_does_not_stop_the_next_either(
 # ── What reaches the call ─────────────────────────────────────────────────────
 
 
-def test_with_radio_is_the_strategy_flag(fake: _FakePrepare, tmp_path: Path) -> None:
-    """The radio corpus is fetched only when asked, and it is `strategy_enabled` that asks."""
+def test_with_radio_prefetches_audio_without_strategy_assets(
+    fake: _FakePrepare, tmp_path: Path
+) -> None:
+    """Prefetch can add radio without installing the strategy models."""
     _run(tmp_path, [2])
     _run(tmp_path, [2], with_radio=True)
-    assert [call["strategy_enabled"] for call in fake.calls] == [False, True]
+    assert [call["strategy_enabled"] for call in fake.calls] == [False, False]
+    assert [call["with_radio"] for call in fake.calls] == [False, True]
+
+
+@pytest.mark.parametrize("download_audio", [False, True])
+def test_with_radio_reports_a_download_error_as_failed(
+    tmp_path, monkeypatch, download_audio
+) -> None:
+    data_root = tmp_path / "assets"
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(data_root))
+    monkeypatch.delenv("F1_STRAT_OFFLINE", raising=False)
+    monkeypatch.delenv("F1_STRAT_TRANSCRIPTS_ROOT", raising=False)
+    race_dir = data_root / "raw" / "2025" / "Melbourne"
+    race_dir.mkdir(parents=True)
+    (race_dir / "laps.parquet").write_bytes(b"laps")
+    telemetry_loaded = []
+    expected_pattern = "data/processed/race_radios/2025/australia/**"
+    if download_audio:
+        tables = data_root / "processed" / "race_radios" / "2025" / "australia"
+        tables.mkdir(parents=True)
+        radios = pa.table({"audio_path": ["2025/australia/driver_4/test.mp3"]})
+        pq.write_table(radios, tables / "radios.parquet")
+        pq.write_table(pa.table({"message": ["green flag"]}), tables / "rcm.parquet")
+        expected_pattern = "data/raw/radio_audio/2025/australia/driver_4/test.mp3"
+
+    def download(*, allow_patterns, **kwargs):
+        assert allow_patterns == [expected_pattern]
+        raise OSError("radio download failed")
+
+    def load(self, year, round_, gp_name):
+        telemetry_loaded.append(gp_name)
+        return SimpleNamespace(location=gp_name, frames_by_driver={}, total_frames=0)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    monkeypatch.setattr(SessionLoader, "load", load)
+
+    counts, output = _run(tmp_path, [1], with_radio=True)
+
+    assert counts == Counter({Outcome.FAILED: 1})
+    assert exit_code(counts) == 1
+    assert "OSError: radio download failed" in output
+    assert not telemetry_loaded
 
 
 def test_the_round_is_named_from_the_calendar(fake: _FakePrepare, tmp_path: Path) -> None:

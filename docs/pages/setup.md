@@ -27,10 +27,51 @@ Run `uv run --no-sync f1-strat --doctor` to see which files are missing.
 The check leaves the data directory alone and exits with code 1 if setup
 is incomplete. Repeat it after downloading the data.
 
-The CLI bootstraps the required data and model assets on first use with
-`ensure_setup()`. In a source checkout, the default location is `data/`;
-`F1_STRAT_DATA_ROOT` overrides it. Docker Compose does not bootstrap these
-assets, so run the setup on the host before starting the web app:
+The interactive CLI lists all 24 rounds of 2025. Pick a race to prepare
+its data before choosing a driver. Arcade shows preparation progress before
+opening the replay. A first strategy run downloads about 5.79 GB for Melbourne,
+including the shared models. A repeat run reuses the same files.
+
+All three surfaces use `F1_STRAT_DATA_ROOT` when set. Relative paths start at
+the process working directory, so use an absolute path when launching from
+different directories. A checkout defaults to its `data/` folder. An installed
+wheel defaults to `~/.f1-strat/data`. Use a writable directory and mount the
+same directory into containers if you want to share a cache.
+
+Arcade also needs FastF1 timing and position data. If the official archive
+requires sign-in, authenticate through FastF1 from an interactive terminal
+or reuse a trusted local FastF1 session in `cache/fastf1` under the data root.
+The strategy download alone cannot reconstruct car positions.
+
+### Private radio transcripts
+
+The application keeps Whisper transcripts under
+`processed/radio_nlp/<year>/<slug>/transcripts.json`. To reuse a private copy
+on another installation, point `F1_STRAT_TRANSCRIPTS_ROOT` to the directory
+containing the year folders. Matching local transcripts take priority.
+A complete cache skips the audio download. A recording without a matching
+clip or transcript has no text. Keep the recordings and transcripts private.
+
+By default the strategy worker prepares missing transcripts before the first
+lap. Set `F1_STRAT_RADIO_MODE=on-arrival` to run local Whisper only when a
+lap with uncached audio is requested. This can delay the decision for that
+lap. Both modes release a message only once the sender has finished the recorded
+lap. Without a reliable UTC origin, the CLI uses the earliest finish of each
+lap and Arcade uses the selected driver's lap start. A radio may therefore
+reach the next decision later than its original broadcast. This is a replay,
+not a live race feed.
+The backend simulation continues to use race control only.
+
+### Backend preparation
+
+Send `POST /api/v1/strategy/warmup` with `{"year": 2025, "gp": "Melbourne"}`
+and the configured API key header. The backend logs preparation phases and
+returns readiness for the selected race, local models and race control.
+The call does not invoke an LLM. A concurrent warmup receives 409 and a
+missing required asset receives 503. Check the backend logs and retry after
+restoring the data or network connection.
+
+For manual setup on the host, run the following command.
 
 ```bash
 uv run python -c "from src.f1_strat_manager.data_cache import ensure_setup; ensure_setup(show_progress=True)"
@@ -68,7 +109,7 @@ Create a `.env` file at the repo root:
 | `FRONTEND_URL` | no | `http://localhost:8501` | Frontend URL, read by the backend for CORS |
 | `F1_LLM_PROVIDER` | for LLM runs | unset | Choose `openai` or `lmstudio`. |
 | `OPENAI_API_KEY` | if provider=openai |, | OpenAI API key |
-| `F1_STRAT_DATA_ROOT` | no | repo `data/` | Override the data directory. For first-run Hub downloads, the directory must end in `data/` because downloaded paths retain that prefix. |
+| `F1_STRAT_DATA_ROOT` | no | repo `data/` | Override the data directory. Any writable directory name is supported. |
 | `F1_API_KEY` | no | unset | Shared secret for the `X-API-Key` header. Unset = unauthenticated (safe only on a loopback bind, see `F1_HOST` below) |
 | `F1_HOST` | no | `127.0.0.1` | Host expected by the startup auth guard and used by the backend Dockerfile. It must match any Uvicorn `--host` override |
 | `F1_MCP_ENABLED` | no | `false` | Mount the external `/mcp` Streamable-HTTP endpoint. The chat pipeline uses the same tools in-process regardless |

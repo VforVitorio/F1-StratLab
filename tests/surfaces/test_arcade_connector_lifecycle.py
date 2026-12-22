@@ -298,7 +298,7 @@ def test_start_is_visible_during_warmup(offline_race, monkeypatch, cancel):
         warming.set()
         assert release_warmup.wait(_TIMEOUT)
 
-    def load_radio_corpus(year, gp, laps_df, cancelled):
+    def load_radio_corpus(year, gp, laps_df, cancelled, playback_driver):
         radio_started.set()
 
     monkeypatch.setattr(strategy_setup, "_warm_models", warmup_models)

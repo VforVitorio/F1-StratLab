@@ -66,6 +66,7 @@ def test_corpus_owns_silent_laps_and_tracker_stays_within_run(
                 "data_root": tmp_path,
                 "whisper_model_name": "base",
                 "eager_transcribe": False,
+                "playback_driver": None,
             }
 
         def prepare_transcripts(self, cancelled):
@@ -85,7 +86,7 @@ def test_corpus_owns_silent_laps_and_tracker_stays_within_run(
         pytest.fail("A loaded corpus owns even a silent lap")
 
     monkeypatch.setattr(
-        data_cache, "ensure_radio_corpus", lambda year, gp: calls.append((year, gp))
+        data_cache, "ensure_radio_corpus", lambda year, gp, **kw: calls.append((year, gp))
     )
     monkeypatch.setattr(data_cache, "get_data_root", lambda: tmp_path)
     monkeypatch.setattr(radio_runner, "RadioPipelineRunner", Corpus)
@@ -135,7 +136,7 @@ def test_positive_cadence_falls_back_to_synthetic(monkeypatch, tmp_path, args, c
     monkeypatch.setattr(data_cache, "get_data_root", lambda: tmp_path)
     attempts = []
 
-    def ensure_corpus(year, gp):
+    def ensure_corpus(year, gp, **kwargs):
         attempts.append((year, gp))
         raise OSError("fixture unavailable")
 

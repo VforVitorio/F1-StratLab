@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 from typing import Final
 
-from src.f1_strat_manager.data_cache import get_data_root
+from src.f1_strat_manager.data_cache import STRATEGY_YEAR, get_data_root
 
 logger = logging.getLogger(__name__)
 
@@ -358,7 +358,7 @@ MENU_TITLE_TOP: Final[int] = 80
 MENU_SUBTITLE_TOP: Final[int] = 112
 MENU_HINT_BOTTOM: Final[int] = 60
 MENU_STATUS_BOTTOM: Final[int] = 120
-STRATEGY_REQUIRED_YEAR: Final[int] = 2025
+STRATEGY_REQUIRED_YEAR: Final[int] = STRATEGY_YEAR
 
 # --- 2025 grid: driver code -> team --------------------------------------
 # Mirrors `data/processed/laps_featured_2025.parquet` (unique Driver/Team
@@ -391,7 +391,7 @@ DRIVER_TO_TEAM_2025: Final[dict[str, str]] = {
 }
 
 # --- Grand Prix names (round -> short label) -----------------------------
-GP_NAMES: Final[dict[int, str]] = {
+_LEGACY_GP_NAMES: Final[dict[int, str]] = {
     1: "Bahrain",
     2: "SaudiArabia",
     3: "Australia",
@@ -417,28 +417,39 @@ GP_NAMES: Final[dict[int, str]] = {
     23: "Monza",
 }
 
-# --- GP name → on-disk folder (FastF1 Location) --------------------------
-# The CLI / backend store per-race FastF1 data under ``data/raw/<year>/<loc>/``
-# where ``<loc>`` is the circuit Location FastF1 emits (``Sakhir`` for Bahrain,
-# ``Melbourne`` for Australia, ...). The menu / CLI in arcade currently uses
-# the country-ish labels in ``GP_NAMES`` for display; this mapping translates
-# them to the disk name for the local strategy pipeline so it can find the
-# race directory. Pass-through entries are included so a user who already
-# types a Location (e.g. ``--gp Melbourne`` from the CLI shortcut) does not
-# trip the lookup.
 # --- Canonical per-year calendar --- data/tire_compounds_by_race.json ---
-# Memory rule: ``data/tire_compounds_by_race.json`` is THE canonical source
-# for per-year GP metadata (see MEMORY.md → feedback_check_data_folder). The
-# arcade used to carry a hand-maintained ``GP_NAMES`` mapping that drifted
-# from the active season (``GP_NAMES[3] == "Australia"`` but 2025 round 3 is
-# Suzuka); ``get_gp_names(year)`` below reads the JSON and returns an
-# ``{round: Location}`` dict for the requested year, so menu/viewer/strategy
-# paths always resolve the right race without another hardcoded table.
-
 _GP_NAMES_JSON_PATH: Final[Path] = (
     Path(__file__).resolve().parents[2] / "data" / "tire_compounds_by_race.json"
 )
 _gp_names_cache: dict[int, dict[int, str]] = {}
+
+# The 2025 calendar remains available when the wheel runs without a checkout.
+GP_NAMES: Final[dict[int, str]] = {
+    1: "Melbourne",
+    2: "Shanghai",
+    3: "Suzuka",
+    4: "Sakhir",
+    5: "Jeddah",
+    6: "Miami",
+    7: "Imola",
+    8: "Monaco",
+    9: "Barcelona",
+    10: "Montréal",
+    11: "Spielberg",
+    12: "Silverstone",
+    13: "Spa-Francorchamps",
+    14: "Budapest",
+    15: "Zandvoort",
+    16: "Monza",
+    17: "Baku",
+    18: "Marina Bay",
+    19: "Austin",
+    20: "Mexico City",
+    21: "São Paulo",
+    22: "Las Vegas",
+    23: "Lusail",
+    24: "Yas Island",
+}
 
 
 def get_gp_names(year: int) -> dict[int, str]:
@@ -447,25 +458,27 @@ def get_gp_names(year: int) -> dict[int, str]:
     Reads the canonical ``data/tire_compounds_by_race.json`` and assumes
     the insertion order of the keys matches the calendar order (the
     builder writes them in round order, verified for 2023/2024/2025).
-    Falls back to the hardcoded ``GP_NAMES`` table (2024 layout) when the
-    JSON is missing or the year is absent, so the arcade still boots
-    without the data artifact.
+    Falls back to the strategy season or legacy Arcade calendar when the
+    checkout's JSON is absent.
     """
     if year in _gp_names_cache:
         return _gp_names_cache[year]
     try:
         with open(_GP_NAMES_JSON_PATH, encoding="utf-8") as fh:
             raw = json.load(fh)
-    except (FileNotFoundError, json.JSONDecodeError) as exc:
+    except FileNotFoundError:
+        raw = {}
+    except (OSError, json.JSONDecodeError) as exc:
         logger.warning("GP calendar JSON unreadable (%s) — using hardcoded fallback", exc)
-        return GP_NAMES
+        raw = {}
     year_block = raw.get(str(year))
-    if not isinstance(year_block, dict):
-        logger.warning(
-            "No calendar for %d in %s — using hardcoded fallback", year, _GP_NAMES_JSON_PATH.name
-        )
-        return GP_NAMES
-    mapping = {i + 1: name for i, name in enumerate(year_block.keys()) if not name.startswith("_")}
+    if isinstance(year_block, dict):
+        names = (name for name in year_block if not name.startswith("_"))
+        mapping = dict(enumerate(names, start=1))
+    elif year == STRATEGY_REQUIRED_YEAR:
+        mapping = GP_NAMES
+    else:
+        return _LEGACY_GP_NAMES
     _gp_names_cache[year] = mapping
     return mapping
 
