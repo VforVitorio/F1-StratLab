@@ -17,11 +17,21 @@ from __future__ import annotations
 
 import pytest
 
+from src.arcade import config
 from src.arcade.config import get_gp_names
 from src.arcade.views import last_round
 from src.f1_strat_manager.data_cache import race_folder
 
 YEARS = (2023, 2024, 2025)
+
+
+def test_installed_strategy_calendar_matches_checkout(tmp_path, monkeypatch) -> None:
+    expected = get_gp_names(2025)
+    monkeypatch.setattr(config, "_gp_names_cache", {})
+    monkeypatch.setattr(config, "_GP_NAMES_JSON_PATH", tmp_path / "absent.json")
+
+    assert get_gp_names(2025) == config.GP_NAMES == expected
+
 
 # `data/raw/{year}/{folder}/` in VforVitorio/f1-strategy-dataset. Note the
 # underscores, which is what the label-verbatim glob missed, and Miami, which is

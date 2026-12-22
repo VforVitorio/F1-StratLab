@@ -379,17 +379,19 @@ def test_f1_sim_prepares_default_inputs_before_driver_lookup(
         race_dir.mkdir(parents=True)
         (race_dir / "laps.parquet").write_bytes(raw_laps)
 
-    def populate_cache():
+    def populate_cache(year, gp_name, show_progress=True):
+        assert (year, gp_name, show_progress) == (2025, "Melbourne", True)
         race_dir.mkdir(parents=True, exist_ok=True)
         (race_dir / "laps.parquet").write_bytes(raw_laps)
         (race_dir / "metadata.json").write_text('{"year": 2025}', encoding="utf-8")
         featured.parent.mkdir(parents=True)
         pd.DataFrame({"Year": [2025]}).to_parquet(featured)
+        return race_dir
 
     monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(data_root))
     monkeypatch.setattr("sys.argv", ["f1-sim", "Melbourne", "NOR", "McLaren", "--no-llm"])
-    monkeypatch.setattr(data_cache, "is_first_run", lambda: True)
-    monkeypatch.setattr(data_cache, "ensure_setup", populate_cache)
+    monkeypatch.delenv("F1_STRAT_NO_FIRST_RUN", raising=False)
+    monkeypatch.setattr(data_cache, "ensure_strategy_data", populate_cache, raising=False)
     launches = []
     runner = ModuleType("scripts.run_simulation_cli")
     runner.main = lambda: launches.append(sys.argv[1:])
@@ -412,17 +414,26 @@ def test_f1_sim_prepares_default_inputs_before_driver_lookup(
     ]
 
 
-def test_f1_sim_rechecks_featured_after_first_run_setup(monkeypatch, capsys, strategy_input_paths):
+def test_f1_sim_checks_downloaded_featured_season(monkeypatch, capsys, strategy_input_paths):
     from src.f1_strat_manager import data_cache
 
-    metadata, featured = strategy_input_paths
-    metadata.write_text('{"year": 2025}', encoding="utf-8")
-    pd.DataFrame({"Year": [2025]}).to_parquet(featured)
-    monkeypatch.setattr("sys.argv", [arg for arg in sys.argv if arg != "--no-first-run"])
-    monkeypatch.setattr(data_cache, "is_first_run", lambda: True)
-    monkeypatch.setattr(
-        data_cache, "ensure_setup", lambda: pd.DataFrame({"Year": [2024]}).to_parquet(featured)
-    )
+    metadata, custom_featured = strategy_input_paths
+    data_root = custom_featured.parent / "cache"
+    race_dir = data_root / "raw" / "2025" / "Barcelona"
+    featured = data_root / "processed" / "laps_featured_2025.parquet"
+
+    def populate_cache(year, gp_name, show_progress=True):
+        race_dir.mkdir(parents=True)
+        (race_dir / "metadata.json").write_text('{"year": 2025}', encoding="utf-8")
+        (race_dir / "laps.parquet").write_bytes(metadata.with_name("laps.parquet").read_bytes())
+        featured.parent.mkdir(parents=True)
+        pd.DataFrame({"Year": [2024]}).to_parquet(featured)
+        return race_dir
+
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(data_root))
+    monkeypatch.delenv("F1_STRAT_NO_FIRST_RUN", raising=False)
+    monkeypatch.setattr("sys.argv", [*sys.argv[:4], "--no-llm"])
+    monkeypatch.setattr(data_cache, "ensure_strategy_data", populate_cache, raising=False)
     monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", None)
 
     with pytest.raises(SystemExit) as exc:

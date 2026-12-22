@@ -91,20 +91,6 @@ def _run_wizard() -> None:
     console.print()
     console.print(make_banner())
 
-    # First-run bootstrap: download race data + model weights from HF Hub when
-    # the cache is fresh. Editable-dev checkouts (repo has data/raw/2025/<gp>/
-    # + data/models/...) short-circuit is_first_run() so this is a no-op for
-    # the repo contributor workflow.
-    try:
-        from src.f1_strat_manager.data_cache import ensure_setup, is_first_run
-
-        if is_first_run():
-            ensure_setup()
-    except ImportError:
-        # Package not installed (extremely rare: only if the user copied
-        # scripts/ in isolation). Fall through and let discover_races error.
-        pass
-
     races = discover_races(_REPO_ROOT, year=2025)
     if not races:
         console.print(
