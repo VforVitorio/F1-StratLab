@@ -972,6 +972,27 @@ def upsert_chunks(
 # ---------------------------------------------------------------------------
 
 
+def _pending_chunks(documents: list[PDFDocument], existing_hashes: set[str]) -> list[TextChunk]:
+    """Reject stale passages even when the PDF bytes have not changed."""
+    unmatched = existing_hashes.copy()
+    pending = []
+    skipped = 0
+    for document in documents:
+        for chunk in iter_chunks(document):
+            if chunk.chunk_hash in existing_hashes:
+                unmatched.discard(chunk.chunk_hash)
+                skipped += 1
+            else:
+                pending.append(chunk)
+    if unmatched:
+        raise RuntimeError(
+            "Stored passages differ from the current PDF extraction. "
+            "Back up the index and verify the source PDFs before using --force-rebuild."
+        )
+    log.info("New chunks to index: %d  |  skipped (already indexed): %d", len(pending), skipped)
+    return pending
+
+
 def build_index(
     docs_dir: Path | None = None,
     qdrant_path: Path | None = None,
@@ -1059,20 +1080,7 @@ def build_index(
     existing_hashes = get_existing_hashes(client, CFG.collection_name)
     log.info("Existing indexed chunks: %d", len(existing_hashes))
 
-    # Counted in the same pass that collects them. The skipped total used to come
-    # from a second `iter_chunks` over every document, which re-ran the sliding
-    # window, the article regexes and a SHA-256 over the whole corpus purely to
-    # produce one number for the log line below.
-    all_chunks: list[TextChunk] = []
-    skipped = 0
-    for doc in documents:
-        for chunk in iter_chunks(doc):
-            if chunk.chunk_hash in existing_hashes:
-                skipped += 1
-            else:
-                all_chunks.append(chunk)
-
-    log.info("New chunks to index: %d  |  skipped (already indexed): %d", len(all_chunks), skipped)
+    all_chunks = _pending_chunks(documents, existing_hashes)
 
     if not all_chunks:
         write_index_manifest(client, documents, qdrant_path, indexed_hashes=existing_hashes)
