@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import os
 import sys
+from contextvars import ContextVar
 from glob import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -65,6 +66,7 @@ HF_DATASET_REVISION: str = "f42c686616d6c0ec60346a9c68192e119c4251fe"
 # the install. Melbourne 2025 is the smallest guaranteed-present race folder
 # on the Hub audit (~500 KB of parquet files).
 STRATEGY_YEAR = 2025
+radio_model = ContextVar("radio_model", default="turbo")
 DEFAULT_SENTINEL_RACE: tuple[int, str] = (STRATEGY_YEAR, "Melbourne")
 
 # The cache is ready only when model weights and their runtime inputs exist.
@@ -626,10 +628,19 @@ def ensure_strategy_data(year: int, gp_name: str, show_progress: bool = True) ->
     folder = _strategy_folder(year, gp_name)
     data_root = get_data_root()
     race_dir = _locate_strategy_race(data_root, year, folder)
-    missing_race = not _has_strategy_race(race_dir)
+    missing_folder = None if _has_strategy_race(race_dir) else folder
+    ensure_strategy_assets(year, gp_name, show_progress, missing_folder=missing_folder)
+    return race_dir
+
+
+def ensure_strategy_assets(
+    year: int, gp_name: str, show_progress: bool = True, *, missing_folder: str | None = None
+) -> None:
+    """Prepare shared inputs without requesting a remote race for local imports."""
+    data_root = get_data_root()
     missing_assets = _missing_strategy_assets(data_root, year)
-    if not missing_race and not missing_assets:
-        return race_dir
+    if not missing_folder and not missing_assets:
+        return
 
     if os.environ.get("F1_STRAT_OFFLINE") != "1" and os.environ.get("F1_STRAT_NO_FIRST_RUN") != "1":
         featured = data_root / "processed" / f"laps_featured_{year}.parquet"
@@ -638,11 +649,11 @@ def ensure_strategy_data(year: int, gp_name: str, show_progress: bool = True) ->
             patterns.append(f"data/{featured.relative_to(data_root).as_posix()}")
         elif missing_assets:
             patterns.extend(_DEFAULT_MODEL_PATTERNS)
-        if missing_race:
-            patterns.append(f"data/raw/{year}/{folder}/**")
+        if missing_folder:
+            patterns.append(f"data/raw/{year}/{missing_folder}/**")
         if show_progress:
             resources = []
-            if missing_race:
+            if missing_folder:
                 resources.append("race data")
             if missing_assets == [featured]:
                 resources.append("featured laps")
@@ -656,12 +667,11 @@ def ensure_strategy_data(year: int, gp_name: str, show_progress: bool = True) ->
                 f"Could not prepare {gp_name} {year}. Check the network and data directory ({type(exc).__name__})."
             ) from exc
 
-    if not _has_strategy_race(race_dir):
+    if missing_folder and not _has_strategy_race(data_root / "raw" / str(year) / missing_folder):
         raise RaceDataUnavailable(f"Race data unavailable for {gp_name} {year}.")
     remaining = _missing_strategy_assets(data_root, year)
     if remaining:
         raise FileNotFoundError(f"Strategy assets unavailable for {gp_name} {year}: {remaining[0]}")
-    return race_dir
 
 
 def ensure_radio_corpus(
@@ -669,7 +679,7 @@ def ensure_radio_corpus(
     gp_name: str,
     show_progress: bool = True,
     *,
-    whisper_model: str = "turbo",
+    whisper_model: str | None = None,
 ) -> Path:
     """Fetch missing radio tables and only request audio when local text is incomplete."""
     from src.f1_strat_manager.gp_slugs import resolve_gp_slug
@@ -706,7 +716,7 @@ def ensure_radio_corpus(
         )
     # Some pinned folders contain clips from a different event. Request only
     # matching names and remember confirmed misses for this immutable revision.
-    missing = missing_audio(data_root, year, slug, whisper_model)
+    missing = missing_audio(data_root, year, slug, whisper_model or radio_model.get())
     if not missing:
         return audio_dir
     unavailable = audio_dir / f".unavailable-{HF_DATASET_REVISION}"
@@ -765,6 +775,8 @@ __all__ = [
     "ensure_setup",
     "ensure_race",
     "ensure_strategy_data",
+    "ensure_strategy_assets",
+    "radio_model",
     "race_folder",
     "ensure_radio_corpus",
     "ensure_models",

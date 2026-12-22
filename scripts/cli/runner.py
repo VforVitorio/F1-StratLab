@@ -178,12 +178,15 @@ def _show_single_result(result: RunResult) -> None:
 
 def _pick_prepared_race(races: list[str]) -> Path | None:
     """Prepare the selected round before opening the participant menu."""
-    from src.f1_strat_manager.data_cache import get_data_root
+    from src.f1_strat_manager.data_cache import ensure_strategy_assets, get_data_root
 
     race = pick_race(races)
     try:
-        if os.environ.get("F1_STRAT_NO_FIRST_RUN") == "1" or race not in _calendar_order(2025):
+        skip_setup = os.environ.get("F1_STRAT_NO_FIRST_RUN") == "1"
+        if skip_setup or race not in _calendar_order(2025):
             race_dir = get_data_root() / "raw" / "2025" / race
+            if not skip_setup and (race_dir / "laps.parquet").is_file():
+                ensure_strategy_assets(2025, race)
         else:
             from src.f1_strat_manager.data_cache import ensure_strategy_data
 
