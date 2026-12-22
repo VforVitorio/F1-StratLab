@@ -988,7 +988,7 @@ requires-dist = [
     { name = "bs4", specifier = ">=0.0.2" },
     { name = "catboost", specifier = ">=1.2.10" },
     { name = "fastapi", specifier = ">=0.100.0" },
-    { name = "fastf1", specifier = ">=3.1.0" },
+    { name = "fastf1", specifier = ">=3.9.2" },
     { name = "httpx", specifier = ">=0.25.0" },
     { name = "httpx2", marker = "extra == 'dev'", specifier = ">=2.13.0,<3.0.0" },
     { name = "huggingface-hub", specifier = ">=0.20" },
@@ -1078,7 +1078,7 @@ wheels = [
 
 [[package]]
 name = "fastf1"
-version = "3.7.0"
+version = "3.9.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -1086,6 +1086,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "platformdirs" },
+    { name = "pydantic" },
     { name = "pyjwt" },
     { name = "python-dateutil" },
     { name = "rapidfuzz" },
@@ -1096,9 +1097,9 @@ dependencies = [
     { name = "timple" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f9/65/83a948a8b5f2c2657706756f6e33457cddd08a11b47624af9cff54a9e5a1/fastf1-3.7.0.tar.gz", hash = "sha256:db53efd030cffda109ba357b86e68e56d1eaa975b4dee10560dbee265c55e78e", size = 132980, upload-time = "2025-11-27T21:56:13.112Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c3/89/7b2335260dba3cf7ca86d7216b8cb4a72fb2ca42f59f2fd41bd31fd803d6/fastf1-3.9.2.tar.gz", hash = "sha256:cf7fb6bae88b7c0a83bacfe44b8a85be05259dc5a5407c4ce3ddd65836535466", size = 146756, upload-time = "2026-11-02T20:20:01.79Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/28/46/d83e255fe78c4a14d7b9fce8fb61b44be66be5be0cb9f37b27f1aeaf68d3/fastf1-3.7.0-py3-none-any.whl", hash = "sha256:ef7acdc7018bcab530d3bd8709c59aca1f9797139eabcc2b2b0f5554ad6ea30a", size = 137991, upload-time = "2025-11-27T21:56:11.629Z" },
+    { url = "https://files.pythonhosted.org/packages/07/50/792ea395a86acfc11cc8674958627d6fa73b23c1dd994460b4f8b329fd18/fastf1-3.9.2-py3-none-any.whl", hash = "sha256:2515020d6b39b910d5339434ccdbcfffde8e0dfee035e9652cef06ccdca54da9", size = 149141, upload-time = "2026-11-02T20:20:00.323Z" },
 ]
 
 [[package]]

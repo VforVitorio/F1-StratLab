@@ -52,7 +52,7 @@ from src.arcade.config import (
     TEXT_TERTIARY,
     get_gp_names,
 )
-from src.arcade.prepare import PrepareProgress, prepare_race
+from src.arcade.prepare import PrepareProgress, RaceDataUnavailable, prepare_race
 from src.f1_strat_manager.provider import ProviderError, resolve_provider
 
 logger = logging.getLogger(__name__)
@@ -614,21 +614,20 @@ class MenuView(arcade.View):
     def _draw_progress(self, w: int, bands: MenuBands) -> None:
         """The preparation's current stage, and a bar for how far through it is.
 
-        The bar counts STAGES, not bytes. Neither fetch exposes a byte callback
-        (`huggingface_hub` prints its own tqdm to stderr) and the telemetry build
-        reports nothing at all, so a byte-level bar would be invented. What is
-        honest is which of the three steps is running and how long it has been,
-        and the elapsed count is what tells a user the window is alive rather
-        than hung, which is the whole reason this is on a worker (#1115).
+        The worker reports the current stage and when it started. The draw
+        thread updates elapsed time until the worker reaches the next stage.
         """
         with self._prep_lock:
             progress = self._prep_progress
 
+        year = self._cfg.year
+        gp = get_gp_names(year).get(self._cfg.round_, f"Round {self._cfg.round_}")
+        race = f"{gp} {year}"
         if progress is None:
-            self._loading_text.text = "Preparing race..."
+            self._loading_text.text = f"Preparing {race}..."
         else:
             self._loading_text.text = (
-                f"{progress.label}   {progress.elapsed_s(time.monotonic()):.0f}s"
+                f"{race}  |  {progress.label}   {progress.elapsed_s(time.monotonic()):.0f}s"
             )
         self._loading_text.x = w / 2
         self._loading_text.y = bands.status_y
@@ -879,6 +878,11 @@ class MenuView(arcade.View):
                 strategy_enabled=strategy_enabled,
                 on_progress=publish,
             )
+        except RaceDataUnavailable as exc:
+            logger.warning("%s", exc)
+            with self._prep_lock:
+                self._prep_error = str(exc)
+            return
         except Exception as exc:  # noqa: BLE001 - reported to the user verbatim
             logger.exception("Race preparation failed")
             with self._prep_lock:

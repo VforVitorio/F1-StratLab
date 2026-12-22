@@ -33,6 +33,7 @@ from rich.rule import Rule
 from scripts.cli.run_result import RunResult
 
 from .pickers import (
+    _calendar_order,
     _load_driver_data,
     pick_driver,
     pick_laps,
@@ -175,13 +176,39 @@ def _show_single_result(result: RunResult) -> None:
         console.print(f"  [{color}]{status}[/{color}]")
 
 
+def _pick_prepared_race(races: list[str]) -> Path | None:
+    """Prepare the selected round before opening the participant menu."""
+    from src.f1_strat_manager.data_cache import ensure_strategy_assets, get_data_root
+
+    race = pick_race(races)
+    try:
+        skip_setup = os.environ.get("F1_STRAT_NO_FIRST_RUN") == "1"
+        if skip_setup or race not in _calendar_order(2025):
+            race_dir = get_data_root() / "raw" / "2025" / race
+            if not skip_setup and (race_dir / "laps.parquet").is_file():
+                ensure_strategy_assets(2025, race)
+        else:
+            from src.f1_strat_manager.data_cache import ensure_strategy_data
+
+            race_dir = ensure_strategy_data(2025, race, show_progress=True)
+        if not (race_dir / "laps.parquet").is_file():
+            raise FileNotFoundError(f"missing lap data at {race_dir}")
+    except (OSError, RuntimeError, ValueError) as error:
+        console.print(f"  Could not prepare {race} 2025. {error}", style=F1_AMBER, markup=False)
+        return None
+    return race_dir
+
+
 def run_single(
     races: list[str], repo_root: Path, script_dir: Path, worker: PersistentSimulationWorker
 ) -> None:
     """Collect one driver's parameters and dispatch the validated run."""
-    race = pick_race(races)
-    drv, team = pick_driver("Driver", repo_root, race)
-    drivers = _load_driver_data(repo_root, race)
+    race_dir = _pick_prepared_race(races)
+    if race_dir is None:
+        return
+    race, raw_dir = race_dir.name, race_dir.parent
+    drv, team = pick_driver("Driver", repo_root, race, raw_dir=raw_dir)
+    drivers = _load_driver_data(repo_root, race, raw_dir=raw_dir)
     driver_data = drivers.get(drv) if drivers else None
     if driver_data is None:
         console.print(
@@ -210,6 +237,7 @@ def run_single(
         provider,
         script_dir=script_dir,
     )
+    cmd.extend(["--raw-dir", str(raw_dir), "--no-first-run"])
     result = _run_validated_simulation(cmd, worker, request_id=request_id, t0_ns=t0_ns)
     if result is not None:
         _show_single_result(result)
@@ -225,16 +253,19 @@ def run_h2h(
         f"[dim]full simulation for Driver 1 · Driver 2 tracked as rival[/dim]"
     )
 
-    race = pick_race(races)
-    drv1, tm1 = pick_driver("Driver 1  (full simulation)", repo_root, race)
-    drivers = _load_driver_data(repo_root, race)
+    race_dir = _pick_prepared_race(races)
+    if race_dir is None:
+        return
+    race, raw_dir = race_dir.name, race_dir.parent
+    drv1, tm1 = pick_driver("Driver 1  (full simulation)", repo_root, race, raw_dir=raw_dir)
+    drivers = _load_driver_data(repo_root, race, raw_dir=raw_dir)
     driver_data = drivers.get(drv1) if drivers else None
     if driver_data is None:
         console.print(
             f"  [yellow]No raw lap data for {drv1} at {race}; simulation was not started.[/yellow]"
         )
         return
-    drv2 = pick_rival_code(repo_root, race, drv1)
+    drv2 = pick_rival_code(repo_root, race, drv1, raw_dir=raw_dir)
     if not drv2:
         return
     valid_laps = driver_data[1]
@@ -270,6 +301,7 @@ def run_h2h(
         script_dir=script_dir,
         rival=drv2,
     )
+    cmd.extend(["--raw-dir", str(raw_dir), "--no-first-run"])
     result = _run_validated_simulation(cmd, worker, request_id=request_id, t0_ns=t0_ns)
     if result is None:
         return

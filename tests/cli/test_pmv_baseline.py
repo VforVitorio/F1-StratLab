@@ -446,12 +446,15 @@ def test_summary_normalization_ignores_timing_width_and_keeps_race_times():
 def test_wizard_dispatches_validated_run_to_worker(monkeypatch, rival):
     root = HERE.parents[1]
     monkeypatch.setattr(runner, "console", Console(file=io.StringIO(), force_terminal=False))
-    monkeypatch.setattr(runner, "pick_race", lambda *_: "Melbourne")
-    monkeypatch.setattr(runner, "pick_driver", lambda *_: ("NOR", "McLaren"))
-    monkeypatch.setattr(runner, "_load_driver_data", lambda *_: {"NOR": ("McLaren", [5, 6, 7])})
+    raw_dir = root / "data" / "raw" / "2025"
+    monkeypatch.setattr(runner, "_pick_prepared_race", lambda _: raw_dir / "Melbourne")
+    monkeypatch.setattr(runner, "pick_driver", lambda *_, **_kw: ("NOR", "McLaren"))
+    monkeypatch.setattr(
+        runner, "_load_driver_data", lambda *_, **_kw: {"NOR": ("McLaren", [5, 6, 7])}
+    )
     monkeypatch.setattr(runner, "pick_laps", lambda *_: "5-7")
     monkeypatch.setattr(runner, "pick_provider", lambda _dotenv_path: "no-llm")
-    monkeypatch.setattr(runner, "pick_rival_code", lambda *_: rival)
+    monkeypatch.setattr(runner, "pick_rival_code", lambda *_, **_kw: rival)
     validated = Namespace(no_llm=True, provider=None, gp_name="Melbourne", driver="NOR")
     parsed = []
 
@@ -502,6 +505,7 @@ def test_wizard_dispatches_validated_run_to_worker(monkeypatch, rival):
     ]
     if rival:
         expected.extend(["--rival", rival])
+    expected.extend(["--raw-dir", str(raw_dir), "--no-first-run"])
     assert parsed == [(expected[2:], "f1-strat")]
     assert len(worker.calls) == 1
     args, fallback_cmd, request_id, t0_ns = worker.calls[0]
