@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.build_rag_index import PDFDocument, extract_text_from_pdf, iter_chunks
+from scripts.build_rag_index import PDFDocument, _pending_chunks, extract_text_from_pdf, iter_chunks
 
 _RULE_WITH_CROSS_REFERENCE = """30.5 Use of Tyres
 n) If the formation lap is started behind the safety car in accordance with Article 49.1a,
@@ -13,6 +13,16 @@ compulsory. A penalty under Article 54.3d) will be imposed on any driver who cha
 tyres to a different specification whilst the safety car is on the track at such times.
 o) Additional tyre rules follow.
 """
+
+
+def test_incremental_index_accepts_partial_data_but_rejects_stale_passages():
+    first = _document(_RULE_WITH_CROSS_REFERENCE)
+    second = _document("31.1 Tyre checks\nThe official must inspect every tyre.")
+    hashes = {chunk.chunk_hash for chunk in iter_chunks(first)}
+    assert hashes
+    assert _pending_chunks([first, second], hashes) == list(iter_chunks(second))
+    with pytest.raises(RuntimeError, match="--force-rebuild"):
+        _pending_chunks([second], hashes)
 
 
 def _document(text: str) -> PDFDocument:
