@@ -303,7 +303,6 @@ _TIER2_IMPORTS = [
     # NLP stack
     "sentence_transformers",
     "spacy",
-    "gliner",
     "seqeval",
     "jiwer",
     "whisper",  # openai-whisper imports under the ``whisper`` name
