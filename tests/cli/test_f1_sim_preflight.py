@@ -43,7 +43,7 @@ def isolate_preflight(monkeypatch):
         return original_import(name, globals, locals, fromlist, level)
 
     monkeypatch.setattr(builtins, "__import__", checked_import)
-    monkeypatch.setattr(data_cache, "ensure_setup", _unexpected_io)
+    monkeypatch.setattr(data_cache, "_snapshot_download", _unexpected_io)
     monkeypatch.setattr(socket.socket, "connect", _unexpected_io)
     monkeypatch.setattr(socket.socket, "connect_ex", _unexpected_io)
     monkeypatch.setattr(socket, "getaddrinfo", _unexpected_io)
@@ -230,6 +230,36 @@ def test_preflight_returns_canonical_custom_inputs(
     assert args.no_first_run and args.no_llm
 
 
+def test_custom_inputs_do_not_prepare_a_second_race(monkeypatch, local_args, tmp_path):
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(tmp_path / "unused cache"))
+    monkeypatch.delenv("F1_STRAT_NO_FIRST_RUN", raising=False)
+    argv = [arg for arg in local_args if arg != "--no-first-run"]
+
+    args = parse_and_validate(argv)
+
+    assert args.no_first_run
+    assert not (tmp_path / "unused cache").exists()
+
+
+@pytest.mark.parametrize("skip", ["flag", "environment"])
+def test_no_first_run_requires_local_race_data(monkeypatch, tmp_path, capsys, skip):
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("F1_STRAT_NO_FIRST_RUN", raising=False)
+    monkeypatch.delenv("F1_STRAT_OFFLINE", raising=False)
+    argv = ["Miami", "NOR", "McLaren", "--no-llm"]
+    if skip == "flag":
+        argv.append("--no-first-run")
+    else:
+        monkeypatch.setenv("F1_STRAT_NO_FIRST_RUN", "1")
+
+    with pytest.raises(SystemExit) as exc:
+        parse_and_validate(argv)
+
+    assert exc.value.code == 2
+    assert "cannot read raw lap data for Miami_Gardens" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("previous_provider", ["lmstudio", None])
 def test_offline_preflight_keeps_dotenv_paths_and_restores_provider(
     monkeypatch, tmp_path, local_args, strategy_input_paths, previous_provider
@@ -261,7 +291,7 @@ def test_offline_preflight_keeps_dotenv_paths_and_restores_provider(
     assert os.environ.get("F1_LLM_PROVIDER") == previous_provider
 
 
-def test_preflight_prepares_cold_cache_before_reading_laps(
+def test_preflight_prepares_selected_race_before_reading_laps(
     monkeypatch, tmp_path, local_args, strategy_input_paths
 ):
     custom_metadata, custom_featured = strategy_input_paths
@@ -269,10 +299,9 @@ def test_preflight_prepares_cold_cache_before_reading_laps(
     raw_dir = root / "raw" / "2025"
     race_dir = raw_dir / "Barcelona"
     featured = root / "processed" / "laps_featured_2025.parquet"
-    setup_calls = []
 
-    def populate_cache():
-        setup_calls.append("setup")
+    def populate_cache(year, gp_name, show_progress=True):
+        assert (year, gp_name, show_progress) == (2025, "Barcelona", True)
         race_dir.mkdir(parents=True)
         featured.parent.mkdir()
         (race_dir / "laps.parquet").write_bytes(
@@ -280,13 +309,13 @@ def test_preflight_prepares_cold_cache_before_reading_laps(
         )
         (race_dir / "metadata.json").write_bytes(custom_metadata.read_bytes())
         featured.write_bytes(custom_featured.read_bytes())
+        return race_dir
 
     monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(root))
-    monkeypatch.setattr(data_cache, "is_first_run", lambda: True)
-    monkeypatch.setattr(data_cache, "ensure_setup", populate_cache)
+    monkeypatch.delenv("F1_STRAT_NO_FIRST_RUN", raising=False)
+    monkeypatch.setattr(data_cache, "ensure_strategy_data", populate_cache, raising=False)
 
     args = parse_and_validate([*local_args[:3], "--no-llm", "--laps", "1-3"])
 
-    assert setup_calls == ["setup"]
     assert (args.raw_dir, args.featured) == (str(raw_dir), str(featured))
     assert args.no_first_run and args.lap_range == (1, 3)

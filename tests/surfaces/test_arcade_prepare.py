@@ -19,7 +19,7 @@ import pytest
 
 from src.arcade import prepare
 from src.arcade.prepare import (
-    STAGE_RACE_DATA,
+    STAGE_STRATEGY_DATA,
     STAGE_TEAM_RADIO,
     STAGE_TELEMETRY,
     PrepareProgress,
@@ -45,6 +45,12 @@ class _Recorder:
 
     def ensure_race(self, year, gp_name, show_progress=True):
         self.calls.append(("ensure_race", (year, gp_name, show_progress)))
+        return self.race_dir
+
+    def ensure_strategy_data(self, year, gp_name, show_progress=True):
+        self.calls.append(("ensure_strategy_data", (year, gp_name, show_progress)))
+        if not (self.race_dir / "laps.parquet").is_file():
+            raise RaceDataUnavailable(f"Race data unavailable for {gp_name} {year}.")
         return self.race_dir
 
     def ensure_radio_corpus(self, year, gp_name, show_progress=True):
@@ -80,6 +86,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch, tmp_path) -> _Recorder:
     import src.f1_strat_manager.data_cache as data_cache
 
     monkeypatch.setattr(data_cache, "ensure_race", rec.ensure_race)
+    monkeypatch.setattr(data_cache, "ensure_strategy_data", rec.ensure_strategy_data)
     monkeypatch.setattr(data_cache, "ensure_radio_corpus", rec.ensure_radio_corpus)
     monkeypatch.setattr(arcade_data, "SessionLoader", rec.loader())
     return rec
@@ -93,8 +100,7 @@ def test_the_race_data_is_fetched_before_anything_reads_it(recorder: _Recorder) 
     layer degraded silently against it.
     """
     prepare_race(2025, 23, "Lusail", strategy_enabled=True)
-    assert "ensure_race" in recorder.names
-    assert recorder.names.index("ensure_race") < recorder.names.index("load")
+    assert recorder.names.index("ensure_strategy_data") < recorder.names.index("load")
 
 
 def test_the_downloads_come_before_the_long_build(recorder: _Recorder) -> None:
@@ -104,7 +110,7 @@ def test_the_downloads_come_before_the_long_build(recorder: _Recorder) -> None:
     learning a race is unavailable now and learning it several minutes from now.
     """
     prepare_race(2025, 23, "Lusail", strategy_enabled=True)
-    assert recorder.names == ["ensure_race", "ensure_radio_corpus", "load"]
+    assert recorder.names == ["ensure_strategy_data", "ensure_radio_corpus", "load"]
 
 
 def test_the_radio_is_only_fetched_when_the_agents_will_run(recorder: _Recorder) -> None:
@@ -112,6 +118,18 @@ def test_the_radio_is_only_fetched_when_the_agents_will_run(recorder: _Recorder)
     prepare_race(2025, 23, "Lusail", strategy_enabled=False)
     assert recorder.names == ["ensure_race", "load"]
     assert STAGE_TEAM_RADIO not in race_stages(strategy_enabled=False)
+
+
+def test_missing_optional_radio_does_not_stop_replay(recorder, monkeypatch) -> None:
+    def unavailable(*args, **kwargs):
+        raise OSError("radio unavailable")
+
+    monkeypatch.setattr("src.f1_strat_manager.data_cache.ensure_radio_corpus", unavailable)
+    seen: list[PrepareProgress] = []
+    session = prepare_race(2025, 23, "Lusail", strategy_enabled=True, on_progress=seen.append)
+
+    assert session.location == "Lusail"
+    assert seen[-1].stage == STAGE_TELEMETRY
 
 
 def test_every_call_gets_the_same_race(recorder: _Recorder) -> None:
@@ -122,7 +140,7 @@ def test_every_call_gets_the_same_race(recorder: _Recorder) -> None:
     """
     prepare_race(2025, 23, "Lusail", strategy_enabled=True)
     by_name = dict(recorder.calls)
-    assert by_name["ensure_race"] == (2025, "Lusail", False)
+    assert by_name["ensure_strategy_data"] == (2025, "Lusail", False)
     assert by_name["ensure_radio_corpus"] == (2025, "Lusail", False)
     assert by_name["load"] == (2025, 23, "Lusail")
 
@@ -148,7 +166,7 @@ def test_the_caller_hears_about_every_stage_in_order(recorder: _Recorder) -> Non
     seen: list[PrepareProgress] = []
     prepare_race(2025, 23, "Lusail", strategy_enabled=True, on_progress=seen.append)
 
-    assert [p.stage for p in seen] == [STAGE_RACE_DATA, STAGE_TEAM_RADIO, STAGE_TELEMETRY]
+    assert [p.stage for p in seen] == [STAGE_STRATEGY_DATA, STAGE_TEAM_RADIO, STAGE_TELEMETRY]
     assert [p.index for p in seen] == [1, 2, 3]
     assert {p.total for p in seen} == {3}
 
@@ -173,7 +191,7 @@ def test_no_progress_callback_is_a_supported_caller(recorder: _Recorder) -> None
 def test_the_label_names_the_stage_and_its_place() -> None:
     """What the menu renders, so it is asserted rather than eyeballed."""
     progress = PrepareProgress(stage=STAGE_TELEMETRY, index=3, total=3, started_at=0.0)
-    assert progress.label == "Building telemetry  (3/3)"
+    assert progress.label == "Loading telemetry  (3/3)"
 
 
 def test_the_elapsed_seconds_climb_rather_than_sitting_at_zero() -> None:
@@ -255,3 +273,16 @@ def test_the_refusal_happens_before_the_long_build(recorder: _Recorder) -> None:
     with pytest.raises(RaceDataUnavailable):
         prepare_race(2025, 23, "Lusail", strategy_enabled=True)
     assert "load" not in recorder.names
+
+
+def test_missing_timing_feed_explains_fastf1_access(recorder, monkeypatch):
+    from fastf1.exceptions import DataNotLoadedError
+
+    from src.arcade import data
+
+    def missing(*args):
+        raise DataNotLoadedError("no timing data")
+
+    monkeypatch.setattr(data.SessionLoader, "load", missing)
+    with pytest.raises(RaceDataUnavailable, match="Lusail 2025.*FastF1"):
+        prepare_race(2025, 23, "Lusail", strategy_enabled=True)

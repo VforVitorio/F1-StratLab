@@ -24,8 +24,8 @@ user installed the project. The order of precedence is:
 Environment variables respected
 -------------------------------
 F1_STRAT_DATA_ROOT
-    Absolute path to use as the data root. Overrides the walker and the
-    user cache. Useful for putting the cache on a fast NVMe volume.
+    Data root override. Relative paths resolve from the process working
+    directory, and ``~`` expands to the user's home directory.
 F1_STRAT_OFFLINE
     Set to ``"1"`` to disable every HF Hub call. :func:`ensure_setup`
     becomes a no-op instead of raising; downstream callers are expected
@@ -39,7 +39,9 @@ from __future__ import annotations
 
 import os
 import sys
+from glob import escape
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Iterable
 
 # ── Rich colour palette mirrored from scripts/run_simulation_cli.py ────────────
@@ -62,23 +64,55 @@ HF_DATASET_REVISION: str = "f42c686616d6c0ec60346a9c68192e119c4251fe"
 # user can immediately run ``f1-sim Melbourne NOR McLaren --no-llm`` to verify
 # the install. Melbourne 2025 is the smallest guaranteed-present race folder
 # on the Hub audit (~500 KB of parquet files).
-DEFAULT_SENTINEL_RACE: tuple[int, str] = (2025, "Melbourne")
+STRATEGY_YEAR = 2025
+DEFAULT_SENTINEL_RACE: tuple[int, str] = (STRATEGY_YEAR, "Melbourne")
 
-# ── Critical files used to detect whether a setup has already happened ────────
-# If any of these are missing we consider the install "fresh" and trigger the
-# download flow. Kept deliberately small: only the load-bearing artefacts
-# that every sub-agent touches, so that a partially-populated cache still
-# boots as long as it has the essentials.
+# The cache is ready only when model weights and their runtime inputs exist.
 _CRITICAL_MODEL_FILES: tuple[str, ...] = (
+    "lap_time/xgb_laptime_delta_final.json",
+    "lap_time/xgb_laptime_delta_feature_names.json",
+    "tire_degradation/routing_config.json",
+    "tire_degradation/encoding_maps.json",
     "tire_degradation/tiredeg_modelA_v4.pt",
+    "tire_degradation/tiredeg_C1_ft.pt",
+    "tire_degradation/tiredeg_C2_ft.pt",
+    "tire_degradation/tiredeg_C3_ft.pt",
+    "tire_degradation/tiredeg_C4_ft.pt",
+    "tire_degradation/tiredeg_C5_ft.pt",
     "tire_degradation/mc_dropout_calibration.json",
     "overtake_probability/lgbm_overtake_v1.pkl",
+    "overtake_probability/calibrator.pkl",
+    "overtake_probability/model_config.json",
     "safety_car_probability/lgbm_sc_v1.pkl",
+    "safety_car_probability/calibrator_sc_v1.pkl",
+    "safety_car_probability/feature_list_v1.json",
+    "pit_prediction/hist_pit_p05_v1.pkl",
     "pit_prediction/hist_pit_p50_v1.pkl",
+    "pit_prediction/hist_pit_p95_v1.pkl",
+    "pit_prediction/model_config.json",
     "pit_prediction/lgbm_undercut_v1.pkl",
+    "pit_prediction/calibrator_undercut_v1.pkl",
+    "pit_prediction/model_config_undercut_v1.json",
     "nlp/pipeline_config_v1.json",
+    "nlp/bert_sentiment_v1/best_roberta_sentiment_model.pt",
+    "nlp/intent_setfit_modernbert_v1/config.json",
+    "nlp/intent_setfit_modernbert_v1/model.safetensors",
+    "nlp/intent_setfit_modernbert_v1/model_head.pkl",
+    "nlp/intent_setfit_modernbert_v1/modules.json",
+    "nlp/intent_setfit_modernbert_v1/1_Pooling/config.json",
+    "nlp/intent_setfit_modernbert_v1/tokenizer.json",
+    "nlp/intent_setfit_modernbert_v1/tokenizer_config.json",
+    "nlp/ner_v1/bert_bio_v1/bert_bio_state_dict.pt",
+    "nlp/ner_v1/bert_bio_v1/model_config.json",
+    "nlp/ner_v1/bert_bio_v1/tokenizer.json",
+    "nlp/ner_v1/bert_bio_v1/tokenizer_config.json",
     "agents/pace_agent_config_v1.json",
     "agents/strategy_orchestrator_config_v1.json",
+)
+_STRATEGY_SUPPORT_FILES = (
+    "processed/circuit_clustering/circuit_clusters_k4.parquet",
+    "processed/undercut_labeled/undercut_clean.parquet",
+    "processed/sc_labeled/sc_labeled_2023_2025.parquet",
 )
 
 # ── Default HF Hub allow_patterns ─────────────────────────────────────────────
@@ -179,16 +213,10 @@ _DEFAULT_MODEL_PATTERNS: tuple[str, ...] = (
 
 
 def _find_repo_root() -> Path | None:
-    """Walk up from this file looking for a ``.git`` sibling.
-
-    Returns the repo root path when the package is running from an editable
-    checkout, or ``None`` when it is not (i.e. installed via
-    ``uv tool install`` into an isolated tool venv). The walker is the same
-    pattern used by ``src/agents/strategy_orchestrator.py`` so behaviour
-    stays consistent across the codebase.
-    """
-    here = Path(__file__).resolve()
-    for candidate in (here, *here.parents):
+    """Find the source checkout without walking out of an installed package."""
+    for candidate in Path(__file__).resolve().parents:
+        if candidate.name.lower() in {"site-packages", "dist-packages"}:
+            return None
         if (candidate / ".git").exists():
             return candidate
     return None
@@ -205,17 +233,11 @@ def get_data_root() -> Path:
     """
     override = os.environ.get("F1_STRAT_DATA_ROOT")
     if override:
-        root = Path(override).expanduser().resolve()
-        root.mkdir(parents=True, exist_ok=True)
-        return root
-
-    repo = _find_repo_root()
-    if repo is not None:
-        root = repo / "data"
-        root.mkdir(parents=True, exist_ok=True)
-        return root
-
-    root = Path.home() / ".f1-strat" / "data"
+        root = Path(override).expanduser()
+    else:
+        repo = _find_repo_root()
+        root = repo / "data" if repo is not None else Path.home() / ".f1-strat" / "data"
+    root = root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -275,7 +297,7 @@ def is_first_run() -> bool:
     # a first run. If every critical file is present we assume the install
     # is warm.
     for rel in _CRITICAL_MODEL_FILES:
-        if not (models_root / rel).exists():
+        if not (models_root / rel).is_file():
             return True
 
     return False
@@ -308,15 +330,10 @@ def _build_allow_patterns(races: Iterable[tuple[int, str]] | None) -> list[str]:
 def _snapshot_download(
     allow_patterns: list[str],
     show_progress: bool,
+    *,
+    reuse_existing: bool = False,
 ) -> Path:
-    """Thin wrapper over ``huggingface_hub.snapshot_download``.
-
-    Keeps the import local so the CLI startup cost is not paid when the
-    cache is already warm. Forces the download destination to live inside
-    :func:`get_data_root` so that subsequent lookups via the same helper
-    find the files regardless of where ``huggingface_hub`` would otherwise
-    store them.
-    """
+    """Place the Hub's ``data/`` tree in the configured data root."""
     try:
         from huggingface_hub import snapshot_download
     except ImportError as exc:  # pragma: no cover - import-time failure
@@ -326,37 +343,55 @@ def _snapshot_download(
         ) from exc
 
     data_root = get_data_root()
-    # snapshot_download writes into local_dir/ preserving the repo layout,
-    # which already matches ``data/…`` + ``models/…`` on the remote, so we
-    # point local_dir at the data_root parent (so ``models/`` lands next to
-    # ``data/`` on disk) when running in user-cache mode, or at the repo
-    # root when running from a clone.
-    repo = _find_repo_root()
-    if repo is not None and data_root == repo / "data":
-        local_dir = repo
-    else:
-        # User cache layout: ~/.f1-strat/ contains both data/ and models/
-        local_dir = data_root.parent
+    ignore_patterns = _cached_snapshot_files(data_root, allow_patterns) if reuse_existing else None
 
-    local_dir.mkdir(parents=True, exist_ok=True)
+    def download(local_dir: Path) -> None:
+        from tqdm.auto import tqdm
 
-    # tqdm on/off: ``snapshot_download`` does not accept a progress arg
-    # directly but respects the HF_HUB_DISABLE_PROGRESS_BARS env var.
-    if not show_progress:
-        os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
-    try:
+        class QuietProgress(tqdm):
+            def __init__(self, *args, **kwargs):
+                kwargs["disable"] = True
+                super().__init__(*args, **kwargs)
+
         snapshot_download(
             repo_id=HF_DATASET_REPO_ID,
             repo_type="dataset",
             revision=HF_DATASET_REVISION,
             local_dir=str(local_dir),
             allow_patterns=allow_patterns,
+            ignore_patterns=ignore_patterns,
+            tqdm_class=None if show_progress else QuietProgress,
         )
-    finally:
-        if not show_progress:
-            os.environ.pop("HF_HUB_DISABLE_PROGRESS_BARS", None)
 
-    return local_dir
+    if data_root.name == "data":
+        download(data_root.parent)
+    else:
+        # Stage on the same volume so each file can be moved into place atomically.
+        with TemporaryDirectory(prefix=".f1-strat-download-", dir=data_root) as staging:
+            download(Path(staging))
+            staged_data = Path(staging) / "data"
+            for source in staged_data.rglob("*"):
+                if source.is_file():
+                    destination = data_root / source.relative_to(staged_data)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    source.replace(destination)
+
+    return data_root
+
+
+def _cached_snapshot_files(data_root: Path, allow_patterns: list[str]) -> list[str]:
+    """List existing files in the requested subtrees for the Hub to skip."""
+    cached: list[str] = []
+    for pattern in allow_patterns:
+        relative = pattern.removeprefix("data/")
+        if relative.endswith("/**"):
+            paths = (data_root / relative.removesuffix("/**")).rglob("*")
+        else:
+            paths = iter((data_root / relative,))
+        for path in paths:
+            if path.is_file():
+                cached.append(escape(f"data/{path.relative_to(data_root).as_posix()}"))
+    return cached
 
 
 def _resolve_repo() -> None:
@@ -403,7 +438,7 @@ def _render_header(console, data_root: Path) -> None:
     grid.add_row("Cache", f"[{COL_HEADLINE}]{data_root}[/{COL_HEADLINE}]")
     grid.add_row(
         "Note",
-        f"[{COL_DIM}]Downloads ~7-8 GB on first run — models, configs, and one sentinel race.[/{COL_DIM}]",
+        f"[{COL_DIM}]A fresh cache needs several GB for models, configs and one race.[/{COL_DIM}]",
     )
     grid.add_row(
         "Override",
@@ -516,7 +551,7 @@ def ensure_race(year: int, gp_name: str, show_progress: bool = True) -> Path:
     Used by higher-level callers (e.g. the interactive picker in
     ``scripts/cli/pickers.py``) that already know which GP they need but
     want to be robust to a partially-populated cache. Skips the download
-    entirely when the folder already exists or when
+    when the race laps are already present or when
     ``F1_STRAT_OFFLINE=1``: in the offline case the caller receives the
     (possibly empty) path and can decide whether to raise.
     """
@@ -524,14 +559,107 @@ def ensure_race(year: int, gp_name: str, show_progress: bool = True) -> Path:
     folder = race_folder(year, gp_name)
     race_dir = data_root / "raw" / str(year) / folder
 
-    if race_dir.exists() and any(race_dir.iterdir()):
+    if (race_dir / "laps.parquet").is_file():
         return race_dir
 
     if os.environ.get("F1_STRAT_OFFLINE") == "1":
         return race_dir
 
     patterns = [f"data/raw/{year}/{folder}/**"]
-    _snapshot_download(patterns, show_progress=show_progress)
+    _snapshot_download(patterns, show_progress=show_progress, reuse_existing=True)
+    return race_dir
+
+
+class RaceDataUnavailable(RuntimeError):
+    """The selected race is missing the files needed to start its replay."""
+
+
+def _strategy_folder(year: int, gp_name: str) -> str:
+    from src.f1_strat_manager.gp_slugs import (
+        COUNTRY_SLUG_BY_GP,
+        resolve_gp_slug,
+        slug_from_event_name,
+    )
+
+    if year != STRATEGY_YEAR:
+        raise ValueError(f"Strategy requires the {STRATEGY_YEAR} season.")
+    name = gp_name.strip()
+    slug = resolve_gp_slug(slug_from_event_name(name) or name.replace(" ", "_"))
+    canonical_name = next(name for name, value in COUNTRY_SLUG_BY_GP.items() if value == slug)
+    return race_folder(year, canonical_name)
+
+
+def _missing_strategy_assets(data_root: Path, year: int) -> list[Path]:
+    assets = [data_root / "models" / name for name in _CRITICAL_MODEL_FILES]
+    assets.extend(data_root / name for name in _STRATEGY_SUPPORT_FILES)
+    assets.append(data_root / "processed" / f"laps_featured_{year}.parquet")
+    return [asset for asset in assets if not asset.is_file()]
+
+
+def _has_strategy_race(race_dir: Path) -> bool:
+    return (race_dir / "laps.parquet").is_file() and (race_dir / "metadata.json").is_file()
+
+
+def _locate_strategy_race(data_root: Path, year: int, folder: str) -> Path:
+    raw_season = data_root / "raw" / str(year)
+    race_dir = raw_season / folder
+    legacy_dir = raw_season / folder.replace("_", " ")
+    if not _has_strategy_race(race_dir) and _has_strategy_race(legacy_dir):
+        return legacy_dir
+    return race_dir
+
+
+def get_strategy_race_dir(year: int, gp_name: str) -> Path:
+    """Find the prepared race or its expected path without downloading files."""
+    folder = _strategy_folder(year, gp_name)
+    return _locate_strategy_race(get_data_root(), year, folder)
+
+
+def ensure_strategy_data(year: int, gp_name: str, show_progress: bool = True) -> Path:
+    """Prepare the selected 2025 race, model assets and season laps under one root.
+
+    Returns the race directory for the replay and leaves audio preparation to
+    the caller. A warm cache works without the Hub even when downloads are
+    disabled. Raises if required files remain unavailable after preparation.
+    """
+    folder = _strategy_folder(year, gp_name)
+    data_root = get_data_root()
+    race_dir = _locate_strategy_race(data_root, year, folder)
+    missing_race = not _has_strategy_race(race_dir)
+    missing_assets = _missing_strategy_assets(data_root, year)
+    if not missing_race and not missing_assets:
+        return race_dir
+
+    if os.environ.get("F1_STRAT_OFFLINE") != "1" and os.environ.get("F1_STRAT_NO_FIRST_RUN") != "1":
+        featured = data_root / "processed" / f"laps_featured_{year}.parquet"
+        patterns: list[str] = []
+        if missing_assets == [featured]:
+            patterns.append(f"data/{featured.relative_to(data_root).as_posix()}")
+        elif missing_assets:
+            patterns.extend(_DEFAULT_MODEL_PATTERNS)
+        if missing_race:
+            patterns.append(f"data/raw/{year}/{folder}/**")
+        if show_progress:
+            resources = []
+            if missing_race:
+                resources.append("race data")
+            if missing_assets == [featured]:
+                resources.append("featured laps")
+            elif missing_assets:
+                resources.append("models and featured laps")
+            print(f"Preparing {gp_name} {year} ({' and '.join(resources)})")
+        try:
+            _snapshot_download(patterns, show_progress=show_progress, reuse_existing=True)
+        except Exception as exc:
+            raise RaceDataUnavailable(
+                f"Could not prepare {gp_name} {year}. Check the network and data directory ({type(exc).__name__})."
+            ) from exc
+
+    if not _has_strategy_race(race_dir):
+        raise RaceDataUnavailable(f"Race data unavailable for {gp_name} {year}.")
+    remaining = _missing_strategy_assets(data_root, year)
+    if remaining:
+        raise FileNotFoundError(f"Strategy assets unavailable for {gp_name} {year}: {remaining[0]}")
     return race_dir
 
 
@@ -539,30 +667,10 @@ def ensure_radio_corpus(
     year: int,
     gp_name: str,
     show_progress: bool = True,
+    *,
+    whisper_model: str = "turbo",
 ) -> Path:
-    """Download the static OpenF1 radio corpus for a single GP on demand.
-
-    The metadata parquets under ``data/processed/race_radios/**`` are
-    pulled by the default first-run setup because they are tiny, but the
-    matching MP3 audio tree (~3 MB per GP) only lands on disk when the
-    user actually runs a simulation against that race. This helper is the
-    lazy bridge: it resolves the friendly GP name to the on-disk slug via
-    :mod:`src.f1_strat_manager.gp_slugs`, checks whether the audio folder
-    is already populated, and triggers a focused
-    ``snapshot_download`` for just that one slug when it is not.
-
-    Returns the resolved audio directory path so callers can immediately
-    pass it to :class:`src.nlp.radio_runner.RadioPipelineRunner`. Skips the
-    network entirely when ``F1_STRAT_OFFLINE=1`` is set, returning the
-    (possibly empty) directory and letting the runner decide whether to
-    raise or downgrade to the synthetic fallback.
-
-    Idempotent: re-running on a populated cache short-circuits before
-    importing huggingface_hub, so the hot path of an already-warm install
-    pays no startup cost beyond the slug lookup itself.
-    """
-    # Lightweight import: gp_slugs has zero heavy deps so this stays cheap
-    # even when the rest of src.agents has not been touched yet.
+    """Fetch missing radio tables and only request audio when local text is incomplete."""
     from src.f1_strat_manager.gp_slugs import resolve_gp_slug
 
     try:
@@ -583,21 +691,40 @@ def ensure_radio_corpus(
     data_root = get_data_root()
     audio_dir = data_root / "raw" / "radio_audio" / str(year) / slug
 
-    if audio_dir.exists() and any(audio_dir.iterdir()):
-        return audio_dir
-
     if os.environ.get("F1_STRAT_OFFLINE") == "1":
         return audio_dir
 
-    # Pull both the audio tree and the matching parquets in one shot. The
-    # parquets are usually already on disk from the default first-run pull
-    # but listing them here makes ensure_radio_corpus self-contained for
-    # the case where the user manually deleted data/processed/race_radios/.
-    patterns = [
-        f"data/raw/radio_audio/{year}/{slug}/**",
-        f"data/processed/race_radios/{year}/{slug}/**",
-    ]
-    _snapshot_download(patterns, show_progress=show_progress)
+    from src.f1_strat_manager.radio_cache import missing_audio
+
+    tables = data_root / "processed" / "race_radios" / str(year) / slug
+    if not all((tables / name).is_file() for name in ("radios.parquet", "rcm.parquet")):
+        _snapshot_download(
+            [f"data/processed/race_radios/{year}/{slug}/**"],
+            show_progress=show_progress,
+            reuse_existing=True,
+        )
+    # Some pinned folders contain clips from a different event. Request only
+    # matching names and remember confirmed misses for this immutable revision.
+    missing = missing_audio(data_root, year, slug, whisper_model)
+    if not missing:
+        return audio_dir
+    unavailable = audio_dir / f".unavailable-{HF_DATASET_REVISION}"
+    previous = (
+        set(unavailable.read_text(encoding="utf-8").splitlines())
+        if unavailable.is_file()
+        else set()
+    )
+    requested = missing - previous
+    absent: set[str] = set()
+    if requested:
+        patterns = [f"data/raw/radio_audio/{escape(key)}" for key in sorted(requested)]
+        _snapshot_download(patterns, show_progress=show_progress, reuse_existing=True)
+        absent = {key for key in requested if not (data_root / "raw/radio_audio" / key).is_file()}
+        if absent:
+            audio_dir.mkdir(parents=True, exist_ok=True)
+            unavailable.write_text("\n".join(sorted(previous | absent)), encoding="utf-8")
+    if missing & previous or absent:
+        print(f"[warn] Some radio clips are unavailable for {gp_name} {year}.", file=sys.stderr)
     return audio_dir
 
 
@@ -610,7 +737,7 @@ def ensure_models(show_progress: bool = True) -> Path:
     shared volume) but still needs the model weights on the local disk.
     """
     models_root = get_models_root()
-    missing = [rel for rel in _CRITICAL_MODEL_FILES if not (models_root / rel).exists()]
+    missing = [rel for rel in _CRITICAL_MODEL_FILES if not (models_root / rel).is_file()]
     if not missing:
         return models_root
 
@@ -628,11 +755,15 @@ __all__ = [
     "HF_DATASET_REPO_ID",
     "HF_DATASET_REVISION",
     "DEFAULT_SENTINEL_RACE",
+    "STRATEGY_YEAR",
+    "RaceDataUnavailable",
     "get_data_root",
     "get_models_root",
+    "get_strategy_race_dir",
     "is_first_run",
     "ensure_setup",
     "ensure_race",
+    "ensure_strategy_data",
     "race_folder",
     "ensure_radio_corpus",
     "ensure_models",

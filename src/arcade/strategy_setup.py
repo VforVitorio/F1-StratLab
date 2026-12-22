@@ -35,15 +35,18 @@ def load_laps_df(year: int) -> pd.DataFrame:
 
 
 def resolve_race_dir(year: int, gp: str) -> Path:
-    """Prefer the recorded location, then its underscore spelling."""
-    from src.f1_strat_manager.data_cache import get_data_root
+    """Read the same race directory that the launch worker prepared."""
+    from src.f1_strat_manager.data_cache import STRATEGY_YEAR, get_data_root, get_strategy_race_dir
+
+    location = GP_TO_LOCATION.get(gp, gp)
+    if year == STRATEGY_YEAR:
+        return get_strategy_race_dir(year, location)
 
     base = get_data_root() / "raw" / str(year)
-    folder = GP_TO_LOCATION.get(gp, gp)
-    candidate = base / folder
+    candidate = base / location
     if candidate.exists():
         return candidate
-    alt = base / folder.replace(" ", "_")
+    alt = base / location.replace(" ", "_")
     return alt if alt.exists() else candidate
 
 
@@ -73,11 +76,17 @@ def prepare_laps(year: int, *, no_llm: bool) -> pd.DataFrame:
 
 
 def load_radio_corpus(
-    year: int, gp: str, laps_df: pd.DataFrame, cancelled: Callable[[], bool]
+    year: int,
+    gp: str,
+    laps_df: pd.DataFrame,
+    cancelled: Callable[[], bool],
+    playback_driver: str | None = None,
 ) -> RadioPipelineRunner | None:
     """Return no runner when optional radio data or its dependencies are unavailable."""
     try:
-        runner = startup.load_radio(year, gp, laps_df, "turbo", cancelled)
+        runner = startup.load_radio(
+            year, gp, laps_df, "turbo", cancelled, playback_driver=playback_driver
+        )
         if runner is None:
             return None
         logger.info(

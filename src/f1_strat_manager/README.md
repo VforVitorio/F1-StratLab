@@ -1,4 +1,4 @@
-# src/f1_strat_manager: CLI infrastructure package
+# Shared data cache
 
 Cross-cutting infrastructure that does not belong to any single domain
 sub-package under `src/`. Hosts the first-run data bootstrap (HuggingFace
@@ -16,39 +16,41 @@ NLP runner without circular dependencies.
 
 | File | Description |
 |---|---|
-| [`data_cache.py`](data_cache.py) | First-run resolver + HuggingFace Hub downloader. Public API: `get_data_root`, `get_models_root`, `is_first_run`, `ensure_setup`, `ensure_race`, `ensure_radio_corpus`, `ensure_models`. Pulls a curated subset (load-bearing models + race data + radio metadata, ~7-8 GB total) from `VforVitorio/f1-strategy-dataset` via `snapshot_download` patterns the first time `f1-strat` / `f1-sim` runs without a cloned repo. Omits redundant model checkpoints that the production path never uses |
+| [`data_cache.py`](data_cache.py) | Resolves the canonical data directory and prepares the selected race from the pinned Hugging Face dataset |
 | [`gp_slugs.py`](gp_slugs.py) | `COUNTRY_SLUG_BY_GP` static dict + `resolve_gp_slug(gp_name)` function. The single source of truth that translates CLI / featured-laps friendly names (`Sakhir`, `Imola`, `Marina Bay`, ...) into the on-disk slugs the radio dataset builder writes (`bahrain`, `italy_imola`, `singapore`, ...). Multi-race countries (Italy, United States) carry a circuit suffix |
 | `__init__.py` | Package docstring; no re-exports |
 
 ---
 
-## `data_cache.py`, first-run bootstrap
+## Data directory
 
-Resolves `data/` and `data/models/` to project-relative paths and lazily
-downloads a curated subset from `VforVitorio/f1-strategy-dataset` on the
-HuggingFace Hub, pulling only the load-bearing assets needed for simulation.
-Two trees are pulled differently to keep the first-run footprint small (around 7-8 GB instead of the full 31.7 GB repository):
+`get_data_root()` returns an absolute directory. `F1_STRAT_DATA_ROOT` takes
+precedence. Relative overrides resolve from the process working directory, and
+`~` expands to the user's home directory. A source checkout defaults to
+`<repo>/data`. A wheel defaults to `~/.f1-strat/data`, including when its virtual
+environment sits inside a checkout. `get_models_root()` uses `models/` under
+that same directory.
 
-| Tree | When it downloads | Why |
-|---|---|---|
-| `data/processed/race_radios/**` (radio parquets) | Eagerly via `_DEFAULT_MODEL_PATTERNS` | ~430 KB total, negligible vs the rest of the bundle |
-| `data/raw/radio_audio/{year}/{slug}/**` (MP3s) | Lazily, per-GP, via `ensure_radio_corpus(year, gp_name)` | ~3 MB per race; only fetched when the user actually simulates that GP |
-| `data/raw/{year}/{gp}/**` (FastF1 race dump) | Lazily, per-race, via `ensure_race(year, gp_name)` | Same per-race fetch pattern |
-| Models tree (`data/models/**`) | Eagerly on `is_first_run()` | The orchestrator needs every model loaded at startup |
+## Preparing a race
 
-**Environment overrides:**
+`ensure_strategy_data(year, gp_name, show_progress=True)` prepares a 2025 race
+for the CLI, Arcade and backend. It returns the directory containing the race
+laps and metadata. The same call checks for the season's featured laps and the
+required model checkpoints, including the radio NLP checkpoints. A complete
+cache takes the local path immediately. An incomplete cache requests the missing
+files from the pinned dataset in one snapshot. A custom root can have any
+directory name. The Hub's `data/` prefix is stripped when files move into place.
 
-| Variable | Effect |
-|---|---|
-| `F1_STRAT_DATA_ROOT` | Override the data directory (default: `<repo>/data`) |
-| `F1_STRAT_MODELS_ROOT` | Override the models directory (default: `<data_root>/models`) |
-| `F1_STRAT_OFFLINE=1` | Skip every download, return whatever is already on disk |
-| `F1_STRAT_NO_FIRST_RUN=1` | Suppress the first-run banner / progress bars |
-| `HF_TOKEN` | Use a private HF token instead of the public dataset |
+The December 22, 2026 file listing for the pinned revision puts a cold
+Melbourne preparation at 5.79 GB across 160 files. With the shared assets
+cached, the Melbourne race data accounts for about 501 kB. Team-radio audio
+is fetched per race through `ensure_radio_corpus(year, gp_name)` when needed.
+[Pinned Hugging Face dataset](https://huggingface.co/datasets/VforVitorio/f1-strategy-dataset/tree/f42c686616d6c0ec60346a9c68192e119c4251fe)
 
-**Idempotence:** every `ensure_*` helper short-circuits before importing
-`huggingface_hub` when its target tree is already populated, so a warm
-install pays zero startup cost beyond the existence checks.
+`F1_STRAT_OFFLINE=1` disables Hub downloads. `F1_STRAT_NO_FIRST_RUN=1` skips the
+strategy snapshot and the legacy setup command. If strategy data is still
+missing, `ensure_strategy_data()` raises an error naming the race or asset.
+`HF_TOKEN` supplies Hub credentials when a dataset requires authentication.
 
 ---
 

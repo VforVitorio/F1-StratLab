@@ -20,6 +20,8 @@ def load_radio(
     laps_df: DataFrame,
     whisper_model: str,
     cancelled: Callable[[], bool] | None = None,
+    *,
+    playback_driver: str | None = None,
 ) -> RadioPipelineRunner | None:
     """Keep local race control and cached transcripts usable if audio download fails."""
     from src.f1_strat_manager.data_cache import ensure_radio_corpus, get_data_root
@@ -36,7 +38,7 @@ def load_radio(
 
     cached_only = False
     try:
-        ensure_radio_corpus(year, gp)
+        ensure_radio_corpus(year, gp, whisper_model=whisper_model)
     except Exception as exc:
         if not has_tables():
             raise
@@ -53,6 +55,7 @@ def load_radio(
         data_root=root,
         whisper_model_name=whisper_model,
         eager_transcribe=False,
+        playback_driver=playback_driver,
     )
     if not cached_only:
         runner.prepare_transcripts(cancelled)
