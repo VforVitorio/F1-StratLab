@@ -34,7 +34,8 @@ dependencies = [
     # ===================
     # NLP
     # ===================
-    "transformers>=5.5.0",
+    # GLiNER is only used in disabled N22 experiments. Its version cap excludes this fix.
+    "transformers>=5.25.0",
     # Explicit dep even though transformers pulls it transitively — the
     # first-run data cache (src/f1_strat_manager/data_cache.py) imports
     # huggingface_hub.snapshot_download directly and needs a version with
@@ -108,7 +109,6 @@ dependencies = [
     # Declared here on its own — it used to ride in via the retired voice extra
     # and librosa's transitive dependency, which is not a contract.
     "soundfile>=0.12.0",
-    "gliner>=0.2.25",
     "onnxruntime<1.24",
     "setfit>=1.1.3",
     "seqeval>=1.2.2",
