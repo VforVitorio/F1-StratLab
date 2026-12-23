@@ -9,7 +9,8 @@ The tyre agent MUST preserve the calibrated distribution and warning bands at th
 
 #### Scenario: Dropout sampling
 - **WHEN** a dry compound has a trained model
-- **THEN** use all configured draws and restore the generator and model mode even on failure
+- **THEN** use all configured draws and restore the sampling mode even on failure
+- **AND** replay agents using `preserve_rng=True` must leave the CPU generator unchanged
 
 #### Scenario: Different histories
 - **WHEN** a fresh-tyre reference uses a different stint prefix

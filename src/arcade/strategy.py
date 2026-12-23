@@ -339,6 +339,10 @@ class SimConnector(threading.Thread):
 
     def _set_wake_state(self, value: str) -> None:
         with self._state._lock:
+            if value.startswith("dormant") and self._state.latest is not None:
+                source = self._memory.last_rich_synthesis_lap
+                if source is not None and source != self._state.latest.lap_number:
+                    value += f" · N31 explanation from L{source}"
             self._state.wake_state = value
 
     def _manual_override_enabled(self) -> bool:
