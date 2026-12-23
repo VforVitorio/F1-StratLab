@@ -38,6 +38,7 @@ from src.strategy.inference.guard_rails import (
     _MIN_STINT_LAPS,
     _NO_PIT_BEFORE_LAP,
     _NO_PIT_LAST_N_LAPS,
+    apply_guard_rails,
 )
 
 from src.f1_strat_manager.provider import resolve_provider
@@ -492,7 +493,7 @@ def _extract_physical_stops(pit_path: Path, traversal_s: float) -> list[tuple[st
 
 
 def _parse_tool_outputs(messages: list) -> dict:
-    """Extract numeric values from tool call results in the agent message history.
+    """Extract numeric values from tool results or their original text.
 
     Scans ToolMessage content for structured strings from each tool. Values
     default to None when the corresponding tool was not called.
@@ -508,7 +509,7 @@ def _parse_tool_outputs(messages: list) -> dict:
     precisely so this function has something to key the argmax on.
 
     Args:
-        messages: LangChain message objects from the agent's invoke result.
+        messages: Tool messages from ReAct or plain text from direct tool execution.
 
     Returns:
         Dict with: stop_duration_p05/p50/p95, undercut_prob, undercut_target,
@@ -526,7 +527,7 @@ def _parse_tool_outputs(messages: list) -> dict:
         'compound_recommendation': None,
     }
     for msg in messages:
-        content = getattr(msg, 'content', '')
+        content = msg if isinstance(msg, str) else getattr(msg, 'content', '')
         if not isinstance(content, str):
             continue
         m = re.search(r'P05=(\d+(?:\.\d+)?)s.*?P50=(\d+(?:\.\d+)?)s.*?P95=(\d+(?:\.\d+)?)s', content)
@@ -1517,6 +1518,18 @@ class PitStrategyAgent:
         Returns:
             PitStrategyOutput with all fields populated.
         """
+        driver, lap_number, compound, rival_ahead = self._prepare_from_state(lap_state, laps_df)
+        return self._run_core(
+            driver, lap_number, compound, rival_ahead,
+            lap_state.get('sc_prob', 0.0), lap_state.get('laps_to_cliff'),
+            sc_currently_active=bool(lap_state.get('sc_currently_active', False)),
+            vsc_active=bool(lap_state.get('vsc_active', False)),
+        )
+
+    def _prepare_from_state(
+        self, lap_state: dict, laps_df: pd.DataFrame
+    ) -> tuple[str, int, str, str | None]:
+        """Bind the race data consumed by both pit execution paths."""
         d      = lap_state['driver']
         meta   = lap_state['session_meta']
         rivals = lap_state.get('rivals', [])
@@ -1575,15 +1588,73 @@ class PitStrategyAgent:
             'team_lookup': team_lookup,
         }
 
-        sc_prob             = lap_state.get('sc_prob', 0.0)
-        laps_cliff          = lap_state.get('laps_to_cliff')
-        sc_currently_active = bool(lap_state.get('sc_currently_active', False))
-        vsc_active          = bool(lap_state.get('vsc_active', False))
+        return driver, lap_number, compound, rival_ahead
 
-        return self._run_core(
-            driver, lap_number, compound, rival_ahead, sc_prob, laps_cliff,
-            sc_currently_active=sc_currently_active,
-            vsc_active=vsc_active,
+    def run_direct_from_state(self, lap_state: dict, laps_df: pd.DataFrame) -> PitStrategyOutput:
+        """Compute pit evidence and apply the existing strategic bounds in Python."""
+        driver, lap, compound, _ = self._prepare_from_state(lap_state, laps_df)
+        compound = (compound or 'UNKNOWN').upper()
+        self.sc_currently_active = bool(lap_state.get('sc_currently_active', False))
+        cliff = lap_state.get('laps_to_cliff')
+        parsed, undercut_viable = self._direct_tool_results(driver, lap, compound, cliff)
+        action = 'STAY_OUT'
+        if undercut_viable and not self.sc_currently_active:
+            action = 'UNDERCUT'
+        elif cliff is not None and cliff <= CLIFF_IMMINENT_LAPS:
+            action = 'PIT_NOW'
+
+        row = self._get_lap_row(driver, lap)
+        tyre_life = row.get('TyreLife') if row is not None else None
+        cliff_p10 = lap_state.get('laps_to_cliff_p10', cliff)
+        action, reason = apply_guard_rails(
+            action, lap, self.session_meta['total_laps'], compound,
+            int(tyre_life) if pd.notna(tyre_life) else UNKNOWN_TYRE_LIFE,
+            cliff_p10=cliff_p10 if cliff_p10 is not None else 99.0,
+            sc_active=self.sc_currently_active,
+        )
+        return PitStrategyOutput(
+            action=action,
+            recommended_lap=lap if action != 'STAY_OUT' else None,
+            compound_recommendation=parsed['compound_recommendation'] or 'MEDIUM',
+            stop_duration_p05=parsed['stop_duration_p05'] or 0.0,
+            stop_duration_p50=parsed['stop_duration_p50'] or 0.0,
+            stop_duration_p95=parsed['stop_duration_p95'] or 0.0,
+            undercut_prob=parsed['undercut_prob'],
+            undercut_target=self._validate_undercut_target(parsed['undercut_target']),
+            sc_reactive=self.sc_currently_active or (
+                lap_state.get('sc_prob', 0.0) >= SC_REACTIVE_PROB_THRESHOLD
+                and action in ('PIT_NOW', 'UNDERCUT')
+            ),
+            reasoning=reason or '',
+        )
+
+    def _direct_tool_results(
+        self, driver: str, lap: int, compound: str, cliff: float | None
+    ) -> tuple[dict, bool]:
+        """Evaluate the same tools with arguments fixed by the current lap."""
+        duration_tool, undercut_tool, compound_tool = self._tools
+        recommendation = compound_tool.invoke({
+            'driver': driver, 'lap_number': lap, 'current_compound': compound,
+            'laps_to_cliff': cliff,
+        })
+        next_compound = _parse_tool_outputs([recommendation])['compound_recommendation'] or 'MEDIUM'
+        results = [recommendation]
+        if self._get_lap_row(driver, lap) is not None:
+            results.append(duration_tool.invoke({
+                'driver': driver, 'lap_number': lap, 'compound': next_compound,
+                'compound_change': next_compound != compound, 'under_sc': self.sc_currently_active,
+            }))
+
+        scores = [
+            undercut_tool.invoke({'driver_x': driver, 'driver_y': rival, 'lap_number': lap})
+            for rival in self._get_undercut_candidates(driver, lap)
+            if self._live_drivers is None or rival in self._live_drivers
+        ]
+        # A YES is based on the unrounded probability. Prefer it when output
+        # probabilities tie after formatting, so action and target still agree.
+        scores.sort(key=lambda score: score.endswith('verdict=YES'), reverse=True)
+        return _parse_tool_outputs([*results, *scores]), any(
+            score.endswith('verdict=YES') for score in scores
         )
 
     def _validate_undercut_target(self, candidate: Optional[str]) -> Optional[str]:

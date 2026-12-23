@@ -1,54 +1,12 @@
-"""Shared strategy inference engine — one lap, one code path, three surfaces.
+"""Shared inference for CLI, Arcade and backend simulations.
 
-Why this module exists
-----------------------
-Before this, three places ran the N31 pipeline as hand-mirrored body copies:
-``src/arcade/strategy_pipeline.py`` (verbose, returns agent outputs),
-``scripts/run_simulation_cli.py`` (probe + orchestrator, runs every agent twice),
-and the backend simulator's ``_run_no_llm_path``. The audit (AUDIT_P2B_CORE_COMPUTE
-F1/F10) showed this drift is a real bug source: the ``_run_conditional_agents``
-3-tuple change (commit bfe5b46) was mirrored into arcade but not the CLI, so every
-``--no-llm`` lap crashes (#166). This module is the single additive home the audit
-recommends (§7): CLI/Arcade/backend consume one ``run_lap`` instead of three copies.
+Rich and fast compute fresh specialist data and Monte Carlo scores on every
+lap. Rich asks for explanations and final synthesis every lap. Fast limits
+synthesis to events within the caller's race memory. The caller still owns
+recommendation history. Offline inference never constructs a provider.
 
-Design (per documents/audits/designs/p2b-engine-design.md, #169 Phases 1.1 + 1.2)
---------------------------------------------------------------------------
-``run_lap`` dispatches on ``profile``:
-  * ``rich``   — re-drives ``run_strategy_orchestrator_from_state``'s five-step
-                 sequence by importing the orchestrator layer functions (never
-                 copying them) and returns the per-agent outputs the public API
-                 discards. Importing the functions removes body drift, but not
-                 call drift: re-driving a sequence means every argument is
-                 threaded by hand. This is why the docstring no longer claims
-                 "byte-for-byte" parity. It has now happened twice: `live_drivers`
-                 was missed, disabling #462's guard, and `cliff_p50`/`total_laps`
-                 were missed, leaving #433's stint-end guard with no anchor. Both
-                 on this profile, the default for every surface.
-  * ``no-llm`` — the deterministic, zero-LLM-client path (see ``no_llm.py``); fixes
-                 #166 by construction (it never calls ``_run_conditional_agents``).
-
-The engine does not duplicate or own agent internals. Every strategy layer is the
-SAME code object the orchestrator runs (imported, never copied); the only
-engine-owned code is the call sequence itself and the default-lap_state builder.
-
-Decision memory
----------------
-``run_lap`` accepts an optional ``DecisionMemory`` and renders its block into the Layer 3
-prompt. The accumulator belongs to the CALLER — the CLI loop, the arcade connector, the
-backend simulator's stream — because this function has to stay pure per lap. The engine
-only ever calls ``block()``; the caller records the recommendation afterwards. The two
-stateless surfaces (``/recommend``, the MCP tool) get no memory by design, which
-``tests/engine/test_memory_scope_is_deliberate.py`` enforces.
-
-Anti-drift guards: ``tests/engine/test_engine.py``, ``tests/engine/test_engine_no_llm.py``,
-``tests/engine/test_engine_threads_every_argument.py`` (which checks, by AST, that this path
-passes ``_assemble_recommendation`` every argument the orchestrator does) and
-``tests/engine/test_memory_scope_is_deliberate.py``.
-
-These do not assert byte-level parity with the orchestrator. An earlier docstring cited
-a ``tests/test_engine_parity.py`` that does not exist; the argument-threading test above
-replaces that claim with a real one. The two ``lap_state is None`` fallbacks are still
-kept in step by hand, so changing one without the other is not caught by a test.
+Anti-drift guards in tests/engine/test_engine_threads_every_argument.py check
+the prompt and recommendation arguments against the standalone orchestrator.
 """
 
 from __future__ import annotations
@@ -73,8 +31,6 @@ from src.agents.strategy_orchestrator import (
     _decide_agents_to_call,
     _get_orchestrator_llm,
     _live_drivers_from,
-    _run_always_on_agents_from_state,
-    _run_conditional_agents,
     _run_mc_simulation,
     best_mc_candidate,
     race_context_from_lap_state,
@@ -82,12 +38,9 @@ from src.agents.strategy_orchestrator import (
 from src.agents.position_projection import project_rejoin
 from src.f1_strat_manager.gp_slugs import resolve_gp_key
 
-# The profiles #169 delivers. ``fast`` (direct-mode sub-agents + event-triggered
-# N31, audit F3/F11) is a later phase and is rejected with a pointing error so
-# consumers can already write a three-valued switch without silent fallthrough.
-PROFILES: tuple[str, ...] = ("rich", "no-llm")
-
-Profile = Literal["rich", "no-llm"]
+from src.strategy.inference import fast
+from src.strategy.inference.parallel import provider_session, run_always_on
+from src.f1_strat_manager.profiles import PROFILES, Profile
 
 logger = logging.getLogger(__name__)
 
@@ -135,16 +88,10 @@ def run_lap(
         lap_state: RSM-shaped per-lap dict. ``None`` builds the minimal default
             (``_build_default_lap_state``), matching the orchestrator's own inline
             fallback so callers that only have a ``race_state`` still work.
-        profile: ``"rich"`` (LLM synthesis, full fidelity) or ``"no-llm"``
-            (deterministic, zero LLM clients). ``"fast"`` is reserved (raises).
-        return_agent_outputs: When ``False``, slot 2 is ``None`` (compute is
-            unchanged; only the assembly of the outputs dict is skipped).
-        memory: This race's ``DecisionMemory``, owned by the CALLER. Read here,
-            never written: the caller records each recommendation after the lap
-            returns, which is what keeps this function pure and
-            ``tests/engine/test_engine_no_llm.py``'s twice-on-lap-6 assertion true.
-            Ignored on ``no-llm``, which builds no prompt to put it in — passing
-            one there is harmless, and silent, so it is stated here.
+        profile: Rich, event-driven fast, or provider-free no-llm.
+        return_agent_outputs: Include the intermediate outputs in the result.
+        memory: Per-race history supplied by the caller. Fast also tracks
+            successful lap signals here. Without memory each lap is independent.
 
     Returns:
         ``(recommendation, agent_outputs | None, stage_timings)`` where
@@ -154,7 +101,7 @@ def run_lap(
         ``stage_timings`` maps each stage name to its seconds.
 
     Raises:
-        ValueError: on an unknown profile, or on the reserved ``"fast"`` profile.
+        ValueError: on an unknown profile.
     """
     # Scope BEFORE dispatch so both profiles, and therefore every surface that routes
     # through this engine (CLI PMV, arcade), get the single-race frame (#429). Passing
@@ -163,19 +110,26 @@ def run_lap(
     # runs against an already-scoped frame instead of the season-wide one.
     laps_df = _scope_laps_to_gp(laps_df, lap_state, race_state)
 
-    if profile == "rich":
-        # Rendered here rather than inside _run_rich so the engine's only contact with
-        # the accumulator is one read, at one place, of a method that cannot mutate it.
+    if profile != "fast" and memory is not None:
+        fast.reset_cadence(memory)
+    if profile in ("rich", "fast"):
         memory_block = memory.block() if memory is not None else ""
-        return _run_rich(race_state, laps_df, lap_state, return_agent_outputs, memory_block)
+        with provider_session():
+            return _run_rich(
+                race_state,
+                laps_df,
+                lap_state,
+                return_agent_outputs,
+                memory_block,
+                profile=profile,
+                memory=memory,
+            )
     if profile == "no-llm":
         # Imported lazily so the rich path never pays the no_llm module's agent
         # class imports, and so a circular import can never form.
         from src.strategy.inference.no_llm import run_no_llm_lap
 
         return run_no_llm_lap(race_state, laps_df, lap_state, return_agent_outputs)
-    if profile == "fast":
-        raise ValueError("profile 'fast' is P2b Phase 2 (audit F3/F11) — use 'rich' or 'no-llm'")
     raise ValueError(f"unknown profile {profile!r}; expected one of {PROFILES}")
 
 
@@ -207,32 +161,21 @@ def _run_rich(
     lap_state: dict[str, Any] | None,
     return_agent_outputs: bool,
     memory_block: str | None = "",
+    *,
+    profile: Literal["rich", "fast"] = "rich",
+    memory: "DecisionMemory | None" = None,
 ) -> tuple[StrategyRecommendation, dict[str, Any] | None, dict[str, float]]:
-    """The rich profile: the orchestrator's five-step sequence, outputs retained.
+    """Run provider-backed inference, preserving the original assembly guards."""
+    from src.strategy.inference.direct_conditional import run_conditional
 
-    Statement for statement this mirrors ``run_strategy_orchestrator_from_state``
-    (always-on agents -> routing -> conditional agents -> Monte Carlo -> LLM
-    synthesis), and every step is an IMPORTED orchestrator function rather than a
-    copy, so the bodies cannot drift. The intermediate agent outputs are returned
-    instead of discarded.
-
-    It does NOT produce byte-identical output, and this docstring used to say it
-    did. Importing the functions removes body drift, not CALL drift: the arguments
-    still have to be threaded here, and twice they were not. ``live_drivers`` was
-    missed, which disabled #462's guard on this profile, and ``cliff_p50`` with
-    ``total_laps`` were missed, which left #433's stint-end guard with no anchor.
-    Both bugs were invisible precisely because the docstring promised parity.
-    ``tests/engine/test_engine_threads_every_argument.py`` is the real claim now: it
-    checks the arguments, which is the thing that actually breaks.
-    """
     timings: dict[str, float] = {}
     if lap_state is None:
         lap_state = _build_default_lap_state(race_state, laps_df)
     lap_state = _rich_lap_state_with_year(lap_state, laps_df)
 
     with _StageTimer(timings, "always_on"):
-        pace_out, tire_out, situation_out, radio_out = _run_always_on_agents_from_state(
-            race_state, laps_df, lap_state
+        pace_out, tire_out, situation_out, radio_out = run_always_on(
+            race_state, laps_df, lap_state, profile=profile
         )
 
     with _StageTimer(timings, "routing"):
@@ -244,7 +187,8 @@ def _run_rich(
         )
 
     with _StageTimer(timings, "conditional"):
-        pit_out, regulation_context, rag_dict = _run_conditional_agents(
+        pit_out, regulation_context, rag_dict = run_conditional(
+            profile=profile,
             active=active,
             lap_state=lap_state,
             tire_out=tire_out,
@@ -277,25 +221,51 @@ def _run_rich(
         rejoin = _rejoin_from(mc_draws)
 
     with _StageTimer(timings, "synthesis"):
-        prompt = _build_orchestrator_prompt(
+        guardrail_reason = None
+        signals = dict(
             race_state=race_state,
-            mc_results=mc_results,
+            lap_state=lap_state,
+            active=active,
             best_mc=best_mc,
-            pace_out=pace_out,
             tire_out=tire_out,
             situation_out=situation_out,
-            pit_out=pit_out,
             radio_out=radio_out,
-            regulation_context=regulation_context,
-            regulation_sources=_format_regulation_sources(rag_dict),
-            # The one argument in this call the orchestrator deliberately does NOT
-            # pass: /recommend and the MCP tool are stateless per request and have no
-            # race to accumulate over. tests/engine/test_memory_scope_is_deliberate.py
-            # holds that asymmetry open, because the threading guard next to it only
-            # looks the other way and is green on this by construction.
-            memory_block=memory_block,
         )
-        synth = _get_orchestrator_llm().invoke(prompt)
+        synthesize = profile == "rich" or fast.should_synthesize(memory, **signals)
+        if synthesize:
+            prompt = _build_orchestrator_prompt(
+                race_state=race_state,
+                mc_results=mc_results,
+                best_mc=best_mc,
+                pace_out=pace_out,
+                tire_out=tire_out,
+                situation_out=situation_out,
+                pit_out=pit_out,
+                radio_out=radio_out,
+                regulation_context=regulation_context,
+                regulation_sources=_format_regulation_sources(rag_dict),
+                # The one argument in this call the orchestrator deliberately does NOT
+                # pass: /recommend and the MCP tool are stateless per request and have no
+                # race to accumulate over. tests/engine/test_memory_scope_is_deliberate.py
+                # holds that asymmetry open, because the threading guard next to it only
+                # looks the other way and is green on this by construction.
+                memory_block=memory_block,
+            )
+            synth = _get_orchestrator_llm().invoke(prompt)
+        else:
+            from src.strategy.inference.guard_rails import apply_guard_rails
+            from src.strategy.inference.no_llm import _deterministic_synthesis
+
+            action, guardrail_reason = apply_guard_rails(
+                best_mc,
+                race_state.lap,
+                race_state.total_laps,
+                race_state.compound,
+                race_state.tyre_life,
+                tire_out.laps_to_cliff_p10,
+                sc_active=situation_out.sc_currently_active,
+            )
+            synth = _deterministic_synthesis(action, guardrail_reason, profile="fast")
         rec = _assemble_recommendation(
             synth,
             pit_out,
@@ -318,6 +288,7 @@ def _run_rich(
             # call twice.
             cliff_p50=tire_out.laps_to_cliff_p50,
             total_laps=race_state.total_laps,
+            current_lap=race_state.lap,
         )
 
     timings["total"] = sum(timings.values())
@@ -334,8 +305,10 @@ def _run_rich(
             regulation_context=regulation_context,
             rag_dict=rag_dict,
             active=active,
-            guardrail_reason=None,  # rich mode applies rails via the LLM prompt, not post-hoc
+            guardrail_reason=guardrail_reason,
         )
+    if profile == "fast":
+        fast.record_synthesis(memory, synthesized=synthesize, **signals)
     return rec, agent_outputs, timings
 
 

@@ -153,7 +153,8 @@ def test_n31_preserves_source_data_without_changing_routing(profile, monkeypatch
     pace = PaceOutput(91.5, 0.2, 0.1, 91.3, 91.7)
     regulation_queries = []
 
-    def retrieve(question, year):
+    def retrieve(question, year, *, profile="rich"):
+        assert profile == "rich"
         regulation_queries.append((question, year))
         return RegulationContext(
             question=question,
@@ -181,10 +182,13 @@ def test_n31_preserves_source_data_without_changing_routing(profile, monkeypatch
             )
             rec = n31.run_strategy_orchestrator(race_state, {"year": 2025})
         else:
+            from src.strategy.inference import direct_conditional
+
+            monkeypatch.setattr(direct_conditional, "run_rag", retrieve)
             monkeypatch.setattr(
                 engine,
-                "_run_always_on_agents_from_state",
-                lambda *_args: (pace, tire, situation, radio),
+                "run_always_on",
+                lambda *_args, **_kwargs: (pace, tire, situation, radio),
             )
             rec, outputs, _timings = engine.run_lap(race_state, pd.DataFrame(), {"year": 2025})
             assert outputs["active"] == ["N30"]

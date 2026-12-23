@@ -104,6 +104,8 @@ from src.agents.radio_agent        import (
     run_radio_agent_from_state,
     RadioMessage,
     RCMEvent,
+    _to_radio_message,
+    _to_rcm_event,
 )
 from src.agents.rag_agent          import run_rag_agent
 from src.strategy.inference.scoping import season_of
@@ -2012,46 +2014,6 @@ def _build_orchestrator_prompt(
 
 
 # ==============================================================================
-# Helpers: input coercion
-# ==============================================================================
-
-def _to_radio_message(item) -> RadioMessage:
-    """Convert a dict or RadioMessage instance to a RadioMessage.
-
-    Accepts both RadioMessage dataclass instances (passed through unchanged)
-    and dicts with keys driver, lap, text. Used so callers can pass either
-    type in RaceState.radio_msgs without explicit conversion.
-    """
-    if isinstance(item, RadioMessage):
-        return item
-    return RadioMessage(
-        driver=item.get("driver", "UNK"),
-        lap=item.get("lap", 0),
-        text=item.get("text", ""),
-        timestamp=item.get("timestamp"),
-    )
-
-
-def _to_rcm_event(item) -> RCMEvent:
-    """Convert a dict or RCMEvent instance to a RCMEvent.
-
-    Accepts both RCMEvent dataclass instances (passed through unchanged) and
-    dicts with keys message, flag, category, lap. Used so callers can pass
-    FastF1 RCM row dicts directly into RaceState.rcm_events.
-    """
-    if isinstance(item, RCMEvent):
-        return item
-    return RCMEvent(
-        message=str(item.get("message", "")),
-        flag=str(item.get("flag", "") or ""),
-        category=str(item.get("category", "")),
-        lap=int(item.get("lap", 0) or 0),
-        racing_number=item.get("racing_number") or item.get("RacingNumber"),
-        scope=str(item.get("scope", "") or ""),
-    )
-
-
-# ==============================================================================
 # Entry point helpers
 # ==============================================================================
 
@@ -2358,6 +2320,7 @@ def _assemble_recommendation(
     live_drivers:       set | None = None,
     cliff_p50:          Optional[float] = None,
     total_laps:         Optional[int] = None,
+    current_lap:        Optional[int] = None,
 ) -> "StrategyRecommendation":
     """Merge the LLM synthesis with N28 pit data and attach grounding fields.
 
@@ -2471,6 +2434,24 @@ def _assemble_recommendation(
     # See tests/mc/test_sc_regulatory_rails.py.
     action    = synth.action
     reasoning = synth.reasoning
+
+    # Direct N28 reports evidence even when its suggestion loses to N31.
+    # Only the chosen action can schedule a stop or target a rival (#173).
+    if current_lap is not None:
+        if action not in ("UNDERCUT", "OVERCUT"):
+            undercut_target = None
+        if action in ("PIT_NOW", "UNDERCUT"):
+            pit_lap_target = current_lap
+        elif action == "OVERCUT":
+            pit_lap_target = max(current_lap + 1, synth.pit_lap_target or 0)
+        else:
+            pit_lap_target = synth.pit_lap_target if action == "STAY_OUT" else None
+            if pit_lap_target is not None and pit_lap_target <= current_lap:
+                pit_lap_target = None
+        if total_laps and pit_lap_target is not None and pit_lap_target > total_laps:
+            pit_lap_target = None
+        if pit_lap_target is None:
+            compound_next = None
 
     # #433: expected_stint_end is unvalidated LLM free text; clamp it against the
     # physical pit_lap + cliff/capacity anchor via the pure _clamp_expected_stint_end

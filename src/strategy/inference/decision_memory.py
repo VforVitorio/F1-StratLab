@@ -95,6 +95,27 @@ class _Entry:
     contingencies: tuple[dict[str, str], ...]
 
 
+@dataclass(frozen=True)
+class FastLapSignals:
+    """Cadence inputs from one successfully evaluated fast lap."""
+
+    lap: int
+    session: tuple[int | None, str | None, int | str | None, str]
+    active: frozenset[str]
+    best_mc: str
+    warning_level: str
+    neutralisation: tuple[bool, bool]
+    alerts: frozenset[tuple[str | int | None, ...]]
+
+
+@dataclass(frozen=True)
+class FastCadence:
+    """Latest completed fast lap and latest synthesis in its continuous run."""
+
+    latest: FastLapSignals
+    last_synthesis_lap: int | None
+
+
 @dataclass
 class DecisionMemory:
     """Accumulates one race's recommendations and renders the prompt block.
@@ -116,6 +137,7 @@ class DecisionMemory:
     """
 
     _entries: list[_Entry] = field(default_factory=list)
+    fast_cadence: FastCadence | None = field(default=None, init=False, repr=False, compare=False)
 
     # ── recording ─────────────────────────────────────────────────────────
     def record(self, lap: int, recommendation: Any) -> None:

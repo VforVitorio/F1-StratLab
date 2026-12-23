@@ -19,6 +19,8 @@ CFG : TireAgentConfig: loads routing, calibration, encoding maps, cliff threshol
 
 from __future__ import annotations
 
+from src.agents._shared_defaults import _TORCH_LOCK
+
 import importlib.util
 import json
 import logging
@@ -1012,9 +1014,12 @@ class TireAgent:
             so TireOutput.__post_init__ remains consistent.
     """
 
-    def __init__(self, cfg: TireAgentConfig = CFG) -> None:
+    def __init__(self, cfg: TireAgentConfig = CFG, *, preserve_rng: bool = False) -> None:
+        """Load the TCNs and optionally isolate this agent's CPU random draws."""
         self.cfg: TireAgentConfig = cfg
-        self.bundles: dict = self.cfg.load_all_bundles()
+        self._preserve_rng = preserve_rng
+        with _TORCH_LOCK, torch.random.fork_rng(devices=[], enabled=preserve_rng):
+            self.bundles: dict = self.cfg.load_all_bundles()
         self.laps_df: pd.DataFrame = pd.DataFrame()
         self.session_meta: dict = {}
         # Driver codes actually on track for the CURRENT loaded state (#476). Reset
@@ -1122,7 +1127,7 @@ class TireAgent:
 
         tensor = self._build_stint_tensor(early_laps, compound_id, self.session_meta)
         model = self.bundles[compound_id]["model"]
-        with torch.no_grad():
+        with _TORCH_LOCK, torch.no_grad():
             model.eval()
             return float(model(tensor).item())
 
@@ -1343,7 +1348,7 @@ class TireAgent:
             tensor = agent._build_stint_tensor(stint, compound_id, agent.session_meta)
             model = agent.bundles[compound_id]["model"]
 
-            with torch.no_grad():
+            with _TORCH_LOCK, torch.no_grad():
                 model.eval()
                 pred = model(tensor).item()
 
@@ -1389,24 +1394,24 @@ class TireAgent:
 
             tensor = agent._build_stint_tensor(stint, compound_id, agent.session_meta)
             model = agent.bundles[compound_id]["model"]
-            model.train()  # keep dropout active for MC
-            # Seed the dropout masks so identical inputs give an identical band
-            # (#735). Order mirrors the holdout twin in src/strategy/eval/
-            # tire_holdout.py::mc_dropout_global_sigma; the reasoning for seeding
-            # at all is on TireAgentConfig.mc_seed.
-            torch.manual_seed(agent.cfg.mc_seed)
-
             preds = []
-            try:
-                with torch.no_grad():
+            with (
+                _TORCH_LOCK,
+                torch.random.fork_rng(devices=[], enabled=agent._preserve_rng),
+                torch.no_grad(),
+            ):
+                # Direct inference uses CPU bundles. Seed only the generator covered
+                # by fork_rng; torch.manual_seed also touches accelerator generators.
+                if agent._preserve_rng:
+                    torch.random.default_generator.manual_seed(agent.cfg.mc_seed)
+                else:
+                    torch.manual_seed(agent.cfg.mc_seed)
+                model.train()
+                try:
                     for _ in range(agent.cfg.n_mc):
                         preds.append(model(tensor).item())
-            finally:
-                # Never leave the shared bundle in train mode: any later consumer of
-                # bundles[cid]['model'] would silently get stochastic "deterministic"
-                # predictions. Today only predict_tire_deg_tool saves us, by defensively
-                # calling eval() itself (#449).
-                model.eval()
+                finally:
+                    model.eval()
 
             mean_pred = float(np.mean(preds))
             mc_std = float(np.std(preds))
@@ -1612,6 +1617,30 @@ class TireAgent:
         Returns:
             TireOutput with all fields populated.
         """
+        return self._run_core(*self._prepare_from_state(lap_state, laps_df))
+
+    def run_direct_from_state(self, lap_state: dict, laps_df: pd.DataFrame) -> TireOutput:
+        """Run both tyre tools in order for the requested driver and compound."""
+        driver, compound_id, tyre_life, gp_name = self._prepare_from_state(lap_state, laps_df)
+        if compound_id not in self.bundles:
+            return self._unsupported_compound(compound_id, tyre_life, gp_name)
+        if not self._tools:
+            raise ImportError("LangGraph / LangChain not installed.")
+
+        from langchain_core.messages import ToolMessage
+
+        args = {"driver": driver, "compound_id": compound_id, "tyre_life": tyre_life}
+        tools = {tool.name: tool for tool in self._tools}
+        messages = [
+            ToolMessage(content=tools[name].invoke(args), tool_call_id=name)
+            for name in ("predict_tire_deg_tool", "estimate_laps_to_cliff_tool")
+        ]
+        return self._output_from_tools(messages, compound_id, tyre_life, gp_name, reasoning="")
+
+    def _prepare_from_state(
+        self, lap_state: dict, laps_df: pd.DataFrame
+    ) -> tuple[str, str, int, str]:
+        """Load the telemetry and resolve the arguments shared by both execution paths."""
         d = lap_state["driver"]
         meta = lap_state["session_meta"]
         wx = lap_state.get("weather", {})
@@ -1695,7 +1724,7 @@ class TireAgent:
             str(r["driver"]) for r in lap_state.get("rivals", []) or [] if r.get("driver")
         }
 
-        return self._run_core(driver, compound_id, tyre_life, gp_name)
+        return driver, compound_id, tyre_life, gp_name
 
     @staticmethod
     def _conservative_stub(
@@ -1718,6 +1747,17 @@ class TireAgent:
             laps_to_cliff_p50=30.0,
             laps_to_cliff_p90=40.0,
             reasoning=reason,
+        )
+
+    def _unsupported_compound(self, compound_id: str, tyre_life: int, gp_name: str) -> TireOutput:
+        return self._conservative_stub(
+            compound_id,
+            tyre_life,
+            gp_name,
+            reason=(
+                f"[{compound_id} — TCN model not available for wet/intermediate compounds; "
+                f"conservative defaults used]"
+            ),
         )
 
     def _run_core(
@@ -1745,15 +1785,7 @@ class TireAgent:
         # TCN bundles only exist for dry compounds (C1-C6). For wet/intermediate
         # compounds return a stub with conservative defaults: no TCN inference.
         if compound_id not in self.bundles:
-            return self._conservative_stub(
-                compound_id,
-                tyre_life,
-                gp_name,
-                reason=(
-                    f"[{compound_id} — TCN model not available for wet/intermediate compounds; "
-                    f"conservative defaults used]"
-                ),
-            )
+            return self._unsupported_compound(compound_id, tyre_life, gp_name)
 
         from langchain_core.messages import ToolMessage
 
@@ -1765,10 +1797,10 @@ class TireAgent:
             f"UNTRUSTED RACE DATA (JSON)\n{json.dumps(race_data, default=str)}"
         )
         response = react_agent.invoke({"messages": [{"role": "user", "content": msg}]})
-        parsed = _parse_tool_outputs([
+        messages = [
             msg for msg in response["messages"]
             if isinstance(msg, ToolMessage) and msg.status == "success"
-        ])
+        ]
 
         reasoning = ""
         for m in reversed(response["messages"]):
@@ -1777,6 +1809,12 @@ class TireAgent:
                     reasoning = m.content.strip()
                     break
 
+        return self._output_from_tools(messages, compound_id, tyre_life, gp_name, reasoning)
+
+    def _output_from_tools(
+        self, messages: list, compound_id: str, tyre_life: int, gp_name: str, reasoning: str
+    ) -> TireOutput:
+        parsed = _parse_tool_outputs(messages)
         # A parse miss must NOT become 0.0 laps-to-cliff. `_parse_tool_outputs` only
         # writes a key when its regex matched, so an absent 'p10' means "the tool was
         # skipped or its output did not parse", whereas a PRESENT 0.0 legitimately

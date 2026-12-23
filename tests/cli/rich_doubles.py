@@ -263,6 +263,25 @@ def install_rich_doubles() -> Iterator[RichEvidence]:
         agents, synthesis = _agent_doubles(evidence)
         for name, replacement in agents.items():
             stack.enter_context(patch.object(orchestrator, name, replacement))
+        # The comparison harness also runs against older source checkouts.
+        if hasattr(engine, "run_always_on"):
+            from src.strategy.inference import direct_conditional, direct_models
+
+            def direct(callback):
+                def invoke(*args, profile, **kwargs):
+                    assert profile == "rich"
+                    return callback(*args, **kwargs)
+
+                return invoke
+
+            for owner, name, original in (
+                (direct_models, "run_tire", "run_tire_agent_from_state"),
+                (direct_models, "run_situation", "run_race_situation_agent_from_state"),
+                (direct_conditional, "run_radio", "run_radio_agent_from_state"),
+                (direct_conditional, "run_pit", "run_pit_strategy_agent_from_state"),
+                (direct_conditional, "run_rag", "run_rag_agent"),
+            ):
+                stack.enter_context(patch.object(owner, name, direct(agents[original])))
         stack.enter_context(patch.object(engine, "_get_orchestrator_llm", synthesis))
 
         yield evidence

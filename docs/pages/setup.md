@@ -66,6 +66,41 @@ reach the next decision later than its original broadcast. This is a replay,
 not a live race feed.
 The backend simulation continues to use race control only.
 
+### Replay profiles
+
+Choose a provider separately from the inference profile. For example, with
+a local LM Studio server and the race data available, run
+
+```bash
+f1-sim Melbourne NOR McLaren --laps 18-22 --provider lmstudio --profile fast
+```
+
+| Profile | Specialist work | Final recommendation |
+|---|---|---|
+| `rich` (online default) | Direct calculations and at most one explanation per active specialist | N31 synthesizes every eligible lap |
+| `fast` | Direct calculations, alerts and regulation passages without specialist LLM calls | N31 on events, otherwise current Monte Carlo scores and deterministic safety rules |
+| `--no-llm` | Offline pipeline without provider clients | Deterministic every eligible lap |
+
+Set `F1_STRAT_PROFILE=fast` before starting Arcade or the CLI wizard. An
+explicit CLI profile takes precedence. For the backend, send `"profile": "fast"`
+in the simulation request. The offline flag (`no_llm` in the API) always wins.
+
+Fast asks N31 on the first lap, after a gap, on a new alert or a change in
+active agents, preferred strategy, tyre warning or Safety Car status. It
+also checks in every four quiet laps. Set `F1_STRAT_FAST_INTERVAL` to a
+positive integer to adjust the interval. Each replay has its own history.
+
+Two optional settings affect online replay.
+
+- `F1_STRAT_PARALLEL_AGENTS=1` permits concurrent pace, tyre, situation and
+  radio work in fast mode and with the standard OpenAI endpoint in rich mode.
+  Cold radio initialization and rich runs with local or custom endpoints keep
+  the two-stage schedule.
+- `F1_STRAT_COMPUTE_WARMUP=1` prepares the provider and local regulation
+  index before the first lap. This sends one potentially billable probe on
+  successful preparation. Keep it unset to load those resources on demand.
+  The backend setting belongs to the server operator.
+
 ### Backend preparation
 
 Send `POST /api/v1/strategy/warmup` with `{"year": 2025, "gp": "Melbourne"}`
