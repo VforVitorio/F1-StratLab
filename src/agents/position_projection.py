@@ -81,6 +81,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
@@ -89,10 +90,11 @@ from typing import Sequence
 
 import numpy as np
 
-_MEASURED_TABLES = Path(__file__).resolve().parents[2] / "data" / "mc_measured_v1.json"
+_TABLE_FILE = "mc_measured_v1.json"
+_BUNDLED_TABLES = Path(sys.prefix) / "share" / "f1-strat-manager" / _TABLE_FILE
 
-# Fallbacks used only when the measured tables are unavailable (a wheel install
-# without data/). They are the values measured on 2026-07-25 over 70 races, so a
+# Fallbacks used only when the measured tables are unavailable.
+# They are the values measured on 2026-07-25 over 70 races, so a
 # missing file degrades to the same numbers rather than to invented ones.
 DEFAULT_UNDERCUT_BAND_S = 4.91
 DEFAULT_NEUTRALISATION_RATE = 0.0179
@@ -292,19 +294,28 @@ class ProjectionResult:
     rivals_used: int
 
 
-@lru_cache(maxsize=1)
-def measured_tables(path: str | None = None) -> dict:
-    """The committed measurements, read once and cached.
+def measured_tables_path() -> Path:
+    """Prefer the selected data root over the versioned checkout or wheel copy."""
+    from src.f1_strat_manager.data_cache import _find_repo_root, get_data_root
 
-    Returns an empty dict when the file is absent (a wheel install without
-    ``data/``), which leaves every caller on the module's DEFAULT_* constants.
-    Those are not invented numbers: they are the values this same file held on
-    2026-07-25, so a missing table degrades to the last measured state rather
-    than to a guess. Regenerate with ``scripts/measure_mc_tables.py``.
-    """
-    tables_path = Path(path) if path else _MEASURED_TABLES
-    if not tables_path.exists():
+    selected = get_data_root() / _TABLE_FILE
+    if selected.is_file():
+        return selected
+    repo = _find_repo_root()
+    return repo / "data" / _TABLE_FILE if repo else _BUNDLED_TABLES
+
+
+def measured_tables(path: str | Path | None = None) -> dict:
+    """Load measurements for the current root, retaining defaults for missing files."""
+    tables_path = Path(path).resolve() if path else measured_tables_path()
+    try:
+        return _read_measured_tables(tables_path)
+    except FileNotFoundError:
         return {}
+
+
+@lru_cache(maxsize=1)
+def _read_measured_tables(tables_path: Path) -> dict:
     return json.loads(tables_path.read_text(encoding="utf-8"))
 
 
@@ -336,7 +347,7 @@ def measured_neutralisation_rate(circuit: str | None = None) -> float:
     if not circuit:
         return fallback
 
-    cell = (table.get("per_circuit") or {}).get(_resolved_circuit_key(circuit)) or {}
+    cell = _lookup_by_circuit(table.get("per_circuit") or {}, circuit) or {}
     rate = cell.get("rate")
     if rate is None:
         return fallback
@@ -376,7 +387,7 @@ def measured_clean_air_s(circuit: str | None = None) -> float:
     if not circuit:
         return fallback
 
-    cell = (table.get("by_circuit") or {}).get(_resolved_circuit_key(circuit)) or {}
+    cell = _lookup_by_circuit(table.get("by_circuit") or {}, circuit) or {}
     gain = cell.get("corrected_mean_s")
     return float(gain) if gain is not None else fallback
 
@@ -393,7 +404,7 @@ _CIRCUIT_ALIASES: dict[str, str] = {
 }
 
 
-def _key_candidates(name: str) -> list[str]:
+def _key_candidates(name: str, table: dict) -> list[str]:
     """Every spelling of ``name`` worth trying against a circuit-keyed table.
 
     Ordered cheapest-first: the name as given, its explicit alias, the
@@ -416,9 +427,7 @@ def _key_candidates(name: str) -> list[str]:
     # non-UTF-8 console, a filename or a hand-typed argument. Matched by folding
     # BOTH sides so "Sao Paulo" finds "São Paulo" without a second alias entry.
     folded = {_fold_accents(c): c for c in candidates if c}
-    for key in list(_traversal_table()) + list(
-        (measured_tables().get("neutralisation_rate") or {}).get("per_circuit") or {}
-    ):
+    for key in table:
         if _fold_accents(key) in folded:
             candidates.append(key)
 
@@ -438,20 +447,10 @@ def _fold_accents(text: str) -> str:
 
 def _lookup_by_circuit(table: dict, name: str):
     """First value in ``table`` matching any accepted spelling of ``name``."""
-    for candidate in _key_candidates(name):
+    for candidate in _key_candidates(name, table):
         if candidate in table:
             return table[candidate]
     return None
-
-
-@lru_cache(maxsize=64)
-def _resolved_circuit_key(name: str) -> str:
-    """The key a circuit-keyed measured table actually holds for ``name``."""
-    per_circuit = (measured_tables().get("neutralisation_rate") or {}).get("per_circuit") or {}
-    for candidate in _key_candidates(name):
-        if candidate in per_circuit:
-            return candidate
-    return name
 
 
 def _traversal_table() -> dict:
