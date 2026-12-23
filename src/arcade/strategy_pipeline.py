@@ -23,6 +23,7 @@ import pandas as pd
 from src.f1_strat_manager.profiles import replay_profile
 from src.f1_strat_manager.provider import resolve_provider
 from src.strategy.inference.engine import run_lap
+from src.strategy.inference.rich_cadence import arcade_interval
 
 logger = logging.getLogger(__name__)
 _provider_lock = threading.Lock()
@@ -92,9 +93,11 @@ def run_strategy_pipeline(
     DEBUG and not INFO: this runs once per lap of every arcade race.
     """
     profile = replay_profile(no_llm=no_llm)
+    interval = arcade_interval() if profile == "rich" and memory is not None else None
+    rich_options = {"rich_interval": interval} if interval is not None else {}
     with _lap_provider(provider, no_llm=no_llm):
         rec, agent_outputs, timings = run_lap(
-            race_state, laps_df, lap_state, profile=profile, memory=memory
+            race_state, laps_df, lap_state, profile=profile, memory=memory, **rich_options
         )
     if logger.isEnabledFor(logging.DEBUG):
         breakdown = " ".join(f"{stage}={seconds:.3f}s" for stage, seconds in timings.items())

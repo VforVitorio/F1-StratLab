@@ -36,6 +36,23 @@ def _rec(action="STAY_OUT", pit_lap_target=None, contingencies=()):
 
 
 @pytest.mark.unit
+def test_carrying_a_hold_does_not_repeat_a_call_or_extend_a_contingency():
+    memory = DecisionMemory()
+    hold = _rec(pit_lap_target=20, contingencies=[_contingency("SC within the next lap")])
+    memory.record(10, hold)
+    assert "SC within the next lap" in memory.block()
+    memory.rich_cadence = SimpleNamespace(last_synthesis_lap=10)
+    memory.record(11, hold)
+    block = memory.block()
+    assert "Lap 11 reused the synthesis from lap 10" in block
+    assert "SC within the next lap" not in block
+    assert "20, 20" not in block
+    assert CONTINUATION not in block
+    assert "held since lap 10 (2 laps)" in block
+    assert not memory.last_call_changed()
+
+
+@pytest.mark.unit
 def test_no_history_renders_no_block():
     """First lap of a race: there is no previous call, so do not invent one.
 
