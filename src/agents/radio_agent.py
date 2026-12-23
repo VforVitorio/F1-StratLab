@@ -897,6 +897,8 @@ def _build_alerts(
             alerts.append({
                 "source":    "radio",
                 "driver":    driver,
+                "lap":       radio_msgs[i].lap if i < len(radio_msgs) else None,
+                "timestamp": radio_msgs[i].timestamp if i < len(radio_msgs) else None,
                 "intent":    result["analysis"]["intent"],
                 "sentiment": result["analysis"]["sentiment"],
                 "entities":  result["analysis"]["entities"],

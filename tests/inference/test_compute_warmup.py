@@ -136,9 +136,19 @@ def test_extended_warmup_prepares_profile_and_sends_one_bounded_ping(
     monkeypatch.setenv("F1_LLM_PROVIDER", provider)
     monkeypatch.setenv("LM_STUDIO_HOST", "lmstudio.invalid")
     monkeypatch.setenv("OPENAI_API_BASE", "https://openai-compatible.invalid/v1")
+    monkeypatch.setenv("OPENAI_PROXY", "http://proxy.invalid:8080")
     requests = []
+    proxies = {}
+    original_init = httpx.Client.__init__
+
+    def observe_proxy(self, *args, **kwargs):
+        proxies[self] = kwargs.get("proxy")
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "__init__", observe_proxy)
 
     def send(self, request, **kwargs):
+        assert proxies[self] == "http://proxy.invalid:8080"
         requests.append(request)
         assert online_clients[-1] == "retriever"
         return httpx.Response(200, request=request, json=_chat_completion(_choice()))

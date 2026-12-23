@@ -31,7 +31,9 @@ def prepare_local_specialists() -> None:
 def prepare_compute(profile: Literal["rich", "fast"]) -> None:
     """Prepare cached inference resources and issue one N31 provider probe."""
     if os.getenv("F1_STRAT_OFFLINE") == "1":
-        message = "Strategy compute warmup requires online mode. Disable compute warmup for offline runs."
+        message = (
+            "Strategy compute warmup requires online mode. Disable compute warmup for offline runs."
+        )
         logger.warning("%s", message)
         raise ComputeWarmupError(message)
 
@@ -52,7 +54,9 @@ def prepare_compute(profile: Literal["rich", "fast"]) -> None:
         else:
             prepare_local_specialists()
 
-        failure = "RAG retriever setup. Check the local FIA index, its storage lock and embedding model."
+        failure = (
+            "RAG retriever setup. Check the local FIA index, its storage lock and embedding model."
+        )
         from src.rag.retriever import get_retriever
 
         with direct_conditional._RAG_LOCK:
@@ -88,14 +92,17 @@ def _ping_provider(provider: str | None) -> None:
         api_key = None
         token_limit = {"max_completion_tokens": _PING_TOKENS}
 
-    with httpx.Client(follow_redirects=False) as transport, OpenAI(
-        base_url=base_url,
-        api_key=api_key,
-        organization=os.getenv("OPENAI_ORG_ID") or os.getenv("OPENAI_ORGANIZATION"),
-        timeout=_PING_TIMEOUT,
-        max_retries=0,
-        http_client=transport,
-    ) as client:
+    with (
+        httpx.Client(follow_redirects=False, proxy=os.getenv("OPENAI_PROXY") or None) as transport,
+        OpenAI(
+            base_url=base_url,
+            api_key=api_key,
+            organization=os.getenv("OPENAI_ORG_ID") or os.getenv("OPENAI_ORGANIZATION"),
+            timeout=_PING_TIMEOUT,
+            max_retries=0,
+            http_client=transport,
+        ) as client,
+    ):
         response = client.chat.completions.with_raw_response.create(
             model=CFG.model_name or orchestrator_model(),
             messages=[{"role": "user", "content": "Reply OK."}],
