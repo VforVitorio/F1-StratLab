@@ -1,7 +1,6 @@
 """#735 — the tyre model's MC Dropout must give the same answer twice.
 
-N26 samples MC Dropout at inference (``model.train()`` kept on for ``n_mc``
-forward passes) and never seeded it, while its evaluation twin,
+N26 originally sampled MC Dropout without a seed, while its evaluation twin,
 ``src/strategy/eval/tire_holdout.py::mc_dropout_global_sigma``, does. Same
 operation, near-identical comment, one seeded and one not — this repo's
 dominant defect class in its purest form.
@@ -97,38 +96,32 @@ def lusail_worn_tyre():
 
 def test_two_identical_calls_return_an_identical_tyre_output(lusail_worn_tyre):
     """The whole dataclass, not a chosen field — the wobble moved p90, not deg_rate."""
-    from src.strategy.inference.no_llm import _tire_no_llm
-
-    lap_state, laps = lusail_worn_tyre
-
-    first = _tire_no_llm(lap_state, laps)
-    second = _tire_no_llm(lap_state, laps)
-
-    assert first == second
-
-
-def test_the_seed_is_what_makes_it_repeatable(lusail_worn_tyre, monkeypatch):
-    """Mutation check: with the seed removed, this test must be able to fail.
-
-    Without it the assertion above could pass for an unrelated reason — a model
-    with dropout disabled, a cached tool result, a stint too short to sample —
-    and a test that cannot fail is exactly the defect it was written to catch.
-
-    ``torch.manual_seed`` is neutralised rather than the config changed, because
-    a config with a ``None`` seed is a state production cannot reach; the thing
-    worth proving is that the SEEDING is load-bearing.
-    """
     import torch
 
     from src.strategy.inference.no_llm import _tire_no_llm
 
     lap_state, laps = lusail_worn_tyre
-    monkeypatch.setattr(torch, "manual_seed", lambda _seed: None)
+    rng = torch.get_rng_state()
+    first = _tire_no_llm(lap_state, laps)
+    second = _tire_no_llm(lap_state, laps)
 
-    outputs = [_tire_no_llm(lap_state, laps) for _ in range(6)]
+    assert first == second
+    assert torch.equal(rng, torch.get_rng_state())
+
+
+def test_the_seed_is_what_makes_it_repeatable(lusail_worn_tyre, monkeypatch):
+    """Different seeds must produce observable variation on the same worn tyre."""
+    from src.strategy.inference.no_llm import _get_tire_agent, _tire_no_llm
+
+    lap_state, laps = lusail_worn_tyre
+    cfg = _get_tire_agent().cfg
+    outputs = []
+    for seed in range(6):
+        monkeypatch.setattr(cfg, "mc_seed", seed)
+        outputs.append(_tire_no_llm(lap_state, laps))
 
     assert any(o != outputs[0] for o in outputs[1:]), (
-        "unseeded MC Dropout produced six identical outputs, so this lap cannot "
+        "MC Dropout with six different seeds produced identical outputs, so this lap cannot "
         "demonstrate the property. The usual cause is a SATURATED projection: on a fresh "
         "tyre the cliff pins to the race distance and the quantiles have no spread left to "
         "show. Pick a lap with a worn tyre whose p90 sits inside the race — Barcelona 12 "
