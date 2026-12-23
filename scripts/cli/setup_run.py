@@ -9,10 +9,11 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TextIO
+from typing import TextIO
 
 from dotenv import load_dotenv
 
+from src.f1_strat_manager.profiles import Profile, replay_profile
 from src.f1_strat_manager.provider import resolve_provider
 
 _PROVIDER = "F1_LLM_PROVIDER"
@@ -24,16 +25,19 @@ class RunMode:
     """Carry the effective provider to the header and the profile to inference."""
 
     provider: str | None
+    requested_profile: str | None = None
 
     @property
-    def profile(self) -> Literal["rich", "no-llm"]:
+    def profile(self) -> Profile:
         """Return the shared inference engine's profile."""
-        return "no-llm" if self.provider is None else "rich"
+        return replay_profile(no_llm=self.provider is None, requested=self.requested_profile)
 
     @property
     def label(self) -> str:
         """Return the mode shown in the CLI header."""
-        return "no-LLM" if self.provider is None else f"LLM · {self.provider}"
+        if self.provider is None:
+            return "no-LLM"
+        return f"LLM · {self.provider}" + (" · fast" if self.profile == "fast" else "")
 
 
 def _restore_env(key: str, previous: str | None) -> None:
@@ -70,6 +74,7 @@ def setup_run(
     *,
     no_llm: bool,
     provider: str | None = None,
+    profile: str | None = None,
     dotenv_path: Path = _DOTENV_PATH,
 ) -> Iterator[RunMode]:
     """Resolve the mode before importing agents and keep it active for the whole run.
@@ -102,7 +107,7 @@ def setup_run(
         selected = resolve_provider(provider)
         assert selected is not None  # Rich runs require a provider.
         os.environ[_PROVIDER] = selected
-        yield RunMode(provider=selected)
+        yield RunMode(provider=selected, requested_profile=profile)
 
 
 @contextmanager
@@ -130,7 +135,10 @@ def prewarm_agents(mode: RunMode) -> bool:
         with quiet_startup():
             from src.strategy.startup import prewarm_models
 
-            prewarm_models(mode.profile, warm_nlp=True)
+            if mode.provider and os.getenv("F1_STRAT_COMPUTE_WARMUP") == "1":
+                prewarm_models(mode.profile, warm_nlp=True, compute=True)
+            else:
+                prewarm_models(mode.profile, warm_nlp=True)
     except Exception:
         # Match the PMV's best-effort warmup. Inference reports actual failures.
         return False

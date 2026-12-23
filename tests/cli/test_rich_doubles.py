@@ -32,6 +32,10 @@ def test_rich_provider_doubles(tmp_path: Path, check: str) -> None:
             "HF_HUB_OFFLINE": "1",
             "TRANSFORMERS_OFFLINE": "1",
             "PYTHONHASHSEED": "42",
+            "F1_STRAT_PARALLEL_AGENTS": "1",
+            "F1_LLM_PROVIDER": "openai",
+            "OPENAI_BASE_URL": "",
+            "OPENAI_API_BASE": "",
         },
         capture_output=True,
         text=True,
@@ -84,7 +88,7 @@ def _exercise_engine() -> list[dict]:
     memory = DecisionMemory()
     # The shared doubles preserve the real N25. Only this weightless test replaces it.
     pace = PaceOutput(95.0, 0.2, 0.3, 94.0, 96.0, "Local pace fixture.")
-    with patch.object(orchestrator, "run_pace_agent_from_state", return_value=pace) as n25:
+    with patch("src.agents.pace_agent.run_pace_agent_from_state", return_value=pace) as n25:
         for lap, expected_action in ((5, "STAY_OUT"), (6, "PIT_NOW"), (7, "STAY_OUT")):
             state = orchestrator.RaceState(
                 driver="NOR",

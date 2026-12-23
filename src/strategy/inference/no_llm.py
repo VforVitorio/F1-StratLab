@@ -216,14 +216,20 @@ def _run_radio_no_llm(radio_lap_state: dict[str, Any]) -> RadioOutput:
     )
 
 
-def _deterministic_synthesis(action: str, guardrail_reason: str | None) -> "_LLMSynthesis":
+def _deterministic_synthesis(
+    action: str, guardrail_reason: str | None, *, profile: str = "no-llm"
+) -> "_LLMSynthesis":
     """Build the synthesis stand-in fed to the real ``_assemble_recommendation``.
 
     Using the schema object (not a hand-built StrategyRecommendation) means any future
     field flows through automatically and the no-llm rec can never structurally diverge
     from the rich rec.
     """
-    reasoning = "[no-llm mode — MC argmax + guard-rails, no LLM synthesis]"
+    reasoning = (
+        "[fast mode] Current simulation scores and safety rules apply. No new model explanation this lap."
+        if profile == "fast"
+        else "[no-llm mode — MC argmax + guard-rails, no LLM synthesis]"
+    )
     if guardrail_reason:
         reasoning += " " + guardrail_reason
     synth = _LLMSynthesis(

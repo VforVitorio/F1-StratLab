@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
 from src.arcade.config import GP_TO_LOCATION
 from src.f1_strat_manager.laps_augment import augment_featured_laps
+from src.f1_strat_manager.profiles import Profile, replay_profile
 from src.strategy import startup
 
 if TYPE_CHECKING:
@@ -50,19 +52,22 @@ def resolve_race_dir(year: int, gp: str) -> Path:
     return alt if alt.exists() else candidate
 
 
-def _warm_models(profile: Literal["rich", "no-llm"]) -> None:
+def _warm_models(profile: Profile) -> None:
     try:
         # Import the engine on the connector thread, before the first eligible lap.
         import src.arcade.strategy_pipeline  # noqa: F401
 
-        startup.prewarm_models(profile, warm_nlp=False)
+        if profile != "no-llm" and os.getenv("F1_STRAT_COMPUTE_WARMUP") == "1":
+            startup.prewarm_models(profile, warm_nlp=False, compute=True)
+        else:
+            startup.prewarm_models(profile, warm_nlp=False)
     except Exception as exc:
         logger.warning("Warmup failed: %s. First lap will retry.", exc)
 
 
 def prepare_laps(year: int, *, no_llm: bool) -> pd.DataFrame:
     """Overlap season I/O with model loading. Only the connector touches model state."""
-    profile: Literal["rich", "no-llm"] = "no-llm" if no_llm else "rich"
+    profile = replay_profile(no_llm=no_llm)
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="arcade-laps") as pool:
         try:
             laps = pool.submit(load_laps_df, year)

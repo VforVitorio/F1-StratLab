@@ -162,6 +162,8 @@ def _exercise(engine, orchestrator, no_llm, profile, retain, duplicate=False, mi
 
     def track_entry(agent, route, callback):
         def tracked(*args, **kwargs):
+            if "profile" in kwargs:
+                assert kwargs.pop("profile") == route
             with lock:
                 entry_calls[lap, route, agent] += 1
             return callback(*args, **kwargs)
@@ -216,8 +218,18 @@ def _exercise(engine, orchestrator, no_llm, profile, retain, duplicate=False, mi
             "run_pit_strategy_agent_from_state": track_entry("N28", "rich", pit),
             "run_rag_agent": track_entry("N30", "rich", rag),
         }
-        for name, replacement in rich_entries.items():
-            patches.enter_context(patch.object(orchestrator, name, replacement))
+        from src.agents import pace_agent
+        from src.strategy.inference import direct_conditional, direct_models
+
+        for owner, name, original in (
+            (pace_agent, "run_pace_agent_from_state", "run_pace_agent_from_state"),
+            (direct_models, "run_tire", "run_tire_agent_from_state"),
+            (direct_models, "run_situation", "run_race_situation_agent_from_state"),
+            (direct_conditional, "run_radio", "run_radio_agent_from_state"),
+            (direct_conditional, "run_pit", "run_pit_strategy_agent_from_state"),
+            (direct_conditional, "run_rag", "run_rag_agent"),
+        ):
+            patches.enter_context(patch.object(owner, name, rich_entries[original]))
 
         no_llm_entries = {
             "run_pace_agent_from_state": track_entry("N25", "shared", pace),
@@ -237,15 +249,13 @@ def _exercise(engine, orchestrator, no_llm, profile, retain, duplicate=False, mi
             patches.enter_context(patch.object(no_llm, name, replacement))
         patches.enter_context(patch.object(engine, "_get_orchestrator_llm", Synthesis))
         if duplicate:
-            dispatch = engine._run_always_on_agents_from_state
+            dispatch = engine.run_always_on
 
             def dispatch_twice(*args, **kwargs):
                 dispatch(*args, **kwargs)
                 return dispatch(*args, **kwargs)
 
-            patches.enter_context(
-                patch.object(engine, "_run_always_on_agents_from_state", dispatch_twice)
-            )
+            patches.enter_context(patch.object(engine, "run_always_on", dispatch_twice))
 
         for lap in (20, 21):
             race = orchestrator.RaceState(
@@ -322,8 +332,9 @@ def _exercise(engine, orchestrator, no_llm, profile, retain, duplicate=False, mi
                 assert rec.action == "STAY_OUT" and rec.confidence == 0.7
                 assert rec.undercut_target is None
                 assert rec.target_lap_time_s == (None if lap == 20 else 95.0)
-                assert rec.pit_lap_target == (20 if lap == 20 else None)
-                assert rec.compound_next == ("HARD" if lap == 20 else None)
+                # N28 proposed a stop now but the final decision was STAY_OUT.
+                assert rec.pit_lap_target is None
+                assert rec.compound_next is None
             else:
                 best = orchestrator.best_mc_candidate(rec.scenario_scores)
                 action, reason = no_llm.apply_guard_rails(

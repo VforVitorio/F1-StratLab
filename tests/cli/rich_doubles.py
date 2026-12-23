@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import partial, wraps
-from threading import local
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal, NoReturn, ParamSpec, TypeVar
 from unittest.mock import patch
 
@@ -130,9 +130,8 @@ def _agent_doubles(evidence: RichEvidence) -> tuple[dict[str, Callable], Callabl
     from src.agents.tire_agent import TireOutput
     from src.rag.retriever import RegulationChunk
 
-    # N30 gets a question and year, with no lap field. N29 runs on the same
-    # caller thread immediately before conditional dispatch and supplies the lap.
-    current = local()
+    # One replay per harness. N29 can finish on a worker before N30 reads its lap.
+    current = SimpleNamespace(lap=None)
 
     def checked_lap(lap: object, role: Role) -> int:
         allowed = (PIT_LAP,) if role in ("N28", "N30") else LAPS
@@ -263,6 +262,25 @@ def install_rich_doubles() -> Iterator[RichEvidence]:
         agents, synthesis = _agent_doubles(evidence)
         for name, replacement in agents.items():
             stack.enter_context(patch.object(orchestrator, name, replacement))
+        # The comparison harness also runs against older source checkouts.
+        if hasattr(engine, "run_always_on"):
+            from src.strategy.inference import direct_conditional, direct_models
+
+            def direct(callback):
+                def invoke(*args, profile, **kwargs):
+                    assert profile == "rich"
+                    return callback(*args, **kwargs)
+
+                return invoke
+
+            for owner, name, original in (
+                (direct_models, "run_tire", "run_tire_agent_from_state"),
+                (direct_models, "run_situation", "run_race_situation_agent_from_state"),
+                (direct_conditional, "run_radio", "run_radio_agent_from_state"),
+                (direct_conditional, "run_pit", "run_pit_strategy_agent_from_state"),
+                (direct_conditional, "run_rag", "run_rag_agent"),
+            ):
+                stack.enter_context(patch.object(owner, name, direct(agents[original])))
         stack.enter_context(patch.object(engine, "_get_orchestrator_llm", synthesis))
 
         yield evidence
