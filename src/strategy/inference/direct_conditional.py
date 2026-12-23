@@ -197,6 +197,7 @@ def run_conditional(
     race_state: RaceState,
     laps_df: pd.DataFrame,
     *,
+    sc_prob_threshold: float,
     profile: _Profile,
 ) -> tuple[PitStrategyOutput | None, str | None, dict[str, Any] | None]:
     """Return the routed pit output, regulation answer and source payload for N31."""
@@ -216,11 +217,11 @@ def run_conditional(
     if "N30" not in active:
         return pit_out, None, None
 
-    from src.agents.strategy_orchestrator import CFG, _build_rag_question
+    from src.agents.rag_agent import _build_rag_question
 
     question = _build_rag_question(
         sc_active=situation_out.sc_currently_active
-        or situation_out.sc_prob_3lap > CFG.sc_prob_threshold,
+        or situation_out.sc_prob_3lap > sc_prob_threshold,
         pit_action=pit_out.action if pit_out is not None else None,
         compound=race_state.compound,
     )

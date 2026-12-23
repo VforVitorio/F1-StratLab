@@ -102,11 +102,11 @@ def test_fast_rag_preserves_sources_and_rejects_other_seasons(monkeypatch):
     race = SimpleNamespace(compound="MEDIUM")
     lap_state = {"session_meta": {"year": 2025}}
     assert direct_conditional.run_conditional(
-        set(), lap_state, None, None, race, None, profile="fast"
+        set(), lap_state, None, None, race, None, sc_prob_threshold=0.3, profile="fast"
     ) == (None, None, None)
 
     pit, answer, payload = direct_conditional.run_conditional(
-        {"N30"}, lap_state, None, sc, race, None, profile="fast"
+        {"N30"}, lap_state, None, sc, race, None, sc_prob_threshold=0.3, profile="fast"
     )
     assert pit is None
     assert len(questions) == 1
@@ -191,10 +191,10 @@ def test_rich_prepares_clients_and_calls_once_per_specialist(replay_laps, monkey
     race = SimpleNamespace(compound=state["driver"]["compound"])
     tire = SimpleNamespace(laps_to_cliff_p50=0.5, laps_to_cliff_p10=0.25)
     fast_pit, _, _ = direct_conditional.run_conditional(
-        {"N28"}, state, tire, sc, race, laps, profile="fast"
+        {"N28"}, state, tire, sc, race, laps, sc_prob_threshold=0.3, profile="fast"
     )
     pit, answer, _ = direct_conditional.run_conditional(
-        {"N28", "N30"}, state, tire, sc, race, laps, profile="rich"
+        {"N28", "N30"}, state, tire, sc, race, laps, sc_prob_threshold=0.3, profile="rich"
     )
     assert pit.action == fast_pit.action
     assert pit.stop_duration_p50 == fast_pit.stop_duration_p50

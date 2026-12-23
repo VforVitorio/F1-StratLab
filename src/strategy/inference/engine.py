@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from src.strategy.inference.decision_memory import DecisionMemory
 
 from src.agents.strategy_orchestrator import (
+    CFG,
     RaceState,
     StrategyRecommendation,
     _assemble_recommendation,
@@ -188,6 +189,7 @@ def _run_rich(
 
     with _StageTimer(timings, "conditional"):
         pit_out, regulation_context, rag_dict = run_conditional(
+            sc_prob_threshold=CFG.sc_prob_threshold,
             profile=profile,
             active=active,
             lap_state=lap_state,
