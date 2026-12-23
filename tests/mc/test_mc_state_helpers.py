@@ -15,6 +15,7 @@ Two guarantees:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -289,6 +290,22 @@ def test_every_spelling_of_a_circuit_finds_the_same_hazard():
     for spellings in _CIRCUIT_SPELLINGS:
         hazards = {round(measured_neutralisation_rate(name), 6) for name in spellings}
         assert len(hazards) == 1, f"{spellings} disagree on hazard: {hazards}"
+
+
+def test_traversal_follows_selected_root_and_recovers_after_download(tmp_path, monkeypatch):
+    from src.agents.position_projection import traversal_seconds
+
+    for folder, seconds in (("first", 15.74), ("second", 17.5)):
+        root = tmp_path / folder
+        monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(root))
+        assert traversal_seconds("Melbourne") is None
+        config = root / "models/pit_prediction/model_config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            json.dumps({"circuit_traversal_lookup": {"Australian Grand Prix": seconds}})
+        )
+        assert traversal_seconds("Melbourne") == seconds
+        assert traversal_seconds("Unknown circuit") is None
 
 
 @_skip_no_models
