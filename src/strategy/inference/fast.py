@@ -32,9 +32,8 @@ def _reasserts_neutralisation(alert: dict[str, Any], situation: RaceSituationOut
     if alert.get("source") != "rcm" or not situation.sc_currently_active:
         return False
     deployment = "VIRTUAL_SAFETY_CAR_DEPLOYED" if situation.vsc_active else "SAFETY_CAR_DEPLOYED"
-    return (
-        alert.get("event_type") == deployment
-        and alert.get("message") == deployment.replace("_", " ")
+    return alert.get("event_type") == deployment and alert.get("message") == deployment.replace(
+        "_", " "
     )
 
 
@@ -61,7 +60,10 @@ def _lap_signals(
     # The window can contain the same alert on several consecutive laps.
     # Compare identities without depending on list order or NLP annotations.
     alerts = frozenset(
-        tuple(alert.get(key) for key in ("source", "driver", "intent", "event_type", "message", "lap"))
+        tuple(
+            alert.get(key)
+            for key in ("source", "driver", "intent", "event_type", "message", "lap", "timestamp")
+        )
         for alert in radio_out.alerts
         if not _reasserts_neutralisation(alert, situation_out)
     )
@@ -102,11 +104,19 @@ def should_synthesize(
         return True
 
     current = _lap_signals(
-        race_state=race_state, lap_state=lap_state, active=active, best_mc=best_mc,
-        tire_out=tire_out, situation_out=situation_out, radio_out=radio_out,
+        race_state=race_state,
+        lap_state=lap_state,
+        active=active,
+        best_mc=best_mc,
+        tire_out=tire_out,
+        situation_out=situation_out,
+        radio_out=radio_out,
     )
     previous = _previous_lap(memory, current)
     if previous is None or previous.last_synthesis_lap is None:
+        return True
+    # A stop without N28 evidence needs a fresh compound and target plan.
+    if "N28" not in active and best_mc in {"PIT_NOW", "UNDERCUT", "OVERCUT"}:
         return True
     if current.lap - previous.last_synthesis_lap >= interval:
         return True
@@ -138,8 +148,13 @@ def record_synthesis(
         return
 
     current = _lap_signals(
-        race_state=race_state, lap_state=lap_state, active=active, best_mc=best_mc,
-        tire_out=tire_out, situation_out=situation_out, radio_out=radio_out,
+        race_state=race_state,
+        lap_state=lap_state,
+        active=active,
+        best_mc=best_mc,
+        tire_out=tire_out,
+        situation_out=situation_out,
+        radio_out=radio_out,
     )
     if synthesized:
         last_synthesis_lap = current.lap

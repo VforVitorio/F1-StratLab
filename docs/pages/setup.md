@@ -87,7 +87,8 @@ in the simulation request. The offline flag (`no_llm` in the API) always wins.
 
 Fast asks N31 on the first lap, after a gap, on a new alert or a change in
 active agents, preferred strategy, tyre warning or Safety Car status. It
-also checks in every four quiet laps. Set `F1_STRAT_FAST_INTERVAL` to a
+also asks N31 when a stop wins without a pit specialist plan, and checks
+in every four quiet laps. Set `F1_STRAT_FAST_INTERVAL` to a
 positive integer to adjust the interval. Each replay has its own history.
 
 Two optional settings affect online replay.

@@ -177,6 +177,7 @@ def assemble(record: dict[str, Any], synthesis):
         live_drivers=None,
         cliff_p50=record["tire_out"].laps_to_cliff_p50,
         total_laps=record["race_state"].total_laps,
+        current_lap=record["race_state"].lap,
     )
 
 

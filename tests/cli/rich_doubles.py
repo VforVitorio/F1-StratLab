@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import partial, wraps
-from threading import local
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal, NoReturn, ParamSpec, TypeVar
 from unittest.mock import patch
 
@@ -130,9 +130,8 @@ def _agent_doubles(evidence: RichEvidence) -> tuple[dict[str, Callable], Callabl
     from src.agents.tire_agent import TireOutput
     from src.rag.retriever import RegulationChunk
 
-    # N30 gets a question and year, with no lap field. N29 runs on the same
-    # caller thread immediately before conditional dispatch and supplies the lap.
-    current = local()
+    # One replay per harness. N29 can finish on a worker before N30 reads its lap.
+    current = SimpleNamespace(lap=None)
 
     def checked_lap(lap: object, role: Role) -> int:
         allowed = (PIT_LAP,) if role in ("N28", "N30") else LAPS

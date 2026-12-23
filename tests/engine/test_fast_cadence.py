@@ -65,7 +65,7 @@ def test_invalid_interval_is_rejected(monkeypatch, configured):
     [
         ({}, {"active": {"N28", "N30"}}),
         ({"active": {"N28", "N30"}}, {}),
-        ({}, {"best_mc": "PIT_NOW"}),
+        ({"active": {"N28"}}, {"active": {"N28"}, "best_mc": "PIT_NOW"}),
         ({}, {"warning": "MONITOR"}),
         ({"warning": "PIT_SOON"}, {"warning": "MONITOR"}),
         ({}, {"sc": True}),
@@ -82,6 +82,28 @@ def test_categorical_changes_trigger_synthesis(monkeypatch, before, after):
 
     fast.record_synthesis(memory, **_signals(2, **after))
     assert not fast.should_synthesize(memory, **_signals(3, **after))
+
+
+@pytest.mark.parametrize("action", ["PIT_NOW", "UNDERCUT", "OVERCUT"])
+def test_missing_pit_plan_requires_a_fresh_synthesis(action):
+    memory = DecisionMemory()
+    fast.record_synthesis(memory, **_signals(10, best_mc=action))
+    assert fast.should_synthesize(memory, **_signals(11, best_mc=action))
+
+
+def test_repeated_radio_text_distinguishes_new_clips_from_replay():
+    from src.agents.radio_agent import RadioMessage, _build_alerts
+
+    def warning(lap, timestamp):
+        clip = RadioMessage(driver="NOR", text="Front lockup", lap=lap, timestamp=timestamp)
+        analysis = {"intent": "WARNING", "sentiment": "negative", "entities": []}
+        return _build_alerts([{"message": clip.text, "analysis": analysis}], [], [clip])
+
+    memory = DecisionMemory()
+    fast.record_synthesis(memory, **_signals(10, alerts=warning(10, "12:02:30")))
+    assert not fast.should_synthesize(memory, **_signals(11, alerts=warning(10, "12:02:30")))
+    assert fast.should_synthesize(memory, **_signals(11, alerts=warning(10, "12:02:32")))
+    assert fast.should_synthesize(memory, **_signals(11, alerts=warning(11, "12:02:30")))
 
 
 @pytest.mark.parametrize("kind", ["SAFETY CAR", "VIRTUAL SAFETY CAR"])

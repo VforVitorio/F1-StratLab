@@ -24,6 +24,14 @@ The simulation engine SHALL offer rich, fast and no-llm independently of provide
 - **THEN** fast requests fresh synthesis and resets the quiet interval
 - **AND** an unchanged Safety Car reassertion alone does not count as a new alert
 
+#### Scenario: Stop without a specialist plan
+- **WHEN** a stop wins Monte Carlo without an active pit specialist
+- **THEN** fast requests a fresh synthesis for the missing stop plan
+
+#### Scenario: Repeated radio text
+- **WHEN** two clips have identical text but different source laps or timestamps
+- **THEN** fast treats the second alert as new while ignoring a replay of the same clip
+
 #### Scenario: Coherent pit plan
 - **WHEN** the final action differs from the pit specialist suggestion
 - **THEN** a stay-out recommendation cannot inherit a current-lap stop and only an undercut or overcut can name a rival
