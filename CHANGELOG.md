@@ -11,6 +11,58 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.8.0](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.14...v2.8.0) (2026-12-23)
+
+
+### Features
+
+* **cli:** diagnose installation and exercise a cold start in CI ([aa0585b](https://github.com/VforVitorio/F1-StratLab/commit/aa0585b01cc7a3380485febebc7c0095673be464))
+* **pitwall:** inspect telemetry and predictions with the keyboard ([0933e49](https://github.com/VforVitorio/F1-StratLab/commit/0933e491cbc7c661ec21b57db226aff201f3c0b2))
+
+
+### Bug Fixes
+
+* **arcade:** reject late connections and confirm companion exit ([2c8fc77](https://github.com/VforVitorio/F1-StratLab/commit/2c8fc770252754b01eae170aea6e561ddc79bdf3))
+* **cli:** check missing race assets and use package-specific Torch sources ([edae0ce](https://github.com/VforVitorio/F1-StratLab/commit/edae0cedbea2befa86df5720db2dd92683ae1dab))
+* **cli:** keep configured paths private and verify the requested race ([cdc8c5d](https://github.com/VforVitorio/F1-StratLab/commit/cdc8c5d006177585cbccf1ae2d40218705fdcb6a))
+* **cli:** prepare local race assets and honor the selected radio model ([206bc1a](https://github.com/VforVitorio/F1-StratLab/commit/206bc1ae52ba8cc7926a9a9199a3f914c359901b))
+* **deps:** require patched Transformers for local inference ([c6ab208](https://github.com/VforVitorio/F1-StratLab/commit/c6ab20832c5f411341b09b3653fe3fbda171d324))
+* **models:** activate the verified N14 race-level safety car prior ([10832ac](https://github.com/VforVitorio/F1-StratLab/commit/10832ac5f5e0a155e977f1dfa2dd499261a1d61f))
+* **pace:** resolve circuit clusters from the corresponding season ([40488e9](https://github.com/VforVitorio/F1-StratLab/commit/40488e97ac669b970eb0ed3c93544b9812d2aacf))
+* **pitwall:** distinguish missing and historical readings in AGENTS ([d093b25](https://github.com/VforVitorio/F1-StratLab/commit/d093b25bf2929e13c36ad9154b7163b1b0e7ad62))
+* **pitwall:** keep the inspected lap under the pointer ([a4430a6](https://github.com/VforVitorio/F1-StratLab/commit/a4430a6075f0f7f1e8cf18429c9877cbfa79ec41))
+* **pitwall:** show observed tyre compounds before the first completed lap ([227c648](https://github.com/VforVitorio/F1-StratLab/commit/227c64803862eb3b5339a4fedc8c8f2748c5f383))
+* **provider:** require explicit selection before LLM inference ([05e4efb](https://github.com/VforVitorio/F1-StratLab/commit/05e4efba1643c5c1f5030be15ab5307c3c75441e))
+* **provider:** validate launch settings before setup and preserve the PMV runner ([4ec3515](https://github.com/VforVitorio/F1-StratLab/commit/4ec3515ca39fc75ab7c51dec9e979a7378491a82))
+* **rag:** require patched pypdf and prevent mixed PDF extractions ([f30ecbb](https://github.com/VforVitorio/F1-StratLab/commit/f30ecbbd6434f7ac55ec3a015e605c9cf12d014d))
+* **release:** bind the wheel to its tag, Telemetry and dataset revision ([1454697](https://github.com/VforVitorio/F1-StratLab/commit/14546973bcb0650f3fda986134ca050d85bfa491))
+* **release:** reject tracked changes in tagged builds ([32aab9e](https://github.com/VforVitorio/F1-StratLab/commit/32aab9ed61a1ff203f002e9bf2b83a561a8e1604))
+* **startup:** prepare the selected race and reuse private radio transcripts ([b251ac8](https://github.com/VforVitorio/F1-StratLab/commit/b251ac825c9c357fc0ffaf162841d96d2d446d00))
+* **startup:** type transcript entries and cached paths ([af5b80e](https://github.com/VforVitorio/F1-StratLab/commit/af5b80e1e03f2fd2441e29e3cce0e6cc87f9200b))
+* **strategy:** resolve pit traversal from the selected data root ([c118eab](https://github.com/VforVitorio/F1-StratLab/commit/c118eab52e4b19000c7b8d633cc90250dd573c19))
+* **telemetry:** adopt safe chat errors and updated web parsers ([85f151f](https://github.com/VforVitorio/F1-StratLab/commit/85f151f57d572b43b80a8a3bb975baac5e4daef9))
+* **telemetry:** use the backend with Transformers 5.27.1 ([1843664](https://github.com/VforVitorio/F1-StratLab/commit/1843664e3141c47002ff416f6a51ebb2ebe4a660))
+* **training:** build the N14 prior from all labeled laps in each past race ([258330a](https://github.com/VforVitorio/F1-StratLab/commit/258330af76418925e746a10bd65bfc30af8b4792))
+
+
+### Performance
+
+* **arcade:** overlap season preparation with shared model warmup ([3a078de](https://github.com/VforVitorio/F1-StratLab/commit/3a078de020c2a1d6f652c67c794a7822c9084a54)), refs [#176](https://github.com/VforVitorio/F1-StratLab/issues/176)
+
+
+### Documentation
+
+* explain first-run diagnostics and the offline replay ([3c42f3e](https://github.com/VforVitorio/F1-StratLab/commit/3c42f3e30ad7eb2a0594dc9927b31f1c6d2ea441))
+* record verified N14 activation requirements ([251861c](https://github.com/VforVitorio/F1-StratLab/commit/251861c502e57c81c83216621a2139bb6c32d11a))
+* record verified release provenance requirements ([0ded781](https://github.com/VforVitorio/F1-StratLab/commit/0ded781a0a7c052cb29e9b93cefd48f95ab5faa4))
+* **spec:** record explicit provider selection and archive the rollout ([5f91416](https://github.com/VforVitorio/F1-StratLab/commit/5f91416004a889df9501924622b7bbd501b0e2ca))
+
+
+### Refactoring
+
+* **arcade:** separate replay setup, lap context and strategy policy ([353e5fe](https://github.com/VforVitorio/F1-StratLab/commit/353e5fe1f9077f2c9454b07c6e8e7571ce149808))
+* **pitwall:** render typed badges and literal card text ([1cfd097](https://github.com/VforVitorio/F1-StratLab/commit/1cfd097bd629abfa6cd3479f2351360e7ee689ab))
+
 ## [2.7.14](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.13...v2.7.14) (2026-12-13)
 
 
