@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 from types import ModuleType
 
@@ -73,7 +74,10 @@ def _stub_module(monkeypatch: pytest.MonkeyPatch, name: str, **attributes: objec
 
 @pytest.fixture
 def warmups(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    from src.strategy.inference import direct_conditional, direct_models
+
     calls: list[str] = []
+    monkeypatch.delenv("F1_STRAT_COMPUTE_WARMUP", raising=False)
 
     class RadioConfig:
         @property
@@ -87,15 +91,21 @@ def warmups(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     _stub_module(
         monkeypatch,
         "src.agents.race_situation_agent",
-        _get_default_situation_agent=lambda: calls.append("situation"),
+        RaceSituationAgent=lambda **_: calls.append("situation"),
+        RaceSituationConfig=object,
     )
     _stub_module(
         monkeypatch,
         "src.agents.pit_strategy_agent",
-        _get_default_pit_agent=lambda: calls.append("pit"),
+        PitStrategyAgent=lambda: calls.append("pit"),
     )
-    _stub_module(
-        monkeypatch, "src.agents.tire_agent", _get_default_tire_agent=lambda: calls.append("tire")
+    _stub_module(monkeypatch, "src.agents.tire_agent", TireAgent=lambda **_: calls.append("tire"))
+    monkeypatch.setattr(direct_models, "_tire_agent", cache(direct_models._tire_agent.__wrapped__))
+    monkeypatch.setattr(
+        direct_models, "_situation_agent", cache(direct_models._situation_agent.__wrapped__)
+    )
+    monkeypatch.setattr(
+        direct_conditional, "_pit_agent", cache(direct_conditional._pit_agent.__wrapped__)
     )
     return calls
 
@@ -104,7 +114,7 @@ def test_rich_prewarm_order(warmups: list[str], tmp_path: Path) -> None:
     with setup_run(no_llm=False, provider="lmstudio", dotenv_path=tmp_path / ".env") as mode:
         assert prewarm_agents(mode) is True
 
-    assert warmups == ["pace", "radio", "situation", "pit", "tire"]
+    assert warmups == ["pace", "radio", "tire", "situation", "pit"]
 
 
 @pytest.mark.parametrize("environment", [None, "lmstudio"])

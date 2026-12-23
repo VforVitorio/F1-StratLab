@@ -7,7 +7,7 @@ Allow maintainers to run one strategy simulation independently and compare its d
 
 ### Requirement: Explicit simulation selection
 
-The alternative simulation SHALL remain available by explicit module invocation. The f1-strat wizard SHALL dispatch valid selections to a persistent worker bound to the selected provider and the worker SHALL use the modular one-run path. The standalone f1-sim command SHALL continue to delegate to the protected PMV, which SHALL remain unchanged and directly usable by existing measurement tools.
+The alternative simulation SHALL remain available by explicit module invocation. The f1-strat wizard SHALL dispatch valid selections to a persistent worker bound to the selected provider and the worker SHALL use the modular one-run path. The standalone f1-sim command SHALL by default delegate to the protected PMV, which SHALL remain unchanged and directly usable by existing measurement tools.
 
 #### Scenario: Existing callers
 
@@ -15,7 +15,7 @@ The alternative simulation SHALL remain available by explicit module invocation.
 - **THEN** it dispatches the selection to the active provider-bound worker
 - **AND** consecutive selections with the same provider reuse that worker
 - **AND** the H2H run tracks the selected rival in the same inference stream
-- **AND** direct f1-sim use still reaches the protected PMV
+- **AND** default f1-sim use still reaches the protected PMV
 
 #### Scenario: Direct measurement
 
@@ -31,6 +31,10 @@ The alternative simulation SHALL remain available by explicit module invocation.
 
 - **WHEN** a user quits f1-strat before selecting Single Driver or Head-to-Head
 - **THEN** the wizard exits without creating a worker process or loading heavy models
+
+#### Scenario: Explicit online options
+- **WHEN** an online f1-sim invocation selects fast or opt-in compute warmup
+- **THEN** the validated selection runs through the modular CLI with the same provider and race inputs
 
 ### Requirement: Validated race selection
 

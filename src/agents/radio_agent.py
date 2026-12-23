@@ -36,14 +36,18 @@ import json
 import sys
 import threading
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 import pandas as pd
 import torch
+
+if TYPE_CHECKING:
+    from langchain_core.runnables import Runnable
 
 warnings.filterwarnings("ignore")
 
@@ -893,6 +897,8 @@ def _build_alerts(
             alerts.append({
                 "source":    "radio",
                 "driver":    driver,
+                "lap":       radio_msgs[i].lap if i < len(radio_msgs) else None,
+                "timestamp": radio_msgs[i].timestamp if i < len(radio_msgs) else None,
                 "intent":    result["analysis"]["intent"],
                 "sentiment": result["analysis"]["sentiment"],
                 "entities":  result["analysis"]["entities"],
@@ -947,10 +953,56 @@ def _save_nlp_json(lap: int, radio_results: list, rcm_results: list) -> Path:
 
 
 # ==============================================================================
+# Helpers: input coercion
+# ==============================================================================
+
+def _to_radio_message(item) -> RadioMessage:
+    """Convert a dict or RadioMessage instance to a RadioMessage.
+
+    Accepts both RadioMessage dataclass instances (passed through unchanged)
+    and dicts with keys driver, lap, text. Used so callers can pass either
+    type in RaceState.radio_msgs without explicit conversion.
+    """
+    if isinstance(item, RadioMessage):
+        return item
+    return RadioMessage(
+        driver=item.get("driver", "UNK"),
+        lap=item.get("lap", 0),
+        text=item.get("text", ""),
+        timestamp=item.get("timestamp"),
+    )
+
+
+def _to_rcm_event(item) -> RCMEvent:
+    """Convert a dict or RCMEvent instance to a RCMEvent.
+
+    Accepts both RCMEvent dataclass instances (passed through unchanged) and
+    dicts with keys message, flag, category, lap. Used so callers can pass
+    FastF1 RCM row dicts directly into RaceState.rcm_events.
+    """
+    if isinstance(item, RCMEvent):
+        return item
+    return RCMEvent(
+        message=str(item.get("message", "")),
+        flag=str(item.get("flag", "") or ""),
+        category=str(item.get("category", "")),
+        lap=int(item.get("lap", 0) or 0),
+        racing_number=item.get("racing_number") or item.get("RacingNumber"),
+        scope=str(item.get("scope", "") or ""),
+    )
+
+
+# ==============================================================================
 # Entry points
 # ==============================================================================
 
-def run_radio_agent(lap_state: dict, persist: bool = False) -> "RadioOutput":
+def run_radio_agent(
+    lap_state: dict,
+    persist: bool = False,
+    *,
+    synthesize: bool = True,
+    synthesis_client: "Callable[[], Runnable] | None" = None,
+) -> "RadioOutput":
     """Run the Radio Agent for one lap window and return a structured RadioOutput.
 
     Follows the N06 design: NLP inference runs first for all inputs, then the
@@ -969,6 +1021,10 @@ def run_radio_agent(lap_state: dict, persist: bool = False) -> "RadioOutput":
         When True, saves the NLP JSON to data/processed/radio_outputs/ before
         passing results to the LLM. Default False for N31 loop calls where
         disk I/O would accumulate over many laps.
+    synthesize:
+        Whether to add a model explanation and corrections to the local results.
+    synthesis_client:
+        Optional lazy client factory for callers with a different request budget.
 
     Returns a RadioOutput with radio_events, rcm_events, alerts, reasoning,
     and corrections populated.
@@ -976,7 +1032,7 @@ def run_radio_agent(lap_state: dict, persist: bool = False) -> "RadioOutput":
     lap        = lap_state["lap"]
 
     # Normalise radio_msgs: accept both RadioMessage dataclasses and plain dicts
-    _raw_radio = lap_state.get("radio_msgs", [])
+    _raw_radio = lap_state.get("radio_msgs") or []
     radio_msgs: list[RadioMessage] = []
     for m in _raw_radio:
         if isinstance(m, RadioMessage):
@@ -990,7 +1046,7 @@ def run_radio_agent(lap_state: dict, persist: bool = False) -> "RadioOutput":
             ))
 
     # Normalise rcm_events: accept both RCMEvent dataclasses and plain dicts
-    _raw_rcm = lap_state.get("rcm_events", [])
+    _raw_rcm = lap_state.get("rcm_events") or []
     rcm_events: list[RCMEvent] = []
     for ev in _raw_rcm:
         if isinstance(ev, RCMEvent):
@@ -1016,26 +1072,11 @@ def run_radio_agent(lap_state: dict, persist: bool = False) -> "RadioOutput":
     # Stage 2: Deterministic alerts from NLP results (before LLM)
     alerts = _build_alerts(radio_results, rcm_results, radio_msgs)
 
-    # Stage 3: LLM synthesises structured RadioSynthesis via with_structured_output.
-    # Wrapped in try/except so a missing or unreachable LLM backend (no provider,
-    # --no-llm mode, network glitch, LM Studio without a loaded model) does not
-    # discard the load-bearing stages 1+2. radio_events / rcm_events / alerts are
-    # the contract the orchestrator and the inference panel actually consume.
-    # reasoning + corrections are presentation-only and acceptable to drop when
-    # the synthesis layer is offline.
-    try:
-        prompt    = _build_synthesis_prompt(lap, radio_results, rcm_results)
-        synthesis: RadioSynthesis = _get_radio_llm().invoke([
-            SystemMessage(content=_RADIO_SYSTEM_PROMPT),
-            HumanMessage(content=prompt),
-        ])
-        reasoning   = synthesis.reasoning
-        corrections = [c.model_dump() for c in synthesis.corrections]
-    except Exception as exc:
-        if not _is_llm_synthesis_unavailable(exc):
-            raise
-        reasoning   = "[no-LLM mode — radio synthesis skipped, NLP stages 1+2 still applied]"
-        corrections = []
+    reasoning, corrections = "", []
+    if synthesize:
+        reasoning, corrections = _synthesize_radio(
+            lap, radio_results, rcm_results, synthesis_client or _get_radio_llm
+        )
 
     return RadioOutput(
         radio_events=radio_results,
@@ -1044,6 +1085,28 @@ def run_radio_agent(lap_state: dict, persist: bool = False) -> "RadioOutput":
         reasoning=reasoning,
         corrections=corrections,
     )
+
+
+def _synthesize_radio(
+    lap: int, radio_results: list, rcm_results: list, synthesis_client: "Callable[[], Runnable]"
+) -> tuple[str, list[dict]]:
+    # Wrapped in try/except so a missing or unreachable LLM backend (no provider,
+    # --no-llm mode, network glitch, LM Studio without a loaded model) does not
+    # discard the load-bearing stages 1+2. radio_events / rcm_events / alerts are
+    # the contract the orchestrator and the inference panel actually consume.
+    # reasoning + corrections are presentation-only and acceptable to drop when
+    # the synthesis layer is offline.
+    try:
+        prompt    = _build_synthesis_prompt(lap, radio_results, rcm_results)
+        synthesis: RadioSynthesis = synthesis_client().invoke([
+            SystemMessage(content=_RADIO_SYSTEM_PROMPT),
+            HumanMessage(content=prompt),
+        ])
+        return synthesis.reasoning, [c.model_dump() for c in synthesis.corrections]
+    except Exception as exc:
+        if not _is_llm_synthesis_unavailable(exc):
+            raise
+        return "[no-LLM mode — radio synthesis skipped, NLP stages 1+2 still applied]", []
 
 
 def run_radio_agent_from_state(

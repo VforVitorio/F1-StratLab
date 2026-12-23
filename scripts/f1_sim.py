@@ -240,6 +240,11 @@ def _build_parser(prog: str) -> argparse.ArgumentParser:
         help="Skip LLM synthesis and print MC scores only (no LM Studio required)",
     )
     parser.add_argument(
+        "--profile",
+        choices=("rich", "fast"),
+        help="Specialist explanations every lap (rich) or event-driven synthesis (fast).",
+    )
+    parser.add_argument(
         "--provider",
         metavar="{lmstudio,openai}",
         help="LLM provider for this run. Overrides F1_LLM_PROVIDER.",
@@ -383,6 +388,12 @@ def parse_and_validate(
     except (EOFError, KeyboardInterrupt):
         parser.exit(130, "\nInterrupted.\n")
     args.no_llm = args.provider is None
+    from src.f1_strat_manager.profiles import replay_profile
+
+    try:
+        args.profile = replay_profile(no_llm=args.no_llm, requested=args.profile)
+    except ValueError as error:
+        parser.error(str(error))
     args.raw_dir = str(raw_dir)
     args.featured = str(featured)
     args.no_first_run = True  # The PMV receives the validated paths and skips its bootstrap.
@@ -393,6 +404,15 @@ def parse_and_validate(
 def main() -> None:
     """Validate strategy CLI inputs before delegating to the PMV runner."""
     args = parse_and_validate(interactive=True)
+    if getattr(args, "profile", None) == "fast" or (
+        not args.no_llm and os.getenv("F1_STRAT_COMPUTE_WARMUP") == "1"
+    ):
+        from scripts.cli.simulate import run_cli
+
+        status = run_cli(args)
+        if status:
+            raise SystemExit(status)
+        return
     dotenv_disabled = "PYTHON_DOTENV_DISABLED"
     previous_dotenv_setting = os.environ.get(dotenv_disabled)
     if args.no_llm:

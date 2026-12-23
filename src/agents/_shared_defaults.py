@@ -7,7 +7,12 @@ drags in model weights (same reasoning as ``tire_parsing.py``).
 from __future__ import annotations
 
 import os
+from threading import Lock
 from typing import Any, Mapping
+
+# CPU dropout uses a process-wide generator. Model initialization and every
+# N26 forward share this lock with the direct profile's forked RNG scope.
+_TORCH_LOCK = Lock()
 
 # RaceStateManager.get_session_meta() always supplies total_laps (CLAUDE.md section 6,
 # "lap_state is the single contract"; race_state_manager.py's own get_session_meta sets

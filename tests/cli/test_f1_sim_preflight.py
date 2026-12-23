@@ -92,6 +92,15 @@ def test_headless_rich_launch_requires_provider_before_runner(
     assert "F1_LLM_PROVIDER" in error and "--no-llm" in error
 
 
+def test_fast_profile_is_independent_of_provider_and_offline_wins(monkeypatch, local_args):
+    monkeypatch.setenv("F1_STRAT_PROFILE", "rich")
+    online = [arg for arg in local_args if arg != "--no-llm"]
+    args = parse_and_validate([*online, "--provider", "lmstudio", "--profile", "fast"])
+    assert (args.profile, args.provider) == ("fast", "lmstudio")
+    offline = parse_and_validate([*local_args, "--profile", "fast"])
+    assert (offline.profile, offline.provider) == ("no-llm", None)
+
+
 def test_invalid_explicit_provider_is_rejected_before_cache_setup(monkeypatch, capsys):
     monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
     monkeypatch.setattr(f1_sim, "_prepare_strategy_cache", _unexpected_io)
