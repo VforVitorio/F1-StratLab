@@ -454,11 +454,23 @@ def _resolved_circuit_key(name: str) -> str:
     return name
 
 
-@lru_cache(maxsize=1)
 def _traversal_table() -> dict:
+    """Resolve the current data root before consulting the parsed table cache."""
+    from src.f1_strat_manager.data_cache import get_data_root
+
+    config = get_data_root() / "models" / "pit_prediction" / "model_config.json"
+    try:
+        return _read_traversal_table(config)
+    except FileNotFoundError:
+        # A first-run download can populate the same root later.
+        return {}
+
+
+@lru_cache(maxsize=1)
+def _read_traversal_table(config_file: Path) -> dict:
     """Per-circuit pit-lane traversal seconds, keyed by the slug agents query with.
 
-    Read straight from N15's committed model config rather than through the pit
+    Read straight from N15's model config rather than through the pit
     agent, because the decision layer needs this number on the no-LLM path too and
     constructing N28 there would load a stack of models to answer one lookup.
 
@@ -466,11 +478,6 @@ def _traversal_table() -> dict:
     whose overlap with the slug keyspace is exactly zero, which is how every
     circuit lookup silently missed and froze traversal at a single constant (#448).
     """
-    config_path = Path(__file__).resolve().parents[2] / "data" / "models" / "pit_prediction"
-    config_file = config_path / "model_config.json"
-    if not config_file.exists():
-        return {}
-
     from src.f1_strat_manager.gp_slugs import rekey_by_slug
 
     payload = json.loads(config_file.read_text(encoding="utf-8"))

@@ -62,7 +62,7 @@ def test_baseline_reports_missing_assets(tmp_path, missing_asset):
     pmv.write_text("raise AssertionError('Preflight must run before PMV import')", encoding="utf-8")
     data = tmp_path / "data"
     featured = data / "processed/laps_featured_2025.parquet"
-    config = source / PIT_CONFIG
+    config = data / PIT_CONFIG
     if missing_asset == "featured":
         config.parent.mkdir(parents=True)
         config.write_text("{}", encoding="utf-8")
@@ -93,16 +93,14 @@ def test_baseline_reports_missing_assets(tmp_path, missing_asset):
 
 
 @pytest.mark.parametrize("seconds", [15.740450000000003, 20.0, None])
-def test_effective_melbourne_traversal_reads_source_config(tmp_path, monkeypatch, seconds):
+def test_effective_melbourne_traversal_reads_configured_root(tmp_path, monkeypatch, seconds):
     from src.agents import position_projection
 
     projection_source = tmp_path / "src/agents/position_projection.py"
     monkeypatch.setattr(position_projection, "__file__", str(projection_source))
-    # Use the real loader with the test config without touching its cached result.
-    monkeypatch.setattr(
-        position_projection, "_traversal_table", position_projection._traversal_table.__wrapped__
-    )
-    config = tmp_path / PIT_CONFIG
+    data = tmp_path / "assets"
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(data))
+    config = data / PIT_CONFIG
     config.parent.mkdir(parents=True)
     lookup = {} if seconds is None else {"Australian Grand Prix": seconds}
     config.write_text(json.dumps({"circuit_traversal_lookup": lookup}), encoding="utf-8")
