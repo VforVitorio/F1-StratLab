@@ -35,3 +35,22 @@ The eight cases were Norris at Lusail laps 12 and 30, Barcelona 12 and 20, Monza
 The 500-draw strategy evaluator remains unchanged. Melbourne, Monaco, Budapest, Spa, Zandvoort and Sao Paulo provided 392 replay laps. All 385 eligible laps used position projection. The gapless fallback took 3.33 ms at the median when forced, but accounted for zero observed time in those six races. Keep its scalar implementation and pace draw.
 
 After feature reuse, the median of case medians for scalar execution was 62.851 ms. Batches of 5, 10, 25 and 50 took 31.447, 26.865, 24.372 and 24.165 ms respectively. All four candidates matched the 88 public outputs. The batch of 50 uses one forward for the configured sample count. Unsupported models retain scalar execution.
+
+## Rich Arcade replay
+
+The optional setting applies to Arcade only. Every eligible lap still runs specialist inference, computes 500 draws shared across the four strategies and publishes one recommendation. Only a previous stay-out synthesis that agrees with the current Monte Carlo winner is reusable. Every nonempty alert triggers a fresh N31 request. A new session, discontinuity, changed race signals or invalid target also forces a fresh request. Reused laps show the original explanation lap in PITWALL. They do not issue new contingencies or count as new model calls in decision memory.
+
+| Norris 2025 | Eligible laps | Interval 3 | Interval 4 | Interval 5 |
+|---|---:|---:|---:|---:|
+| Lusail | 57 | 43 | 41 | 40 |
+| Melbourne | 53 | 35 | 33 | 33 |
+| Suzuka | 53 | 29 | 27 | 25 |
+| Total N31 requests | 163 | 107 | 101 | 98 |
+
+The interval sweep replayed the same recorded signals and verified the four-lap result against live dispatch. Four keeps an explanation for at most three additional laps. Extending the interval to five saved only three more calls across all races. With cadence enabled at four, specialist requests stayed at 525 and total requests fell from 688 to 626.
+
+The HTTP double returned a fixed stay-out synthesis. Real replay inputs, local models and Monte Carlo produced identical scores, winners, warning bands and routing before and after the change on all 163 laps. This verifies computation and dispatch, not how a live model would have answered on a skipped call. Independent offline checks covered 17 more laps including decisions other than staying out. A nine-lap backend simulation returned identical lap payloads.
+
+## Review
+
+The final review replayed a stop beyond the projected tyre life and checked that a new synthesis was requested. A contingency issued on lap 10 remained on that original decision. Reused laps 11 to 13 did not repeat it, and lap 14 received one previous N31 call in its history.

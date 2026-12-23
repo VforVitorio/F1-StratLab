@@ -410,7 +410,7 @@ class SimConnector(threading.Thread):
         if self._request.no_llm:
             self._set_wake_state("dormant · awaiting admissible stop")
         else:
-            self._set_wake_state(f"awake · {replay_profile(no_llm=False)} profile ungated")
+            self._set_wake_state(self._online_wake_state())
 
         for lap_state in engine.replay():
             if self._stop_event.is_set():
@@ -455,6 +455,14 @@ class SimConnector(threading.Thread):
         with self._state._lock:
             self._state.error = message
 
+    def _online_wake_state(self) -> str:
+        """Identify the source lap of an explanation beside live scores."""
+        profile = replay_profile(no_llm=False)
+        if profile == "rich" and os.getenv("F1_STRAT_RICH_CADENCE") == "1":
+            lap = self._memory.last_rich_synthesis_lap
+            return f"awake · N31 explanation from L{lap}" if lap else "awake · rich profile"
+        return f"awake · {profile} profile ungated"
+
     def _ready_for_inference(
         self, lap_state: dict[str, Any], total_laps: int, sc_active: bool
     ) -> bool:
@@ -470,7 +478,7 @@ class SimConnector(threading.Thread):
             self._set_wake_state(f"dormant · {skip}")
             return False
         if not self._request.no_llm:
-            self._set_wake_state(f"awake · {replay_profile(no_llm=False)} profile ungated")
+            self._set_wake_state(self._online_wake_state())
             return True
 
         reason = strategy_policy.wake_reason(
@@ -513,6 +521,10 @@ class SimConnector(threading.Thread):
             provider=self._provider,
         )
         self._memory.record(race_state.lap, rec)
+        synthesis_lap = self._memory.last_rich_synthesis_lap
+        if synthesis_lap is not None and synthesis_lap != race_state.lap:
+            # No prompt was sent on this lap.
+            memory_block = None
         plan_changed = self._memory.last_call_changed()
         lap_time_s = lap_state.get("driver", {}).get("lap_time_s")
         decision = _build_decision(
@@ -522,6 +534,8 @@ class SimConnector(threading.Thread):
             if self._stop_event.is_set():
                 return
             self._state.latest = decision
+            if synthesis_lap is not None:
+                self._state.wake_state = self._online_wake_state()
             self._state.history.append(decision)
             self._state.error = None
 

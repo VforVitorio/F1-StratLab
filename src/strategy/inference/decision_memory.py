@@ -51,7 +51,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from src.strategy.inference.rich_cadence import RichCadence
 
 # The synthesis schema caps contingencies at 4 (``_LLMSynthesis.contingencies``),
 # and only the most recent lap's list is echoed, so the block cannot grow with race
@@ -80,8 +83,7 @@ COUNTERWEIGHT = (
 # last call was. Here the object that knows owns the claim, which is also why this
 # is not a second parameter on the prompt builder travelling next to the block.
 CONTINUATION = (
-    "  This is a CONTINUING plan, not a fresh one: do not re-argue the same case\n"
-    "  from scratch.\n"
+    "  This is a CONTINUING plan, not a fresh one: do not re-argue the same case\n  from scratch.\n"
 )
 
 
@@ -93,6 +95,7 @@ class _Entry:
     action: str
     pit_lap_target: int | None
     contingencies: tuple[dict[str, str], ...]
+    reused_from: int | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +141,12 @@ class DecisionMemory:
 
     _entries: list[_Entry] = field(default_factory=list)
     fast_cadence: FastCadence | None = field(default=None, init=False, repr=False, compare=False)
+    rich_cadence: RichCadence | None = field(default=None, init=False, repr=False, compare=False)
+
+    @property
+    def last_rich_synthesis_lap(self) -> int | None:
+        """Return the lap that produced the active rich Arcade explanation."""
+        return self.rich_cadence.last_synthesis_lap if self.rich_cadence is not None else None
 
     # ── recording ─────────────────────────────────────────────────────────
     def record(self, lap: int, recommendation: Any) -> None:
@@ -153,12 +162,17 @@ class DecisionMemory:
                 f"lap {lap} is not after the last recorded lap "
                 f"{self._entries[-1].lap}; DecisionMemory is per race and forward-only"
             )
+        origin = self.last_rich_synthesis_lap
+        reused_from = origin if origin is not None and origin < lap else None
         self._entries.append(
             _Entry(
                 lap=lap,
+                reused_from=reused_from,
                 action=str(getattr(recommendation, "action", "")),
                 pit_lap_target=getattr(recommendation, "pit_lap_target", None),
-                contingencies=tuple(
+                contingencies=()
+                if reused_from is not None
+                else tuple(
                     {
                         "trigger": str(c.trigger),
                         "switch_to": str(c.switch_to),
@@ -203,7 +217,8 @@ class DecisionMemory:
         return action, self._entries[-decisions].lap, decisions
 
     def _recent_targets(self) -> list[int | None]:
-        return [entry.pit_lap_target for entry in self._entries[-TARGET_HISTORY:]]
+        calls = [entry for entry in self._entries if entry.reused_from is None]
+        return [entry.pit_lap_target for entry in calls[-TARGET_HISTORY:]]
 
     def _live_contingencies(self) -> tuple[dict[str, str], ...]:
         """The most recent lap's contingencies, capped.
@@ -224,7 +239,10 @@ class DecisionMemory:
         if len(self._entries) < 2:
             return False
         action, _since_lap, decisions = self._current_run()
-        return action == "STAY_OUT" and decisions >= 2
+        return (
+            action == "STAY_OUT"
+            and sum(entry.reused_from is None for entry in self._entries[-decisions:]) >= 2
+        )
 
     def _render_hold(self) -> str:
         action, since_lap, decisions = self._current_run()
@@ -254,6 +272,12 @@ class DecisionMemory:
         )
 
     def _render_contingencies(self) -> list[str]:
+        latest = self._entries[-1]
+        if latest.reused_from is not None:
+            return [
+                f"  Lap {latest.lap} reused the synthesis from lap {latest.reused_from}. "
+                "No new contingencies were issued."
+            ]
         live = self._live_contingencies()
         if not live:
             return ["  Contingencies you declared last lap: none."]

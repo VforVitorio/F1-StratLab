@@ -9,7 +9,7 @@ Choose rich, fast or offline inference while keeping each race independent.
 The simulation engine SHALL offer rich, fast and no-llm independently of provider selection.
 
 #### Scenario: Normal execution
-- **WHEN** a provider is enabled without an explicit profile
+- **WHEN** a provider is enabled without an explicit profile or Arcade cadence opt-in
 - **THEN** rich synthesizes a final recommendation on each eligible lap
 
 #### Scenario: Fast execution
@@ -40,3 +40,7 @@ The simulation engine SHALL offer rich, fast and no-llm independently of provide
 #### Scenario: Coherent pit plan
 - **WHEN** the final action differs from the pit specialist suggestion
 - **THEN** a stay-out recommendation cannot inherit a current-lap stop and only an undercut or overcut can name a rival
+
+#### Scenario: Arcade opt-in
+- **WHEN** rich Arcade enables synthesis reuse
+- **THEN** only the final synthesis is gated and the default rich behavior on other surfaces is unchanged
