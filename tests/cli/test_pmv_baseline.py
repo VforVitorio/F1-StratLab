@@ -92,6 +92,19 @@ def test_baseline_reports_missing_assets(tmp_path, missing_asset):
     assert not result.stdout
 
 
+def test_baseline_rejects_external_config_for_legacy_projection(tmp_path, monkeypatch):
+    from src.agents import position_projection
+
+    source = tmp_path / "source"
+    monkeypatch.setattr(
+        position_projection, "__file__", str(source / "src/agents/position_projection.py")
+    )
+    monkeypatch.delattr(position_projection, "_read_traversal_table")
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(tmp_path / "assets"))
+    with pytest.raises(RuntimeError, match="Legacy projection"):
+        effective_melbourne_traversal(source, fallback_seconds=20.0)
+
+
 @pytest.mark.parametrize("seconds", [15.740450000000003, 20.0, None])
 def test_effective_melbourne_traversal_reads_configured_root(tmp_path, monkeypatch, seconds):
     from src.agents import position_projection
