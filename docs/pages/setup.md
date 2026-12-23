@@ -38,6 +38,10 @@ different directories. A checkout defaults to its `data/` folder. An installed
 wheel defaults to `~/.f1-strat/data`. Use a writable directory and mount the
 same directory into containers if you want to share a cache.
 
+The wheel includes the Monte Carlo measurements from `data/mc_measured_v1.json`.
+Place a reviewed `mc_measured_v1.json` in the selected data root to override
+them for both simulation and evaluation. Restart after replacing that file.
+
 Arcade also needs FastF1 timing and position data. If the official archive
 requires sign-in, authenticate through FastF1 from an interactive terminal
 or reuse a trusted local FastF1 session in `cache/fastf1` under the data root.
