@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import threading
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
@@ -33,6 +34,7 @@ from src.arcade.config import (
     TEXT_SECONDARY,
     WARNING,
 )
+from src.f1_strat_manager.profiles import replay_profile
 from src.f1_strat_manager.provider import resolve_provider
 
 logger = logging.getLogger(__name__)
@@ -383,7 +385,13 @@ class SimConnector(threading.Thread):
         self._emit_start(lap_start, lap_end, engine.total_laps)
 
         self._set_error("Warming up strategy models…")
-        laps_df = strategy_setup.prepare_laps(self._request.year, no_llm=self._request.no_llm)
+        if self._provider and os.getenv("F1_STRAT_COMPUTE_WARMUP") == "1":
+            from src.arcade.strategy_pipeline import _lap_provider
+
+            with _lap_provider(self._provider, no_llm=False):
+                laps_df = strategy_setup.prepare_laps(self._request.year, no_llm=False)
+        else:
+            laps_df = strategy_setup.prepare_laps(self._request.year, no_llm=self._request.no_llm)
         if self._stop_event.is_set():
             self._set_error(None)
             return
@@ -402,7 +410,7 @@ class SimConnector(threading.Thread):
         if self._request.no_llm:
             self._set_wake_state("dormant · awaiting admissible stop")
         else:
-            self._set_wake_state("awake · rich profile ungated")
+            self._set_wake_state(f"awake · {replay_profile(no_llm=False)} profile ungated")
 
         for lap_state in engine.replay():
             if self._stop_event.is_set():
@@ -462,7 +470,7 @@ class SimConnector(threading.Thread):
             self._set_wake_state(f"dormant · {skip}")
             return False
         if not self._request.no_llm:
-            self._set_wake_state("awake · rich profile ungated")
+            self._set_wake_state(f"awake · {replay_profile(no_llm=False)} profile ungated")
             return True
 
         reason = strategy_policy.wake_reason(

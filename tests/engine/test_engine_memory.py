@@ -179,3 +179,49 @@ def test_the_no_llm_profile_accepts_a_memory_and_ignores_it():
 
     assert with_memory.action == without.action
     assert memory.block() is not None
+
+
+@pytest.mark.parametrize(
+    ("action", "proposed", "planned", "target"),
+    [
+        ("STAY_OUT", None, None, None),
+        ("STAY_OUT", 34, 34, None),
+        ("PIT_NOW", None, 32, None),
+        ("UNDERCUT", None, 32, "PIA"),
+        ("OVERCUT", None, 33, "PIA"),
+        ("ALERT", None, None, None),
+    ],
+)
+def test_replay_plan_follows_final_action(action, proposed, planned, target):
+    from src.agents.strategy_orchestrator import _assemble_recommendation
+    from src.strategy.inference.no_llm import _deterministic_synthesis
+
+    synth = _deterministic_synthesis(action, None, profile="fast")
+    synth.pit_lap_target = proposed
+    pit = SimpleNamespace(
+        recommended_lap=None if action == "PIT_NOW" else 32,
+        compound_recommendation="HARD",
+        undercut_target="PIA",
+    )
+    rec = _assemble_recommendation(synth, pit, {}, "", current_lap=32, total_laps=57)
+    assert rec.pit_lap_target == planned
+    assert rec.compound_next == ("HARD" if planned else None)
+    assert rec.undercut_target == target
+
+
+def test_local_provider_is_exclusive_through_final_synthesis(monkeypatch):
+    from src.strategy.inference import engine
+
+    monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
+    monkeypatch.setenv("F1_STRAT_PARALLEL_AGENTS", "1")
+
+    def assert_exclusive(*args, **kwargs):
+        lock = engine.provider_session()
+        assert not lock.acquire(blocking=False)
+        return "exclusive"
+
+    monkeypatch.setattr(engine, "_run_rich", assert_exclusive)
+    for profile in ("rich", "fast"):
+        assert (
+            engine.run_lap(_race_state(), pd.read_parquet(FIXTURE), profile=profile) == "exclusive"
+        )

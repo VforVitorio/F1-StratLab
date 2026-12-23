@@ -120,7 +120,9 @@ def run_simulation_result(
 
     try:
         try:
-            with setup_run(no_llm=args.no_llm, provider=args.provider) as mode:
+            with setup_run(
+                no_llm=args.no_llm, provider=args.provider, profile=getattr(args, "profile", None)
+            ) as mode:
                 from scripts.cli.laps import iter_lap_outcomes
                 from scripts.cli.race_data import load_race_data
                 from scripts.cli.radio import RadioSession
@@ -144,6 +146,10 @@ def run_simulation_result(
                 with console.status("[dim]Loading agents…[/dim]", spinner="dots"):
                     prewarm_succeeded = prewarm_agents(mode)
                 report_progress("prewarm_complete")
+                if not prewarm_succeeded:
+                    console.print(
+                        "Warmup incomplete. Inference will retry on the first lap.", style="yellow"
+                    )
                 corpus_counts = radio.corpus_counts
                 mode_label = mode.label
                 if corpus_counts is not None:
