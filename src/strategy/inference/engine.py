@@ -1,9 +1,9 @@
 """Shared inference for CLI, Arcade and backend simulations.
 
 Rich and fast compute fresh specialist data and Monte Carlo scores on every
-lap. Rich asks for explanations and final synthesis every lap. Fast limits
-synthesis to events within the caller's race memory. The caller still owns
-recommendation history. Offline inference never constructs a provider.
+lap. Rich synthesizes every lap by default. Arcade can opt in to reusing
+a valid rich synthesis. Fast has its own cadence and deterministic quiet laps.
+The caller owns recommendation history. Offline inference never constructs a provider.
 
 Anti-drift guards in tests/engine/test_engine_threads_every_argument.py check
 the prompt and recommendation arguments against the standalone orchestrator.
@@ -39,7 +39,7 @@ from src.agents.strategy_orchestrator import (
 from src.agents.position_projection import project_rejoin
 from src.f1_strat_manager.gp_slugs import resolve_gp_key
 
-from src.strategy.inference import fast
+from src.strategy.inference import fast, rich_cadence
 from src.strategy.inference.parallel import provider_session, run_always_on
 from src.f1_strat_manager.profiles import PROFILES, Profile
 
@@ -80,6 +80,7 @@ def run_lap(
     profile: Profile = "rich",
     return_agent_outputs: bool = True,
     memory: "DecisionMemory | None" = None,
+    rich_interval: int | None = None,
 ) -> tuple[StrategyRecommendation, dict[str, Any] | None, dict[str, float]]:
     """Run one lap of the N31 strategy pipeline and return everything a surface needs.
 
@@ -93,6 +94,7 @@ def run_lap(
         return_agent_outputs: Include the intermediate outputs in the result.
         memory: Per-race history supplied by the caller. Fast also tracks
             successful lap signals here. Without memory each lap is independent.
+        rich_interval: Rich Arcade opt-in interval in laps. Requires per-replay memory.
 
     Returns:
         ``(recommendation, agent_outputs | None, stage_timings)`` where
@@ -113,6 +115,12 @@ def run_lap(
 
     if profile != "fast" and memory is not None:
         fast.reset_cadence(memory)
+    if profile != "rich" or memory is None:
+        rich_interval = None
+    if rich_interval is None and memory is not None:
+        memory.rich_cadence = None
+    elif rich_interval is not None and rich_interval not in rich_cadence.INTERVALS:
+        raise ValueError("rich_interval must be 3, 4, or 5")
     if profile in ("rich", "fast"):
         memory_block = memory.block() if memory is not None else ""
         with provider_session():
@@ -124,6 +132,7 @@ def run_lap(
                 memory_block,
                 profile=profile,
                 memory=memory,
+                rich_interval=rich_interval,
             )
     if profile == "no-llm":
         # Imported lazily so the rich path never pays the no_llm module's agent
@@ -165,6 +174,7 @@ def _run_rich(
     *,
     profile: Literal["rich", "fast"] = "rich",
     memory: "DecisionMemory | None" = None,
+    rich_interval: int | None = None,
 ) -> tuple[StrategyRecommendation, dict[str, Any] | None, dict[str, float]]:
     """Run provider-backed inference, preserving the original assembly guards."""
     from src.strategy.inference.direct_conditional import run_conditional
@@ -233,7 +243,16 @@ def _run_rich(
             situation_out=situation_out,
             radio_out=radio_out,
         )
-        synthesize = profile == "rich" or fast.should_synthesize(memory, **signals)
+        rich_signals = None
+        reused = None
+        if rich_interval is not None and memory is not None:
+            rich_signals = rich_cadence.lap_signals(**signals, pit_out=pit_out)
+            reused = rich_cadence.reusable_synthesis(
+                memory.rich_cadence, rich_signals, rich_interval, pace_out
+            )
+        synthesize = (
+            reused is None if profile == "rich" else fast.should_synthesize(memory, **signals)
+        )
         if synthesize:
             prompt = _build_orchestrator_prompt(
                 race_state=race_state,
@@ -254,6 +273,10 @@ def _run_rich(
                 memory_block=memory_block,
             )
             synth = _get_orchestrator_llm().invoke(prompt)
+        elif reused is not None:
+            # A prose trigger such as "next lap" has no machine-readable expiry.
+            # Keep it on its original lap, never republish it as a new instruction.
+            synth = reused.synthesis.model_copy(deep=True, update={"contingencies": []})
         else:
             from src.strategy.inference.guard_rails import apply_guard_rails
             from src.strategy.inference.no_llm import _deterministic_synthesis
@@ -311,6 +334,8 @@ def _run_rich(
         )
     if profile == "fast":
         fast.record_synthesis(memory, synthesized=synthesize, **signals)
+    elif rich_signals is not None and memory is not None:
+        memory.rich_cadence = rich_cadence.completed_lap(rich_signals, synth, reused)
     return rec, agent_outputs, timings
 
 

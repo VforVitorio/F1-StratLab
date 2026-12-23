@@ -87,10 +87,10 @@ def test_react_preserves_evidence_roles_and_reads_only_successful_tool_results(
     monkeypatch.setattr("langchain_openai.ChatOpenAI", lambda **kwargs: offline)
 
     if agent_id == "N26":
-        from src.agents.tire_agent import TireAgent
+        from src.agents.tire_agent import TireAgent, TireAgentConfig
 
-        agent = object.__new__(TireAgent)
-        agent.bundles = {"C2": {}}
+        monkeypatch.setattr(TireAgentConfig, "load_all_bundles", lambda self: {"C2": {}})
+        agent = TireAgent()
         args = (label, "C2", 12, "Monza")
         field, value, data_key = "laps_to_cliff_p10", 12.0, "driver"
     elif agent_id == "N27":

@@ -117,6 +117,13 @@ Wraps per-compound TireDegTCN models (N09/N10) with MC Dropout inference. Answer
 - Output: `TireOutput` (laps_to_cliff_p10/p50/p90, warning_level, deg_rate)
 - Warning levels: OK, MONITOR, PIT_SOON (derived from `laps_to_cliff_p10` against circuit-cluster-aware thresholds; there is no CRITICAL level)
 
+The replay engine still samples 50 dropout predictions. On supported CPU
+models it generates the masks in the original sample order and processes
+the 50 inputs together. Other models use the scalar path. Both tyre tools
+share identical stint features only within the current evaluation. The
+fresh-tyre reference keeps its separate history. These 50 samples estimate
+tyre uncertainty. The strategy simulation separately uses 500 draws per lap.
+
 ### N27: Race Situation Agent (`race_situation_agent.py`)
 
 Combines N12 (overtake probability via LightGBM) and N14 (safety car probability via LightGBM) into a single threat assessment per lap.
