@@ -1,10 +1,12 @@
-"""Prepare local strategy resources without constructing provider graphs or opening RAG."""
+"""Prepare strategy resources for the selected replay profile."""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
+
+from src.f1_strat_manager.profiles import PROFILES, Profile
 
 if TYPE_CHECKING:
     from pandas import DataFrame
@@ -62,12 +64,16 @@ def load_radio(
     return runner
 
 
-def prewarm_models(profile: Literal["rich", "no-llm"], *, warm_nlp: bool) -> None:
-    """Load local models in order. The CLI loads NLP before its live display starts.
+def prewarm_models(profile: Profile, *, warm_nlp: bool, compute: bool = False) -> None:
+    """Load local models and optionally prepare the online inference path.
 
-    Arcade defers NLP to the first message. Provider graphs and the local
-    regulation store stay lazy until inference routes to them.
+    The caller must explicitly enable compute warmup, which can incur a provider
+    charge. Extended failures raise ``ComputeWarmupError``. The no-LLM profile
+    always stays local. Radio NLP is controlled independently by ``warm_nlp``.
     """
+    if profile not in PROFILES:
+        raise ValueError("Warmup profile must be rich, fast or no-llm.")
+
     from src.agents.pace_agent import _get_default_pace_agent
 
     _get_default_pace_agent()
@@ -78,10 +84,12 @@ def prewarm_models(profile: Literal["rich", "no-llm"], *, warm_nlp: bool) -> Non
     if profile == "no-llm":
         return
 
-    from src.agents.pit_strategy_agent import _get_default_pit_agent
-    from src.agents.race_situation_agent import _get_default_situation_agent
-    from src.agents.tire_agent import _get_default_tire_agent
+    from src.strategy.inference.warmup import prepare_compute, prepare_local_specialists
 
-    _get_default_situation_agent()
-    _get_default_pit_agent()
-    _get_default_tire_agent()
+    if compute:
+        from src.strategy.inference.parallel import provider_session
+
+        with provider_session():
+            prepare_compute(profile)
+    else:
+        prepare_local_specialists()

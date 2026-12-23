@@ -1,8 +1,6 @@
 """Contract tests for the shared inference engine's public dispatch.
 
-Covers the ``run_lap`` profile contract that CLI/Arcade/backend consumers rely on:
-the two delivered profiles, the reserved ``fast`` profile (a pointing error so a
-three-valued switch never falls through silently), and an unknown-profile guard.
+Covers the three supported simulation profiles and the unknown-profile guard.
 
 Data-tier: importing the engine pulls ``src.agents.strategy_orchestrator``, whose
 sub-agent modules read model configs at import time, so this carries the same
@@ -23,19 +21,22 @@ ROOT = Path(__file__).parent.parent.parent
 
 
 @_skip_no_models
-def test_profiles_are_rich_and_no_llm():
+def test_supported_profiles():
     from src.strategy.inference.engine import PROFILES
 
-    assert PROFILES == ("rich", "no-llm")
+    assert PROFILES == ("rich", "fast", "no-llm")
 
 
-@_skip_no_models
-def test_fast_profile_is_reserved_with_a_pointing_error():
-    """``fast`` is Phase 2 — it must raise, not silently fall through to a default."""
-    from src.strategy.inference.engine import run_lap
+def test_profile_setting_cannot_enable_a_provider_offline(monkeypatch):
+    from src.f1_strat_manager.profiles import replay_profile
 
-    with pytest.raises(ValueError, match="fast"):
-        run_lap(None, None, profile="fast")  # raises before touching race_state/laps_df
+    monkeypatch.setenv("F1_STRAT_PROFILE", "fast")
+    assert replay_profile(no_llm=False) == "fast"
+    assert replay_profile(no_llm=False, requested="rich") == "rich"
+    assert replay_profile(no_llm=True) == "no-llm"
+    monkeypatch.setenv("F1_STRAT_PROFILE", "unknown")
+    with pytest.raises(ValueError, match="F1_STRAT_PROFILE"):
+        replay_profile(no_llm=False)
 
 
 @_skip_no_models

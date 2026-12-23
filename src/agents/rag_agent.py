@@ -498,6 +498,39 @@ def _skip_conjunction(position: int, text: str) -> int:
 # ==============================================================================
 
 
+def _build_rag_question(
+    sc_active:  bool,
+    pit_action: str | None,
+    compound:   str,
+) -> str:
+    """Generate a targeted FIA regulation query based on active race conditions.
+
+    sc_active triggers a safety car procedure query. pit_action drives a
+    compound-change or undercut-specific query. Falls back to a generic
+    pit stop regulation question when neither condition is specific.
+    """
+    if sc_active:
+        # Asks what the PROCEDURE is, not what the RESTRICTIONS are. The old
+        # wording presupposed that restrictions exist, and under an ordinary
+        # mid-race Safety Car they do not: the pit lane is open and stopping is
+        # the whole point. A question that assumes a constraint pulls the
+        # retriever toward the one article mentioning Safety Cars and tyre
+        # specification together (Art. 30.5 n), a wet-start and resumption rule)
+        # and invites the answer to drop its condition (#826).
+        return (
+            "What rules govern entering the pit lane and changing tyre specifications "
+            "when a Safety Car is deployed during an ordinary race? Distinguish this "
+            "from rules that apply only to a wet formation-lap start or a race "
+            "resumption, and state the conditions for each requirement."
+        )
+    if pit_action == "UNDERCUT":
+        return (
+            f"Are there any restrictions on changing to {compound} compound "
+            "tyres mid-race?"
+        )
+    return "What are the mandatory tyre compound regulations for a dry race?"
+
+
 def run_rag_agent(question: str, year: int | None = None) -> "RegulationContext":
     """Run the RAG ReAct agent for a single regulation question.
 

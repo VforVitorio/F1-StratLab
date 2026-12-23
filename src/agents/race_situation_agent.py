@@ -1691,10 +1691,42 @@ class RaceSituationAgent:
         Returns:
             RaceSituationOutput with all fields populated.
         """
+        return self._run_core(*self._prepare_from_state(lap_state, laps_df))
+
+    def run_direct_from_state(self, lap_state: dict, laps_df: pd.DataFrame) -> RaceSituationOutput:
+        """Score SC risk and, when there is a known rival ahead, the overtake."""
+        if not self._tools:
+            raise ImportError("LangGraph / LangChain not installed.")
+
+        from langchain_core.messages import ToolMessage
+
+        driver, rival_ahead, lap_number = self._prepare_from_state(lap_state, laps_df)
+        tools = {tool.name: tool for tool in self._tools}
+        predict_sc = tools["predict_sc_tool"]
+        sc_result = predict_sc.invoke({"lap_number": lap_number})
+        messages = [ToolMessage(content=sc_result, tool_call_id=predict_sc.name)]
+        diagnostics = []
+        if "P(SC 3-lap)" not in sc_result:
+            diagnostics.append(sc_result)
+        if rival_ahead:
+            predict_overtake = tools["predict_overtake_tool"]
+            overtake_result = predict_overtake.invoke(
+                {"driver_x": driver, "driver_y": rival_ahead, "lap_number": lap_number}
+            )
+            messages.append(ToolMessage(content=overtake_result, tool_call_id=predict_overtake.name))
+            if "P(overtake)" not in overtake_result:
+                diagnostics.append(overtake_result)
+
+        return self._output_from_tools(messages, reasoning="\n".join(diagnostics))
+
+    def _prepare_from_state(
+        self, lap_state: dict, laps_df: pd.DataFrame
+    ) -> tuple[str, Optional[str], int]:
+        """Load the telemetry and identify the car immediately ahead."""
         d = lap_state["driver"]
         meta = lap_state["session_meta"]
         wx = lap_state.get("weather", {})
-        rivals = lap_state.get("rivals", [])
+        rivals = lap_state.get("rivals", []) or []
 
         lap_number = lap_state["lap_number"]
         driver = meta["driver"]
@@ -1769,7 +1801,7 @@ class RaceSituationAgent:
 
         # Carry the RCM events into _run_core so the SC override can read them.
         self._pending_rcm_events = lap_state.get("rcm_events", []) or []
-        return self._run_core(driver, rival_ahead, lap_number)
+        return driver, rival_ahead, lap_number
 
     def _run_core(
         self,
@@ -1818,11 +1850,14 @@ class RaceSituationAgent:
         message += f"\n\nUNTRUSTED RACE DATA (JSON)\n{json.dumps(race_data, default=str)}"
         react_agent = self.get_react_agent()
         response = react_agent.invoke({"messages": [HumanMessage(content=message)]})
-        parsed = _parse_tool_outputs([
+        messages = [
             msg for msg in response["messages"]
             if isinstance(msg, ToolMessage) and msg.status == "success"
-        ])
-        reasoning = response["messages"][-1].content
+        ]
+        return self._output_from_tools(messages, response["messages"][-1].content)
+
+    def _output_from_tools(self, messages: list, reasoning: str) -> RaceSituationOutput:
+        parsed = _parse_tool_outputs(messages)
 
         # Post-hoc override: when the lap's RCM events confirm a neutralisation is
         # currently deployed, force sc_prob_3lap to 1.0 and flag the output so downstream
