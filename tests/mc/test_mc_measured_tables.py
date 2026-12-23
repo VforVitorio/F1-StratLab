@@ -47,6 +47,44 @@ def tables() -> dict:
     return json.loads(TABLES_PATH.read_text(encoding="utf-8"))
 
 
+def test_selected_root_overrides_bundled_measurements(tmp_path, monkeypatch, tables):
+    from src.agents import position_projection as projection
+    from src.f1_strat_manager import data_cache
+
+    monkeypatch.setattr(data_cache, "_find_repo_root", lambda: None)
+    monkeypatch.setattr(projection, "_BUNDLED_TABLES", TABLES_PATH)
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(tmp_path))
+    assert projection.measured_tables() == tables
+    assert (
+        projection.measured_neutralisation_rate("Monza")
+        == tables["neutralisation_rate"]["pooled"]["rate"]
+    )
+
+    custom = {"neutralisation_rate": {"per_circuit": {"Barcelona": {"rate": 0.125}}}}
+    (tmp_path / TABLES_PATH.name).write_text(json.dumps(custom), encoding="utf-8")
+    assert projection.measured_neutralisation_rate("Spain") == 0.125
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(tmp_path / "empty"))
+    assert projection.measured_tables() == tables
+
+
+def test_unavailable_measurements_keep_numerical_defaults(tmp_path, monkeypatch):
+    from src.agents import position_projection as projection
+    from src.f1_strat_manager import data_cache
+
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(data_cache, "_find_repo_root", lambda: None)
+    monkeypatch.setattr(projection, "_BUNDLED_TABLES", tmp_path / "missing.json")
+    assert projection.measured_tables() == {}
+    assert (
+        projection.measured_neutralisation_rate("Melbourne")
+        == projection.DEFAULT_NEUTRALISATION_RATE
+    )
+    assert projection.measured_clean_air_s("Melbourne") == 0.0
+    assert projection.measured_undercut_band_s() == projection.DEFAULT_UNDERCUT_BAND_S
+    assert projection.measured_racing_laps("sc") == projection.DEFAULT_RACING_LAPS_UNDER_SC
+    assert projection.measured_racing_laps("vsc") == projection.DEFAULT_RACING_LAPS_UNDER_VSC
+
+
 def _walk_measurements(node, path="") -> list[tuple[str, dict]]:
     """Collect every dict that looks like a measurement (has an ``n`` and a ci95)."""
     found: list[tuple[str, dict]] = []

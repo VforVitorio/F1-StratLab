@@ -136,6 +136,14 @@ def _verify_wheel(root: Path, wheel: ZipFile, release: dict[str, str], project: 
     if _dataset_pin(wheel.read(DATA_CACHE)) != expected_pin:
         raise ValueError("Wheel Hugging Face dataset pin differs from the release commit")
 
+    package = metadata[0].removesuffix(".dist-info/METADATA")
+    tables = f"{package}.data/data/share/f1-strat-manager/mc_measured_v1.json"
+    if (
+        tables not in names
+        or wheel.read(tables) != (root / "data/mc_measured_v1.json").read_bytes()
+    ):
+        raise ValueError("Wheel Monte Carlo measurements missing or different from the checkout")
+
     commit = release["telemetry_commit"]
     expected = _telemetry_sources(root, commit, project["tool"]["setuptools"]["packages"]["find"])
     actual = {name for name in names if name.startswith(f"{TELEMETRY}/") and name.endswith(".py")}
