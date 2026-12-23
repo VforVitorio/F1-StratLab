@@ -28,7 +28,7 @@ WHERE TO CHANGE IF THE PROJECTION CHANGES:
 
 from __future__ import annotations
 
-import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,6 +40,8 @@ from src.agents.position_projection import (
     REJOIN_CONFIG,
     REJOIN_PLAN,
     RivalState,
+    measured_tables,
+    measured_tables_path,
     project_positions,
 )
 from src.f1_strat_manager.data_cache import _find_repo_root
@@ -348,15 +350,6 @@ def measure_projection_ground_truth(
     return GroundTruth(errors=np.array(errors, dtype=int), races=races)
 
 
-def _measured_tables() -> dict[str, Any]:
-    """The six runtime tables, or an empty dict when the file has not been generated."""
-    repo = _find_repo_root()
-    path = (repo / MEASURED_TABLES_PATH) if repo else Path(MEASURED_TABLES_PATH)
-    if not path.exists():
-        return {}
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def _table_rows(tables: dict[str, Any]) -> list[dict[str, Any]]:
     """One row per measured table: what it answers and how many cells back it."""
     rows = []
@@ -447,7 +440,14 @@ def build_projection_report(
     never reads the tables) and it is still worth stating, since the next reader
     will assume it does.
     """
-    tables = _measured_tables()
+    table_path = measured_tables_path()
+    tables = measured_tables(table_path)
+    if table_path.is_relative_to(sys.prefix):
+        source = table_path.relative_to(sys.prefix).as_posix()
+    elif (repo := _find_repo_root()) and table_path == repo / MEASURED_TABLES_PATH:
+        source = MEASURED_TABLES_PATH
+    else:
+        source = f"F1_STRAT_DATA_ROOT/{table_path.name}"
     rows = _table_rows(tables)
 
     try:
@@ -496,7 +496,7 @@ def build_projection_report(
             # open in the half a human never reads.
             "tables_years": list(tables.get("years", [])),
             "tables_races": tables.get("races_measured"),
-            "measured_tables_path": MEASURED_TABLES_PATH,
+            "measured_tables_path": source,
         },
     )
     return {

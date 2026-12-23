@@ -74,7 +74,8 @@ def release_repo(tmp_path: Path) -> Path:
         '[tool.setuptools.packages.find]\ninclude = ["src*"]\nexclude = ["*node_modules*"]\n',
     )
     _write(root, DATA_CACHE, DATA)
-    _git(root, "add", "pyproject.toml", DATA_CACHE)
+    _write(root, "data/mc_measured_v1.json", "{}")
+    _git(root, "add", "pyproject.toml", DATA_CACHE, "data/mc_measured_v1.json")
     _git(root, "update-index", "--add", "--cacheinfo", f"160000,{telemetry_commit},{TELEMETRY}")
     _git(root, "commit", "-qm", "Release fixture")
     _git(root, "tag", "-am", "Fixture release", TAG)
@@ -96,6 +97,7 @@ def _wheel(
     name: str = NAME,
     version: str = VERSION,
     data: str = DATA,
+    tables: str | None = "{}",
     source: str = "value = 1\n",
 ) -> Path:
     path = root / "example.whl"
@@ -104,6 +106,11 @@ def _wheel(
             "f1_strat_manager-1.2.3.dist-info/METADATA", f"Name: {name}\nVersion: {version}\n"
         )
         archive.writestr(DATA_CACHE, data)
+        if tables is not None:
+            archive.writestr(
+                "f1_strat_manager-1.2.3.data/data/share/f1-strat-manager/mc_measured_v1.json",
+                tables,
+            )
         archive.writestr(SOURCE, source)
     return path
 
@@ -134,6 +141,8 @@ def test_annotated_release_tag_and_manifest(release_repo: Path) -> None:
         ({"name": "other-project"}, "Wheel METADATA Name differs"),
         ({"version": "9.9.9"}, "Wheel METADATA Version differs"),
         ({"data": DATA.replace(PIN, "b" * 40)}, "Wheel Hugging Face dataset pin differs"),
+        ({"tables": None}, "Wheel Monte Carlo measurements"),
+        ({"tables": "[]"}, "Wheel Monte Carlo measurements"),
         ({"source": "value = 2\n"}, "Wheel Telemetry source differs"),
         ({"source": "value = 1\r\n"}, "Wheel Telemetry source differs"),
     ],

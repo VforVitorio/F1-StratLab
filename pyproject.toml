@@ -208,6 +208,9 @@ torchvision = [
     { index = "pytorch-cpu",   marker = "sys_platform != 'win32'" },
 ]
 
+[tool.setuptools.data-files]
+"share/f1-strat-manager" = ["data/mc_measured_v1.json"]
+
 [tool.setuptools.package-data]
 "*" = ["*.yaml", "*.yml", "*.json"]
 # PITWALL's two windows ARE this bundle: without it `f1-pitwall` starts, finds
