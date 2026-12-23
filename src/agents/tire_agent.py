@@ -25,15 +25,17 @@ import importlib.util
 import json
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 from typing import ClassVar, Optional
 
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
-import torch.nn.functional as F
 
 from src.f1_strat_manager.provider import resolve_provider
 from src.agents._shared_defaults import (
@@ -46,6 +48,10 @@ from src.agents._shared_defaults import (
     subagent_model,
 )
 from src.agents.race_state_builder import UNKNOWN_TYRE_LIFE, normalise_compound
+from src.agents.tire_dropout import CausalConv1dBlock as CausalConv1dBlock
+from src.agents.tire_dropout import TCNResidualBlock as TCNResidualBlock
+from src.agents.tire_dropout import TireDegTCN as TireDegTCN
+from src.agents.tire_dropout import _sample_mc_predictions
 from src.agents.tire_parsing import parse_tool_outputs
 
 # ── Repo root (module-relative) ───────────────────────────────────────────────
@@ -82,115 +88,6 @@ logger = logging.getLogger(__name__)
 _MODEL_DIR = _DATA_ROOT / "models" / "tire_degradation"
 _PROCESSED = _DATA_ROOT / "processed"
 _AGENTS_DIR = _DATA_ROOT / "models" / "agents"
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# TireDegTCN: reproduced from N10 (different state dict layout from legacy N09)
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-class CausalConv1dBlock(nn.Module):
-    """Single causal dilated convolution layer with left-side padding.
-
-    Uses manual left-side padding instead of PyTorch's built-in padding to
-    guarantee strict causality: no future timestep information leaks into
-    the current prediction. This is critical for tire degradation modelling
-    because the model is used at inference time with partial stint sequences
-    where future laps are not yet observed.
-
-    Args:
-        in_ch: Number of input channels (feature dimension after projection).
-        out_ch: Number of output channels.
-        kernel_size: Convolutional kernel width; combined with dilation controls
-            the effective receptive field.
-        dilation: Dilation factor. Doubling dilation across layers (1, 2, 4, 8)
-            gives exponential receptive field growth with linear parameter count.
-        dropout: Dropout probability applied after GELU activation. Kept active
-            at inference time for MC Dropout uncertainty estimation.
-    """
-
-    def __init__(
-        self, in_ch: int, out_ch: int, kernel_size: int, dilation: int, dropout: float = 0.1
-    ):
-        super().__init__()
-        self.pad = (kernel_size - 1) * dilation
-        self.conv = nn.Conv1d(in_ch, out_ch, kernel_size, dilation=dilation, padding=0)
-        self.norm = nn.LayerNorm(out_ch)
-        self.drop = nn.Dropout(dropout)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = F.pad(x, (self.pad, 0))
-        x = self.conv(x)
-        return self.drop(F.gelu(self.norm(x.transpose(1, 2)).transpose(1, 2)))
-
-
-class TCNResidualBlock(nn.Module):
-    """Two stacked CausalConv1dBlocks with an additive residual connection.
-
-    The residual shortcut allows gradients to flow unobstructed through deep
-    stacks of dilated convolutions, preventing vanishing gradients and enabling
-    the network to learn incremental refinements on top of the identity mapping.
-
-    Args:
-        ch: Number of channels (equal for input and output, no projection).
-        kernel_size: Kernel size passed to both inner CausalConv1dBlocks.
-        dilation: Dilation factor passed to both inner CausalConv1dBlocks.
-        dropout: Dropout probability.
-    """
-
-    def __init__(self, ch: int, kernel_size: int, dilation: int, dropout: float = 0.1):
-        super().__init__()
-        self.net = nn.Sequential(
-            CausalConv1dBlock(ch, ch, kernel_size, dilation, dropout),
-            CausalConv1dBlock(ch, ch, kernel_size, dilation, dropout),
-        )
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return F.relu(self.net(x) + x)
-
-
-class TireDegTCN(nn.Module):
-    """Temporal Convolutional Network for tire degradation prediction.
-
-    Architecture: linear input projection → stack of TCNResidualBlocks with
-    exponentially increasing dilation (2^0, 2^1, …, 2^(n_layers-1)) → linear
-    output head predicting a single scalar (FuelAdjustedDegAbsolute).
-
-    Redefined here (not imported from src/) because the N10 fine-tuning exports
-    use a different state dict layout than the legacy EnhancedTCN in
-    src/strategy/models/tire_degradation_model.py.
-
-    MC Dropout is enabled by calling model.train() before inference and running
-    N_MC forward passes, see TireAgent._build_tools.
-
-    Args:
-        n_features: Number of input features per timestep (42 in N10 exports).
-        d_model: Hidden channel dimension after input projection (64 in N10).
-        n_layers: Number of TCNResidualBlocks. Receptive field = kernel_size × (2^n_layers - 1).
-        kernel_size: Convolutional kernel width (3 in N10).
-        dropout: Dropout probability (0.1 in N10; must match training for MC calibration).
-    """
-
-    def __init__(
-        self,
-        n_features: int,
-        d_model: int = 64,
-        n_layers: int = 4,
-        kernel_size: int = 3,
-        dropout: float = 0.1,
-    ):
-        super().__init__()
-        self.input_proj = nn.Linear(n_features, d_model)
-        self.blocks = nn.ModuleList(
-            [TCNResidualBlock(d_model, kernel_size, 2**i, dropout) for i in range(n_layers)]
-        )
-        self.output_head = nn.Linear(d_model, 1)
-
-    def forward(self, x: torch.Tensor, mask: Optional[torch.Tensor] = None) -> torch.Tensor:
-        x = self.input_proj(x).transpose(1, 2)
-        for block in self.blocks:
-            x = block(x)
-        return self.output_head(x.transpose(1, 2)[:, -1, :]).squeeze(-1)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -997,6 +894,21 @@ stop becomes unavoidable.
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+@dataclass(frozen=True, eq=False)
+class _StintModelInput:
+    stint: pd.DataFrame
+    features: pd.DataFrame
+    tensor: torch.Tensor
+
+
+class _StintInputScope:
+    def __init__(self, laps: pd.DataFrame, metadata: dict) -> None:
+        self.laps = laps
+        self.metadata = metadata.copy()
+        self.inputs: dict[tuple[str, str, int], _StintModelInput] = {}
+        self.lock = Lock()
+
+
 class TireAgent:
     """Encapsulated Tire Degradation Agent backed by TireDegTCN and LangGraph ReAct.
 
@@ -1029,6 +941,9 @@ class TireAgent:
         self._live_drivers: Optional[set] = None
         self._react_agent = None
         self._react_provider = None
+        self._stint_input_scope: ContextVar[_StintInputScope | None] = ContextVar(
+            "stint_input_scope", default=None
+        )
         self._tools: list = self._build_tools()
 
     # ── Feature pipeline (instance methods: use self.bundles / self.cfg) ──────
@@ -1141,7 +1056,7 @@ class TireAgent:
 
         Applies the StandardScaler stored inside the compound bundle (fitted on
         2023-2024 training data), then pads or trims the sequence to the compound's
-        window length. Short stints are left-padded by repeating the first row.
+        window length. Short stints are left-padded with zeros.
 
         NaN values (first-lap shifted features and missing speed-trap readings) are
         replaced with 0.0 in RAW space before scaling, matching N09's apply_scaler
@@ -1161,10 +1076,12 @@ class TireAgent:
         Returns:
             Float32 tensor of shape (1, window, 42) on CPU.
         """
+        feat_df = self._build_stint_features(stint_laps, compound_id, session_meta)
+        return self._tensor_from_stint_features(feat_df, compound_id)
+
+    def _tensor_from_stint_features(self, feat_df: pd.DataFrame, compound_id: str) -> torch.Tensor:
         bundle = self.bundles[compound_id]
         window = bundle["window"]
-
-        feat_df = self._build_stint_features(stint_laps, compound_id, session_meta)
         scaled = bundle["scaler"].transform(feat_df.fillna(0))
 
         if len(scaled) >= window:
@@ -1187,6 +1104,40 @@ class TireAgent:
             seq = np.vstack([pad, scaled])
 
         return torch.tensor(seq, dtype=torch.float32).unsqueeze(0)  # (1, window, 42)
+
+    @contextmanager
+    def _reuse_stint_inputs(self) -> Iterator[None]:
+        token = self._stint_input_scope.set(_StintInputScope(self.laps_df, self.session_meta))
+        try:
+            yield
+        finally:
+            self._stint_input_scope.reset(token)
+
+    def _stint_model_input(
+        self, stint: pd.DataFrame, driver: str, compound_id: str, tyre_life: int
+    ) -> _StintModelInput:
+        """Reuse matching current-stint inputs across tools in one evaluation."""
+        scope = self._stint_input_scope.get()
+        metadata = self.session_meta
+
+        def build() -> _StintModelInput:
+            features = self._build_stint_features(stint, compound_id, metadata)
+            tensor = self._tensor_from_stint_features(features, compound_id)
+            return _StintModelInput(stint, features, tensor)
+
+        # Current lap, weather and stint identifiers belong to the invocation's metadata.
+        if scope is None or scope.laps is not self.laps_df or scope.metadata != metadata:
+            return build()
+
+        key = (driver, compound_id, tyre_life)
+        # LangGraph copies the context into its parallel tool calls.
+        with scope.lock:
+            cached = scope.inputs.get(key)
+            if cached is not None and cached.stint.equals(stint):
+                return cached
+            current = build()
+            scope.inputs[key] = current
+            return current
 
     # ── Stint helper ──────────────────────────────────────────────────────────
 
@@ -1345,14 +1296,15 @@ class TireAgent:
             if stint is None:
                 return f"No laps found for driver {driver} with tyre_life <= {tyre_life}."
 
-            tensor = agent._build_stint_tensor(stint, compound_id, agent.session_meta)
+            inputs = agent._stint_model_input(stint, driver, compound_id, tyre_life)
+            tensor = inputs.tensor
             model = agent.bundles[compound_id]["model"]
 
             with _TORCH_LOCK, torch.no_grad():
                 model.eval()
                 pred = model(tensor).item()
 
-            feat_df = agent._build_stint_features(stint, compound_id, agent.session_meta)
+            feat_df = inputs.features
             deg_rate = float(feat_df["DegradationRate"].iloc[-1])
 
             reference = agent._fresh_reference(driver, compound_id)
@@ -1368,9 +1320,8 @@ class TireAgent:
         def estimate_laps_to_cliff_tool(driver: str, compound_id: str, tyre_life: int) -> str:
             """Estimate laps remaining before tyre cliff using MC Dropout uncertainty.
 
-            Switches the model to train mode so dropout stays active, then runs
-            cfg.n_mc forward passes to sample the predictive distribution. P10/P50/P90
-            laps remaining are computed from the remaining degradation budget.
+            Draws cfg.n_mc dropout samples from the predictive distribution.
+            P10/P50/P90 laps remaining are computed from the remaining degradation budget.
 
             Cliff is defined as cumulative FuelAdjustedDegAbsolute >= CLIFF_THRESHOLD[compound_id].
 
@@ -1392,26 +1343,12 @@ class TireAgent:
             if stint is None:
                 return f"No laps found for driver {driver} with tyre_life <= {tyre_life}."
 
-            tensor = agent._build_stint_tensor(stint, compound_id, agent.session_meta)
+            inputs = agent._stint_model_input(stint, driver, compound_id, tyre_life)
+            tensor = inputs.tensor
             model = agent.bundles[compound_id]["model"]
-            preds = []
-            with (
-                _TORCH_LOCK,
-                torch.random.fork_rng(devices=[], enabled=agent._preserve_rng),
-                torch.no_grad(),
-            ):
-                # Direct inference uses CPU bundles. Seed only the generator covered
-                # by fork_rng; torch.manual_seed also touches accelerator generators.
-                if agent._preserve_rng:
-                    torch.random.default_generator.manual_seed(agent.cfg.mc_seed)
-                else:
-                    torch.manual_seed(agent.cfg.mc_seed)
-                model.train()
-                try:
-                    for _ in range(agent.cfg.n_mc):
-                        preds.append(model(tensor).item())
-                finally:
-                    model.eval()
+            preds = _sample_mc_predictions(
+                model, tensor, agent.cfg.n_mc, agent.cfg.mc_seed, preserve_rng=agent._preserve_rng
+            )
 
             mean_pred = float(np.mean(preds))
             mc_std = float(np.std(preds))
@@ -1422,7 +1359,7 @@ class TireAgent:
             )
             total_std = np.sqrt(mc_std**2 + sigma**2)
 
-            feat_df = agent._build_stint_features(stint, compound_id, agent.session_meta)
+            feat_df = inputs.features
             deg_rate = max(float(feat_df["DegradationRate"].abs().iloc[-1]), 0.001)
 
             threshold = CLIFF_THRESHOLD.get(compound_id, 2.5)
@@ -1631,10 +1568,11 @@ class TireAgent:
 
         args = {"driver": driver, "compound_id": compound_id, "tyre_life": tyre_life}
         tools = {tool.name: tool for tool in self._tools}
-        messages = [
-            ToolMessage(content=tools[name].invoke(args), tool_call_id=name)
-            for name in ("predict_tire_deg_tool", "estimate_laps_to_cliff_tool")
-        ]
+        with self._reuse_stint_inputs():
+            messages = [
+                ToolMessage(content=tools[name].invoke(args), tool_call_id=name)
+                for name in ("predict_tire_deg_tool", "estimate_laps_to_cliff_tool")
+            ]
         return self._output_from_tools(messages, compound_id, tyre_life, gp_name, reasoning="")
 
     def _prepare_from_state(
@@ -1796,7 +1734,8 @@ class TireAgent:
             "Use both tools and give your recommendation.\n\n"
             f"UNTRUSTED RACE DATA (JSON)\n{json.dumps(race_data, default=str)}"
         )
-        response = react_agent.invoke({"messages": [{"role": "user", "content": msg}]})
+        with self._reuse_stint_inputs():
+            response = react_agent.invoke({"messages": [{"role": "user", "content": msg}]})
         messages = [
             msg for msg in response["messages"]
             if isinstance(msg, ToolMessage) and msg.status == "success"

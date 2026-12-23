@@ -108,6 +108,34 @@ def _decision_laps(snapshot: dict) -> list[int]:
     return [decision["lap_number"] for decision in snapshot["history_tail"]]
 
 
+def test_reused_explanation_identifies_its_lap_without_claiming_a_new_prompt(
+    offline_race, monkeypatch
+):
+    monkeypatch.setenv("F1_STRAT_PROFILE", "rich")
+    monkeypatch.setenv("F1_STRAT_RICH_CADENCE", "1")
+    original = offline_race.run_strategy_pipeline
+
+    def replay(*args, memory, **kwargs):
+        memory.rich_cadence = SimpleNamespace(last_synthesis_lap=1)
+        return original(*args, memory=memory, **kwargs)
+
+    monkeypatch.setattr(offline_race, "run_strategy_pipeline", replay)
+    state = StrategyState()
+    with _running(_request(lap_range=(1, 2)), state) as connector:
+        _join(connector)
+    snapshot = state.snapshot_dict()
+    assert _decision_laps(snapshot) == [1, 2]
+    assert snapshot["latest"]["memory_block"] is None
+    assert snapshot["wake_state"] == "awake · N31 explanation from L1"
+    assert not connector._ready_for_inference(
+        {"lap_number": 3, "driver": {"position": None}}, total_laps=10, sc_active=False
+    )
+    dormant = state.snapshot_dict()
+    assert dormant["latest"]["lap_number"] == 2
+    assert dormant["wake_state"].startswith("dormant · incomplete lap")
+    assert "N31 explanation from L1" in dormant["wake_state"]
+
+
 def test_stop_while_replay_is_paused_keeps_the_last_decision(offline_race):
     state = StrategyState()
     waiting = Event()
