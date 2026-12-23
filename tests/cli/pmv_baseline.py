@@ -26,7 +26,7 @@ from rich.text import Text
 
 PMV_SCRIPT = Path("scripts/run_simulation_cli.py")
 PMV_SHA256 = "402ef4cfb5fe3c0b12d3d978a8f2345aba5b008a5df2a0b4f19ed3d8749d9e01"
-PIT_CONFIG = Path("data/models/pit_prediction/model_config.json")
+PIT_CONFIG = Path("models/pit_prediction/model_config.json")
 LAPS = [5, 6, 7]
 SUMMARY_FIELDS = ("Status", "Positions", "Actions", "Agents", "Stint", "Timing")
 MEMORY_TITLE_PREFIX = "why this call changed"
@@ -78,11 +78,11 @@ def require_offline(attempts: list[str], clients: list[str]) -> None:
 
 
 def input_files(source: Path, data: Path, raw: Path, featured: Path) -> dict[str, Path]:
-    """Require the source-relative configuration and local race inputs before imports."""
+    """Require the selected data root's configuration and race inputs before imports."""
     race = raw / "Melbourne"
     files = {
         "pmv": source / PMV_SCRIPT,
-        "pit_config": source / PIT_CONFIG,
+        "pit_config": data / PIT_CONFIG,
         "featured": featured,
         "tyre_allocation": data / "tire_compounds_by_race.json",
         **{
@@ -107,11 +107,18 @@ def input_files(source: Path, data: Path, raw: Path, featured: Path) -> dict[str
 def effective_melbourne_traversal(source: Path, fallback_seconds: float) -> dict:
     """Record the production lookup and reject a missing or generic traversal."""
     from src.agents import position_projection
+    from src.f1_strat_manager.data_cache import get_data_root
 
     projection_source = Path(position_projection.__file__).resolve()
     if projection_source != source / "src/agents/position_projection.py":
         raise RuntimeError(f"Unexpected position projection source: {projection_source}")
-    config = source / PIT_CONFIG
+    config = get_data_root() / PIT_CONFIG
+    # Before #1492 the loader always read the checkout's own data directory.
+    legacy_config = source / "data" / PIT_CONFIG
+    if not hasattr(position_projection, "_read_traversal_table") and (
+        not legacy_config.is_file() or not config.samefile(legacy_config)
+    ):
+        raise RuntimeError("Legacy projection requires the checkout's own pit configuration")
     seconds = position_projection.traversal_seconds("Melbourne")
     if seconds is None or not math.isfinite(seconds) or seconds <= 0 or seconds == fallback_seconds:
         raise RuntimeError(
