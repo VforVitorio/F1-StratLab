@@ -113,6 +113,12 @@ def effective_melbourne_traversal(source: Path, fallback_seconds: float) -> dict
     if projection_source != source / "src/agents/position_projection.py":
         raise RuntimeError(f"Unexpected position projection source: {projection_source}")
     config = get_data_root() / PIT_CONFIG
+    # Before #1492 the loader always read the checkout's own data directory.
+    legacy_config = source / "data" / PIT_CONFIG
+    if not hasattr(position_projection, "_read_traversal_table") and (
+        not legacy_config.is_file() or not config.samefile(legacy_config)
+    ):
+        raise RuntimeError("Legacy projection requires the checkout's own pit configuration")
     seconds = position_projection.traversal_seconds("Melbourne")
     if seconds is None or not math.isfinite(seconds) or seconds <= 0 or seconds == fallback_seconds:
         raise RuntimeError(
