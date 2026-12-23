@@ -77,7 +77,7 @@ f1-sim Melbourne NOR McLaren --laps 18-22 --provider lmstudio --profile fast
 
 | Profile | Specialist work | Final recommendation |
 |---|---|---|
-| `rich` (online default) | Direct calculations and at most one explanation per active specialist | N31 synthesizes every eligible lap |
+| `rich` (online default) | Direct calculations and at most one explanation per active specialist | N31 synthesizes every eligible lap by default |
 | `fast` | Direct calculations, alerts and regulation passages without specialist LLM calls | N31 on events, otherwise current Monte Carlo scores and deterministic safety rules |
 | `--no-llm` | Offline pipeline without provider clients | Deterministic every eligible lap |
 
@@ -91,7 +91,25 @@ also asks N31 when a stop wins without a pit specialist plan, and checks
 in every four quiet laps. Set `F1_STRAT_FAST_INTERVAL` to a
 positive integer to adjust the interval. Each replay has its own history.
 
-Two optional settings affect online replay.
+### Optional rich replay cadence in Arcade
+
+Set `F1_STRAT_RICH_CADENCE=1` before starting Arcade to reuse a recent
+stay-out explanation on quiet laps. Each eligible lap still runs the
+specialists, evaluates strategies with 500 Monte Carlo draws and returns
+one recommendation. PITWALL shows the source lap of the explanation alongside
+the current scores. Conditional instructions such as “pit if a Safety Car
+appears next lap” remain on the lap that issued them. The replay does not
+repeat them as new instructions.
+
+With the default interval of four laps, a synthesis on lap 10 is due again
+on lap 14 at the latest. Set `F1_STRAT_RICH_INTERVAL` to `3`, `4` or `5` to
+adjust it. A new recommendation is requested sooner if the previous plan
+expires, an alert is present, or the race situation, tyre warning, active
+specialists or leading strategy changes. Leave the option unset for fresh
+reasoning on every eligible lap. CLI, backend, fast and offline replays
+ignore this option.
+
+### Online replay preparation and concurrency
 
 - `F1_STRAT_PARALLEL_AGENTS=1` permits concurrent pace, tyre, situation and
   radio work in fast mode and with the standard OpenAI endpoint in rich mode.

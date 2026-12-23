@@ -112,7 +112,7 @@ _situation_agent: RaceSituationAgent | None = None
 def _get_tire_agent() -> TireAgent:
     global _tire_agent
     if _tire_agent is None:
-        _tire_agent = TireAgent()
+        _tire_agent = TireAgent(preserve_rng=True)
     return _tire_agent
 
 
