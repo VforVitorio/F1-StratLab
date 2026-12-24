@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field
 
 from src.agents._shared_defaults import lm_studio_base_url, subagent_model
-from src.f1_strat_manager.provider import resolve_provider
+from src.f1_strat_manager.provider import resolve_launch_provider
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -59,7 +59,12 @@ def _build_explainer(model: str, base_url: str | None):
 
 
 def _explainer():
-    provider = resolve_provider()
+    provider = resolve_launch_provider()
+    if provider == "chatgpt":
+        from src.f1_strat_manager.plan_model import plan_model
+
+        return plan_model().with_structured_output(_Explanation)
+
     base_url = lm_studio_base_url() if provider == "lmstudio" else None
     with _CLIENT_LOCK:
         return _build_explainer(subagent_model(), base_url)

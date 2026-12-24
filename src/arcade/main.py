@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from dotenv import load_dotenv
 
 from src.arcade.config import SCREEN_HEIGHT, SCREEN_WIDTH, WINDOW_TITLE
-from src.f1_strat_manager.provider import ProviderError, resolve_provider
+from src.f1_strat_manager.provider import ProviderError, resolve_launch_provider
 
 if TYPE_CHECKING:
     import arcade
@@ -72,7 +72,7 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--provider",
-        metavar="{lmstudio,openai}",
+        metavar="{lmstudio,openai,chatgpt}",
         help="Choose the strategy provider for this run. Set F1_LLM_PROVIDER in .env to persist it.",
     )
     parser.add_argument(
@@ -113,11 +113,11 @@ def _viewer_config(args: argparse.Namespace) -> LaunchConfig:
     cfg.no_llm = args.no_llm
     if cfg.strategy_mode and not MenuView._validate(cfg):
         try:
-            cfg.provider = resolve_provider(cfg.provider, no_llm=cfg.no_llm)
+            cfg.provider = resolve_launch_provider(cfg.provider, no_llm=cfg.no_llm)
         except ProviderError as exc:
             if cfg.provider is not None or not sys.stdin or not sys.stdin.isatty():
                 raise SystemExit(
-                    f"f1-arcade: {exc} Or pass --provider lmstudio, --provider openai, or --no-llm."
+                    f"f1-arcade: {exc} Or pass --provider lmstudio, --provider openai, --provider chatgpt, or --no-llm."
                 ) from exc
             cfg.provider = _prompt_provider()
     return cfg
@@ -128,7 +128,7 @@ def _prompt_provider() -> str:
     while True:
         try:
             choice = input(
-                "Enter lmstudio or openai (API usage charges), or press Enter to cancel: "
+                "Enter lmstudio, chatgpt (plan) or openai (paid API), or press Enter to cancel: "
             )
         except (EOFError, KeyboardInterrupt) as exc:
             raise SystemExit("f1-arcade: Strategy launch cancelled.") from exc
@@ -136,9 +136,9 @@ def _prompt_provider() -> str:
         if not choice:
             raise SystemExit("f1-arcade: Strategy launch cancelled.")
         try:
-            resolve_provider(choice)
+            resolve_launch_provider(choice)
         except ProviderError:
-            print("Enter lmstudio or openai.")
+            print("Enter lmstudio, chatgpt or openai.")
         else:
             return choice
 

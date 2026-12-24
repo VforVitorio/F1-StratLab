@@ -61,12 +61,12 @@ def _install_fake_simulation():
 _real_worker_main = worker._worker_main
 
 
-def _simulation_child(connection, provider):
+def _simulation_child(connection, provider, plan_selection):
     _install_fake_simulation()
-    _real_worker_main(connection, provider)
+    _real_worker_main(connection, provider, plan_selection)
 
 
-def _protocol_child(connection, provider):
+def _protocol_child(connection, provider, plan_selection):
     mode = os.environ["STRATLAB_WORKER_TEST_MODE"]
     trace = Path(os.environ["STRATLAB_WORKER_TEST_TRACE"])
     with connection:
@@ -235,6 +235,51 @@ def test_reuses_pid_and_reaps_each_provider_before_spawning(monkeypatch, one_sho
     assert not fallback.exists()
 
 
+def test_chatgpt_worker_restarts_for_each_changed_selection(monkeypatch, one_shot):
+    monkeypatch.setattr(worker, "_worker_main", _simulation_child)
+    monkeypatch.setenv("F1_CHATGPT_CONNECTION_ID", "a" * 64)
+    monkeypatch.setenv("F1_CHATGPT_MODEL", "synthetic-model")
+    cmd, fallback = one_shot
+
+    with worker.PersistentSimulationWorker() as session:
+        first = _run(session, cmd, provider="chatgpt")
+        same = _run(session, cmd, provider="chatgpt")
+        assert first.process_status == same.process_status == 0
+        assert first.worker_pid == same.worker_pid
+
+        for key, value in (
+            ("F1_CHATGPT_MODEL", "another-synthetic-model"),
+            ("F1_CHATGPT_CONNECTION_ID", "b" * 64),
+        ):
+            previous_pid = same.worker_pid
+            monkeypatch.setenv(key, value)
+            same = _run(session, cmd, provider="chatgpt")
+            assert same.process_status == 0
+            assert same.worker_pid != previous_pid
+            _assert_exited(previous_pid)
+
+    _assert_exited(same.worker_pid)
+    assert not fallback.exists()
+
+
+def test_chatgpt_worker_startup_failure_has_no_fallback(monkeypatch, one_shot):
+    monkeypatch.setenv("F1_CHATGPT_CONNECTION_ID", "a" * 64)
+    monkeypatch.setenv("F1_CHATGPT_MODEL", "synthetic-model")
+    cmd, fallback = one_shot
+
+    def fail_start(_process):
+        raise OSError("synthetic worker startup failure")
+
+    monkeypatch.setattr(worker, "_start_process", fail_start)
+    with worker.PersistentSimulationWorker() as session:
+        result = _run(session, cmd, provider="chatgpt")
+
+    assert result.process_status == 1
+    assert result.provider == "chatgpt"
+    assert not result.used_fallback
+    assert not fallback.exists()
+
+
 def test_ready_timeout_runs_one_fallback_and_reaps_child(protocol, monkeypatch, one_shot):
     trace = protocol("no-ready")
     monkeypatch.setattr(worker, "_READY_TIMEOUT", 4)
@@ -346,7 +391,7 @@ def test_fallback_child_inherits_offline_provider_and_socket_guards(monkeypatch,
 
     session = worker.PersistentSimulationWorker()
 
-    def fail_worker_start(_provider):
+    def fail_worker_start(_provider, _plan_selection):
         raise worker._WorkerError("force the one-shot fallback")
 
     monkeypatch.setattr(session, "_ensure_worker", fail_worker_start)

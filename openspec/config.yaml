@@ -5,24 +5,24 @@ context: |
   All artifacts must be written in en.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
-
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+rules:
+  proposal:
+    - Identify independent investigation work for Sol and record the coordinator's decision on scope. Check current delegation permissions before launch.
+  design:
+    - Assign distinct technical investigations to Sol. Identify high-risk decisions requiring authorized independent Astra review and preserve the review boundary.
+  specs:
+    - Assign independent contract checks to Sol when the scope warrants them. Include acceptance scenarios that the coordinator can verify.
+  tasks:
+    - Start with a read-first handoff. Every phase SHALL have named Sol delegation, coordinator integration, executed verification, an independent Astra review, and a Sol correction loop. Advancement requires explicit Astra APPROVED for that phase. A rejection repeats correction, verification and independent review until approved or the blocker is reported. The coordinator cannot self-approve.
+    - Name the worker role, model tier, owned files, expected evidence and independent review for each substantial task. Keep trivial operations with the coordinator.
+operations:
+  apply:
+    guidance:
+      - On every start, resume, context compaction or model switch, reread the handoff and current phase. Check active workers and both working trees before assigning work.
+      - Luna xhigh coordinates. Announce and delegate substantial implementation to Sol before starting it. Parallelize disjoint work. Reserve Astra for authorized independent reviews. Follow the active routing and spending policy.
+      - For every phase, request GPT-6.3 Astra high to independently review actual changes and executed evidence. Verify the actual model ID in session metadata before accepting its verdict. Require explicit APPROVED or REJECTED, with file and line evidence, failures attempted and unresolved risks. The same Astra review does not implement fixes.
+      - If Astra rejects, assign corrections to Sol, integrate and retest, then request Astra again. Repeat until Astra approves or report a concrete blocker. No phase may be skipped, self-approved, or marked complete on tests alone.
+      - Record worker IDs, assignments, evidence and review decisions in the local execution log without secrets. If delegation or Astra review is unavailable, report the gap instead of silently taking over.
+  archive:
+    guidance:
+      - Recheck explicit Astra approval and Sol correction-loop evidence for every phase. Report incomplete work and keep private execution records out of the archive.

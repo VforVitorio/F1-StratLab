@@ -147,7 +147,7 @@ from src.f1_strat_manager.rcm_events import (  # noqa: E402
     classify_rcm_event as _classify_rcm_event,
 )
 
-from src.f1_strat_manager.provider import resolve_provider
+from src.f1_strat_manager.provider import resolve_launch_provider
 from src.agents._shared_defaults import LLM_MAX_RETRIES, lm_studio_base_url, subagent_model
 
 
@@ -802,14 +802,19 @@ _structured_llm_provider = None
 
 
 def _get_radio_llm():
-    """Return the cached structured-output LLM, creating it on first call.
+    """Bind radio synthesis to the active plan or a cached legacy provider.
 
     Uses LM Studio at localhost:1234 with parallel_tool_calls disabled to avoid
     Jinja NullValue errors. Returns a Runnable that produces RadioSynthesis objects.
     Raises ImportError when langchain_openai is not installed.
     """
     global _structured_llm, _structured_llm_provider
-    provider = resolve_provider()
+    provider = resolve_launch_provider()
+    if provider == "chatgpt":
+        from src.f1_strat_manager.plan_model import plan_model
+
+        return plan_model().with_structured_output(RadioSynthesis)
+
     if _structured_llm is None or _structured_llm_provider != provider:
         if not _LC_OK:
             raise ImportError(

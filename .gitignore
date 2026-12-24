@@ -187,3 +187,6 @@ data/eval/prompt_ab/**
 src/pitwall/ui/node_modules/
 src/pitwall/ui/dist/
 src/pitwall/ui/*.tsbuildinfo
+
+.pytest-phase8-packaging-*/
+data/rag/.issue227-staging/

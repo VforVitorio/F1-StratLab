@@ -13,8 +13,9 @@ from typing import TextIO
 
 from dotenv import load_dotenv
 
+from src.f1_strat_manager.plan_selection import PlanSelection, plan_scope, require_plan_selection
 from src.f1_strat_manager.profiles import Profile, replay_profile
-from src.f1_strat_manager.provider import resolve_provider
+from src.f1_strat_manager.provider import resolve_launch_provider
 
 _PROVIDER = "F1_LLM_PROVIDER"
 _DOTENV_PATH = Path(__file__).resolve().parents[2] / ".env"
@@ -75,6 +76,7 @@ def setup_run(
     no_llm: bool,
     provider: str | None = None,
     profile: str | None = None,
+    plan_selection: PlanSelection | None = None,
     dotenv_path: Path = _DOTENV_PATH,
 ) -> Iterator[RunMode]:
     """Resolve the mode before importing agents and keep it active for the whole run.
@@ -104,8 +106,10 @@ def setup_run(
 
         cleanup.callback(_restore_env, _PROVIDER, os.environ.get(_PROVIDER))
         load_dotenv(dotenv_path, override=False)
-        selected = resolve_provider(provider)
+        selected = resolve_launch_provider(provider)
         assert selected is not None  # Rich runs require a provider.
+        if selected == "chatgpt":
+            cleanup.enter_context(plan_scope(plan_selection or require_plan_selection()))
         os.environ[_PROVIDER] = selected
         yield RunMode(provider=selected, requested_profile=profile)
 
@@ -135,7 +139,10 @@ def prewarm_agents(mode: RunMode) -> bool:
         with quiet_startup():
             from src.strategy.startup import prewarm_models
 
-            if mode.provider and os.getenv("F1_STRAT_COMPUTE_WARMUP") == "1":
+            if (
+                mode.provider in ("openai", "lmstudio")
+                and os.getenv("F1_STRAT_COMPUTE_WARMUP") == "1"
+            ):
                 prewarm_models(mode.profile, warm_nlp=True, compute=True)
             else:
                 prewarm_models(mode.profile, warm_nlp=True)

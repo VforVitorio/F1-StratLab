@@ -53,7 +53,8 @@ from src.arcade.config import (
     get_gp_names,
 )
 from src.arcade.prepare import PrepareProgress, RaceDataUnavailable, prepare_race
-from src.f1_strat_manager.provider import ProviderError, resolve_provider
+from src.f1_strat_manager.plan_selection import PlanSelection, require_plan_selection
+from src.f1_strat_manager.provider import ProviderError, resolve_launch_provider
 
 logger = logging.getLogger(__name__)
 
@@ -371,10 +372,22 @@ def _step_year(cfg: LaunchConfig, delta: int) -> None:
 
 def _provider_value(cfg: LaunchConfig) -> str:
     try:
-        provider = resolve_provider(cfg.provider)
+        provider = resolve_launch_provider(cfg.provider)
     except ProviderError:
         return "Choose with LEFT/RIGHT"
+    if provider == "chatgpt":
+        return "ChatGPT (plan)"
     return "OpenAI (paid API)" if provider == "openai" else "LM Studio"
+
+
+def _step_provider(cfg: LaunchConfig, delta: int) -> None:
+    choices = ("lmstudio", "openai", "chatgpt")
+    try:
+        index = choices.index(resolve_launch_provider(cfg.provider))
+    except ProviderError:
+        cfg.provider = "lmstudio" if delta < 0 else "openai"
+    else:
+        cfg.provider = choices[(index + delta) % len(choices)]
 
 
 def build_menu_fields(toggle_strategy: Callable[[], None]) -> list[_FormField]:
@@ -455,8 +468,8 @@ def build_menu_fields(toggle_strategy: Callable[[], None]) -> list[_FormField]:
             kind="provider",
             group="pipeline",
             get_value=_provider_value,
-            step_left=lambda c: setattr(c, "provider", "lmstudio"),
-            step_right=lambda c: setattr(c, "provider", "openai"),
+            step_left=lambda c: _step_provider(c, -1),
+            step_right=lambda c: _step_provider(c, 1),
             visible=lambda c: c.strategy_mode and not c.no_llm,
         ),
     ]
@@ -471,6 +484,7 @@ class MenuView(arcade.View):
         arcade.set_background_color(BG_COLOR)
         self._cfg = LaunchConfig(provider=provider)
         self._launch_provider: str | None = None
+        self._launch_plan: PlanSelection | None = None
         self._error: str = ""
         self._loading: bool = False
         # Written by the preparation worker, read by on_draw and on_update.
@@ -832,17 +846,23 @@ class MenuView(arcade.View):
             return
         if self._prep_thread is not None and self._prep_thread.is_alive():
             return
+        self._launch_plan = None
+        self._launch_provider = None
         if self._cfg.strategy_mode:
             try:
-                self._launch_provider = resolve_provider(
+                self._launch_provider = resolve_launch_provider(
                     self._cfg.provider, no_llm=self._cfg.no_llm
                 )
-            except ProviderError:
+                if self._launch_provider == "chatgpt":
+                    self._launch_plan = require_plan_selection()
+            except ProviderError as error:
                 self._focus_idx = next(i for i, f in enumerate(self._fields) if f.key == "provider")
-                self._error = "Choose LM Studio (LEFT) or OpenAI (RIGHT) to start strategy."
+                self._error = (
+                    str(error)
+                    if self._launch_provider == "chatgpt"
+                    else "Choose LM Studio, OpenAI or ChatGPT with LEFT/RIGHT."
+                )
                 return
-        else:
-            self._launch_provider = None
         self._error = ""
         self._loading = True
         with self._prep_lock:
@@ -977,5 +997,6 @@ class MenuView(arcade.View):
             team=self._cfg.team,
             no_llm=self._cfg.no_llm,
             provider=self._launch_provider,
+            plan_selection=self._launch_plan,
         )
         self.window.show_view(view)
