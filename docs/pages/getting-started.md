@@ -35,7 +35,7 @@ After install, seven console entry points are available:
 f1-strat       # interactive launcher (recommended starting point)
 f1-sim         # headless CLI simulation against a saved race
 f1-arcade      # pyglet 2D replay plus the two PITWALL windows
-f1-webapp      # post-race web app; requires a source checkout and Docker
+f1-webapp      # source checkout, native ChatGPT or Docker Compose
 f1-prefetch    # fill the arcade replay cache ahead of time
 f1-eval        # regenerate the evaluation reports (registry, calibration, RAG, hygiene, projection, ...)
 f1-pitwall     # attach the two PITWALL windows to an arcade already running
@@ -102,7 +102,18 @@ Telemetry queries and replay without strategy can still use other seasons when
 data is available. Custom `--raw-dir` and `--featured` paths must also identify
 the 2025 season.
 
-For an LLM run, choose `--provider lmstudio` or `--provider openai`. Set `F1_LLM_PROVIDER` in the checkout’s `.env` to reuse that choice. OpenAI also requires `OPENAI_API_KEY`.
+### Use a ChatGPT subscription
+
+On Windows, Linux or macOS, run `uv run --locked f1-chatgpt` from the checkout. Choose an authorized account or **Continue with ChatGPT**, then approve access in the browser. Choose a model from your account and type a supported reasoning level. Press Enter to use the model default. Answer **N** to share these settings with the orchestrator or **Y** to configure it separately.
+
+Setup sends no prompts. Check [ChatGPT usage limits](https://chatgpt.com/settings/usage) before running a race. Connected apps may use extra credits if you allow it.
+
+- For the interactive CLI, run `uv run --locked f1-strat` and select ChatGPT.
+- For one scripted lap, run `uv run --locked f1-sim Lusail NOR McLaren --laps 8-8 --profile fast --provider chatgpt`.
+- For a visual replay, follow the [Qatar walkthrough for PowerShell, Bash and Zsh](#/arcade-quick-start). Choose `rich` for the full agent workflow or `fast` for selective orchestrator calls.
+- For chat, see [native Telemetry setup](#/setup). It shares the saved selection with Arcade and the CLI on this computer.
+
+To change models, run setup again. To disconnect an account, run `uv run --locked f1-chatgpt --sign-out`.
 
 Both `f1-sim` and `f1-strat` support `--version`. Lap selections must be
 positive and ascending. The CLI rejects a range beyond the selected driver's
@@ -140,8 +151,8 @@ the same. A provider mode change starts a new worker after preflight.
 
 ### Which LLM providers are supported?
 
-OpenAI and LM Studio both require explicit selection. The `f1-strat` wizard also offers **No LLM**. See [provider configuration](#/setup).
+Choose `chatgpt` for your subscription, `lmstudio` for a local model or `openai` for API billing. The wizard also offers **No LLM**. See [provider configuration](#/setup).
 
 ### Do I need an API key?
 
-Only for the LLM synthesis layer. Run with `--no-llm` and the ML models plus Monte Carlo simulation still produce a recommendation with no key required. LM Studio needs no key; OpenAI needs `OPENAI_API_KEY` in `.env`.
+Only the paid OpenAI API provider requires `OPENAI_API_KEY`. ChatGPT uses browser authorization. LM Studio runs locally. With `--no-llm`, the ML models and Monte Carlo simulation still produce recommendations.

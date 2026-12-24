@@ -16,9 +16,57 @@ One command launches everything. The arcade process owns the simulation loop and
 
 - Python `>=3.11.5,<3.13`. The project pins dependencies with `uv`.
 - Dependencies: run `uv sync` from the repo root. The lockfile pulls `arcade`, `pywebview`, `fastf1`, `langchain-openai`, the model stack (`xgboost`, `lightgbm`, `torch`), and the NLP stack (`transformers`, `sentence-transformers`, `setfit`). No manual install steps required beyond `uv sync`.
-- For strategy with an LLM, select `--provider lmstudio` or `--provider openai`. Set `F1_LLM_PROVIDER` in `.env` to remember the choice. OpenAI requires `OPENAI_API_KEY`. Use `--no-llm` for deterministic strategy.
+- Select `chatgpt` for your ChatGPT plan, `lmstudio` for local inference or `openai` for the paid API. Only the API provider requires `OPENAI_API_KEY`. Use `--no-llm` for deterministic strategy.
 - Race data cache: the replay reads `data/raw/{year}/{Location}/laps.parquet` and optionally `weather.parquet`. The parquet files are produced by FastF1 on first run. Expect a 20-40 second delay on the first launch of a round.
 - Vector store (optional): the N30 RAG agent reads a local Qdrant index under `data/rag/`. If missing, the orchestrator degrades gracefully, regulation lookups return an empty context. Run `python scripts/build_rag_index.py` once to build it.
+
+## Try Qatar 2025 with your ChatGPT plan
+
+From a prepared checkout on Windows, Linux or macOS, run this once per operating system user. If you already saved your settings in Telemetry, skip to the launch commands.
+
+```sh
+uv run --locked f1-chatgpt
+```
+
+1. Choose an **authorized** account by number. For a new connection, choose **Continue with ChatGPT**, approve access in the browser and return to the terminal.
+2. Select the model for chat and specialists by name in the numbered list. The order can change. If available, choose `gpt-6-luna` and type `low`.
+3. At **Choose different settings for the orchestrator?**, answer **Y** to choose a model and reasoning level for N31 separately. For example, choose `gpt-6-luna` again and type `high`. Answer **N** to reuse the specialist settings and conserve quota.
+4. Check the saved choices and [ChatGPT usage limits](https://chatgpt.com/settings/usage). Setup sends no prompts. Model requests use your plan and can consume extra credits if you allow them. There is no automatic switch to paid API billing.
+
+### Choose the inference profile
+
+| Profile | Specialist explanations | Final recommendation |
+|---|---|---|
+| `rich` | Active specialists use the selected model where applicable. Pace stays local. | N31 uses the orchestrator model on each eligible lap with cadence reuse off. |
+| `fast` | Specialists run locally. | Only N31 calls the model, on events or at the configured interval. Other laps use deterministic synthesis. |
+| `--no-llm` | Local only. | Deterministic, without a model request. |
+
+All three keep the local predictions and the default 500 Monte Carlo simulations. A reasoning level such as `high` controls the selected model's work per request. It does not change the simulation count.
+
+The following commands open the full `rich` profile. Replace `rich` with `fast` for fewer model calls.
+
+### Windows PowerShell
+
+```powershell
+$env:F1_STRAT_PROFILE = "rich"
+$env:F1_STRAT_RICH_CADENCE = "0"
+uv run --locked f1-arcade --provider chatgpt
+```
+
+### Linux and macOS (Bash or Zsh)
+
+```sh
+F1_STRAT_PROFILE=rich F1_STRAT_RICH_CADENCE=0 uv run --locked f1-arcade --provider chatgpt
+```
+
+### Choose the race
+
+1. Move between rows with **Up** and **Down**. Change values with **Left** and **Right**.
+2. Turn **Strategy** on. This sets the season to 2025. Choose **Round 23, Lusail** and keep **NOR** and **McLaren**.
+3. Set **Provider** to **ChatGPT (plan)**. Check the label before pressing **Enter**.
+4. Watch the strategy panel for a recommendation. In `fast`, a quiet lap can use local calculations without sending a prompt. **Space** pauses or resumes the replay and **Esc** exits.
+
+If setup is missing, rerun `f1-chatgpt` and start the replay again. The plan never switches to API billing automatically. The `--viewer` shortcut below skips the menu.
 
 ## One-command launch
 

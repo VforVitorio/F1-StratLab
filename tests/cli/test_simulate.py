@@ -17,6 +17,7 @@ from rich.live import Live
 
 from scripts.cli import laps, race_data, radio, render, simulate
 from scripts.cli.race_data import RaceData
+from src.f1_strat_manager.plan_selection import PlanSelection, require_plan_selection
 
 
 @pytest.fixture(autouse=True)
@@ -123,6 +124,46 @@ def _install_fake_inference(monkeypatch, calls, renderable, *, tire_outputs=None
         "src.strategy.inference.engine",
         SimpleNamespace(run_lap=run_lap),
     )
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_chatgpt_simulation_scopes_selection_and_stops_on_inference_error(monkeypatch, fail):
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
+    monkeypatch.setenv("F1_CHATGPT_CONNECTION_ID", "b" * 64)
+    monkeypatch.setenv("F1_CHATGPT_MODEL", "ambient-model")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(race_data, "load_race_data", lambda **_: _race(1))
+
+    selected = PlanSelection("a" * 64, "synthetic-model")
+    observed = []
+
+    def inspect_inference():
+        observed.append((os.environ["F1_LLM_PROVIDER"], require_plan_selection()))
+        assert "OPENAI_API_KEY" not in os.environ
+        if fail:
+            raise RuntimeError("synthetic transport detail")
+
+    _install_fake_inference(monkeypatch, [], inspect_inference)
+    args = _args()
+    args.provider = "chatgpt"
+    args.no_llm = False
+    args.no_real_radios = True
+    args.profile = "fast"
+    args.plan_selection = selected
+    stream = StringIO()
+    console = Console(file=stream, width=160, force_terminal=False)
+
+    result = simulate.run_simulation_result(args, request_id="plan", t0_ns=1, console=console)
+
+    assert observed == [("chatgpt", selected)] * (1 if fail else 2)
+    assert result.process_status == int(fail)
+    assert result.worker_healthy is not fail
+    assert result.lap_status_counts["ERROR" if fail else "OK"] == (1 if fail else 2)
+    assert "chatgpt" in stream.getvalue()
+    assert "synthetic transport detail" not in stream.getvalue()
+    assert os.environ["F1_LLM_PROVIDER"] == "lmstudio"
+    assert require_plan_selection() == PlanSelection("b" * 64, "ambient-model")
 
 
 def test_two_runs_get_fresh_replay_memory_tracker_and_summary(monkeypatch):

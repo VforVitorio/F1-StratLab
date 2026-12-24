@@ -125,7 +125,35 @@ Use [`f1-strat --doctor`](INSTALL.md#check-the-installation) to check local prer
 
 **Arcade**: build the PITWALL UI bundle from a source checkout before installing `f1-arcade`; the bundle is not committed. Follow the Arcade steps in [INSTALL.md](INSTALL.md), then run `f1-arcade`.
 
-**Web app**: clone **with the telemetry submodule**, add an env file, then bring the stack up with Docker (FastAPI + the React SPA):
+### Use your ChatGPT plan
+
+Connect an eligible account without an API key. After [installing the project and building PITWALL](INSTALL.md), run `uv run --locked f1-chatgpt` from the checkout. Select your account or **Continue with ChatGPT**. Pick a model and reasoning level for chat and specialists. Answer **Y** to choose separate settings for the orchestrator, or **N** to reuse both.
+
+For example, use GPT-6 Luna `low` for specialists and Luna `high` for the orchestrator if your account lists them. Check [usage limits](https://chatgpt.com/settings/usage) before starting a race. Connected apps can use extra credits if you allow them.
+
+**Full Arcade simulation** uses `rich` for specialist explanations and the final recommendation. To reduce usage, replace `rich` with `fast`. Then only the orchestrator calls the model on events or at intervals. Both profiles keep the default 500 Monte Carlo simulations.
+
+#### Windows PowerShell
+
+```powershell
+$env:F1_STRAT_PROFILE = "rich"
+$env:F1_STRAT_RICH_CADENCE = "0"
+uv run --locked f1-arcade --provider chatgpt
+```
+
+#### Linux and macOS (Bash or Zsh)
+
+```sh
+F1_STRAT_PROFILE=rich F1_STRAT_RICH_CADENCE=0 uv run --locked f1-arcade --provider chatgpt
+```
+
+In the Arcade menu, enable **Strategy**, choose **2025 → Round 23 · Lusail (Qatar)**, verify **ChatGPT (plan)** and press **Enter**. Leave out `--viewer` to see the menu.
+
+See [profiles and a short trial](INSTALL.md#chatgpt-plan-on-this-computer) and [native Telemetry Chat](INSTALL.md#native-web-app-for-the-chatgpt-plan). Run `uv run --locked f1-strat` for the interactive CLI.
+
+### Web app with Docker
+
+For LM Studio, OpenAI API or browsing without inference, use a checkout with the Telemetry submodule.
 
 ```bash
 git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git && cd F1-StratLab
@@ -133,7 +161,7 @@ cp .env.example .env          # choose F1_LLM_PROVIDER for chat
 docker compose up
 ```
 
-Requires Python `>=3.11.5,<3.13` and an explicit provider for LLM runs (`F1_LLM_PROVIDER=lmstudio` or `F1_LLM_PROVIDER=openai` with `OPENAI_API_KEY`). Full options (pip fallback, local web-app dev server, data bootstrap) in [`INSTALL.md`](INSTALL.md).
+Requires Python `>=3.11.5,<3.13`. Choose `chatgpt`, `lmstudio` or `openai` explicitly for LLM runs. Only `openai` requires `OPENAI_API_KEY`. See [installation and data setup](INSTALL.md).
 
 ## Project layout
 

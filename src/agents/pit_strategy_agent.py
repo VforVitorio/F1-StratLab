@@ -41,7 +41,7 @@ from src.strategy.inference.guard_rails import (
     apply_guard_rails,
 )
 
-from src.f1_strat_manager.provider import resolve_provider
+from src.f1_strat_manager.provider import resolve_launch_provider
 from src.agents._shared_defaults import (
     DEFAULT_TOTAL_LAPS,
     LLM_MAX_RETRIES,
@@ -1391,7 +1391,7 @@ class PitStrategyAgent:
         disable_streaming avoids partial-chunk issues with local models.
 
         Args:
-            provider: 'lmstudio' or 'openai', otherwise read F1_LLM_PROVIDER.
+            provider: 'lmstudio', 'openai', or 'chatgpt'. Defaults to F1_LLM_PROVIDER.
             model_name: Model identifier for ChatOpenAI. Defaults to
                 ``subagent_model()``, which reads ``F1_LLM_MODEL_AGENTS``.
             base_url: Optional base URL for LM Studio. Defaults to ``LM_STUDIO_HOST``.
@@ -1409,7 +1409,16 @@ class PitStrategyAgent:
         # The deterministic engine injects a tool runner with no provider.
         if self._react_agent is not None and self._react_provider is None:
             return self._react_agent
-        provider = resolve_provider(provider)
+        provider = resolve_launch_provider(provider)
+        if provider == "chatgpt":
+            from langchain.agents import create_agent
+
+            from src.f1_strat_manager.plan_model import plan_model
+
+            return create_agent(
+                model=plan_model(), tools=self._tools, system_prompt=_PIT_STRATEGY_SYSTEM_PROMPT
+            )
+
         if self._react_agent is not None and self._react_provider == provider:
             return self._react_agent
 

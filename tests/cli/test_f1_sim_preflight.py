@@ -5,7 +5,7 @@ import os
 import shutil
 import socket
 import sys
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -15,7 +15,7 @@ from test_menu_input_hardening import strategy_input_paths as strategy_input_pat
 from scripts import f1_sim
 from scripts.cli import pickers
 from scripts.f1_sim import parse_and_validate
-from src.f1_strat_manager import data_cache
+from src.f1_strat_manager import chatgpt_credentials, data_cache
 
 
 def _unexpected_io(*args, **kwargs):
@@ -110,7 +110,85 @@ def test_invalid_explicit_provider_is_rejected_before_cache_setup(monkeypatch, c
 
     assert exc.value.code == 2
     error = capsys.readouterr().err
-    assert "--provider must be openai or lmstudio" in error
+    assert "--provider must be openai, lmstudio or chatgpt" in error
+
+
+@pytest.mark.parametrize(
+    ("connection_id", "model", "diagnostic"),
+    [
+        (None, None, "Run f1-chatgpt to select an account and model"),
+        ("a" * 64, None, "both F1_CHATGPT_CONNECTION_ID and F1_CHATGPT_MODEL"),
+        ("bad-id", "synthetic-model", "F1_CHATGPT_CONNECTION_ID"),
+        ("a" * 64, "invalid/model", "F1_CHATGPT_MODEL"),
+    ],
+)
+def test_chatgpt_rejects_bad_selection_before_cache_setup(
+    monkeypatch, tmp_path, capsys, connection_id, model, diagnostic
+):
+    monkeypatch.setattr(f1_sim, "_REPO_ROOT", tmp_path)
+    monkeypatch.setattr(f1_sim, "_prepare_strategy_cache", _unexpected_io)
+    monkeypatch.setattr(
+        chatgpt_credentials, "CredentialStore", lambda: SimpleNamespace(selection=lambda: None)
+    )
+    for key, value in (("F1_CHATGPT_CONNECTION_ID", connection_id), ("F1_CHATGPT_MODEL", model)):
+        monkeypatch.delenv(key, raising=False)
+        if value is not None:
+            monkeypatch.setenv(key, value)
+    monkeypatch.setenv("F1_LLM_PROVIDER", "openai")
+
+    with pytest.raises(SystemExit) as exc:
+        parse_and_validate(["Melbourne", "NOR", "McLaren", "--provider", "chatgpt"])
+
+    assert exc.value.code == 2
+    assert diagnostic in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("profile", [None, "fast", "rich"])
+def test_chatgpt_entrypoint_uses_maintained_engine_without_key(
+    monkeypatch, tmp_path, local_args, profile
+):
+    monkeypatch.setattr(f1_sim, "_REPO_ROOT", tmp_path)
+    monkeypatch.setenv("F1_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("F1_CHATGPT_CONNECTION_ID", "a" * 64)
+    monkeypatch.setenv("F1_CHATGPT_MODEL", "synthetic-model")
+    monkeypatch.delenv("F1_STRAT_PROFILE", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    flags = [arg for arg in local_args if arg != "--no-llm"]
+    argv = ["f1-sim", *flags, "--provider", "chatgpt"]
+    if profile is not None:
+        argv.extend(["--profile", profile])
+    monkeypatch.setattr(sys, "argv", argv)
+    guarded_import = builtins.__import__
+    observed = []
+    maintained = ModuleType("scripts.cli.simulate")
+    maintained.run_cli = lambda args: observed.append(args) or 0
+
+    def import_engine(name, *args, **kwargs):
+        if name == maintained.__name__:
+            return maintained
+        return guarded_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_engine)
+
+    f1_sim.main()
+
+    [args] = observed
+    assert (args.provider, args.profile, args.no_llm) == ("chatgpt", profile or "fast", False)
+    assert (args.plan_selection.connection_id, args.plan_selection.model) == (
+        "a" * 64,
+        "synthetic-model",
+    )
+    assert "OPENAI_API_KEY" not in os.environ
+
+
+def test_no_llm_overrides_chatgpt_without_requiring_selection(monkeypatch, tmp_path, local_args):
+    monkeypatch.setattr(f1_sim, "_REPO_ROOT", tmp_path)
+    monkeypatch.delenv("F1_CHATGPT_CONNECTION_ID", raising=False)
+    monkeypatch.delenv("F1_CHATGPT_MODEL", raising=False)
+
+    args = parse_and_validate([*local_args, "--provider", "chatgpt"])
+
+    assert args.no_llm and args.provider is None and args.plan_selection is None
 
 
 def test_no_llm_keeps_provider_unset_during_pmv_import(monkeypatch, tmp_path, local_args):
