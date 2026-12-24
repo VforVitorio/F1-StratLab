@@ -165,8 +165,8 @@ Create a `.env` file at the repo root:
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `FRONTEND_URL` | no | `http://localhost:8501` | Frontend URL, read by the backend for CORS |
-| `F1_LLM_PROVIDER` | for LLM runs | unset | Choose `openai` or `lmstudio`. |
-| `OPENAI_API_KEY` | if provider=openai |, | OpenAI API key |
+| `F1_LLM_PROVIDER` | for LLM runs | unset | Choose `chatgpt` for native plan usage, `openai` for the API or `lmstudio` for local models. |
+| `OPENAI_API_KEY` | only for `openai` | unset | Paid API key. ChatGPT plan users sign in through the browser. |
 | `F1_STRAT_DATA_ROOT` | no | repo `data/` | Override the data directory. Any writable directory name is supported. |
 | `F1_API_KEY` | no | unset | Shared secret for the `X-API-Key` header. Unset = unauthenticated (safe only on a loopback bind, see `F1_HOST` below) |
 | `F1_HOST` | no | `127.0.0.1` | Host expected by the startup auth guard and used by the backend Dockerfile. It must match any Uvicorn `--host` override |
@@ -212,6 +212,23 @@ through nginx on `:8501` (see Docker below), launched with `f1-webapp`.
 ### 6. LM Studio (for LLM agents)
 
 Set `F1_LLM_PROVIDER=lmstudio` and serve a model at `http://localhost:1234/v1`. For OpenAI, set `F1_LLM_PROVIDER=openai` and supply `OPENAI_API_KEY`.
+
+## Native Telemetry with a ChatGPT plan
+
+The same commands work in Windows PowerShell, Linux Bash and macOS Zsh. Use the paired Telemetry submodule and a current Node.js installation. From the parent repository root, prepare the backend and build the web interface once.
+
+```sh
+uv sync --project src/telemetry --locked
+npm --prefix src/telemetry/webapp ci
+npm --prefix src/telemetry/webapp run build
+uv run --locked f1-webapp --provider chatgpt
+```
+
+Open [local Chat](http://127.0.0.1:5188/chat). Choose **ChatGPT plan** and select an existing account or **Continue with ChatGPT**. Review the permission in the system browser. Select **Load models**, choose the settings for **Chat and specialists** and **Orchestrator**, then **Save and start new chat**. Switching accounts clears this window's conversations and reports.
+
+The CLI and Arcade can reuse the saved selection for the same operating system user. The CLI and Arcade environment overrides `F1_CHATGPT_CONNECTION_ID` and `F1_CHATGPT_MODEL` take precedence when set together. Keep OAuth tokens out of `.env`. If another window changes the settings, reopen the selector before sending. Stop the local server with Ctrl+C.
+
+Check [ChatGPT usage](https://chatgpt.com/settings/usage) to control extra credits. A plan limit stops the affected request without switching to the paid API. For more details see [the CLI setup](#/getting-started) or [the Arcade walkthrough](#/arcade-quick-start).
 
 ## Docker deployment
 

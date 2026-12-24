@@ -80,7 +80,7 @@ An exhausted bucket returns `429` with a `Retry-After` hint. Set `F1_RATE_LIMIT_
 | POST | `/api/v1/chat/tool-message` | Tool-aware chat -- JSON response |
 | POST | `/api/v1/chat/tool-message-stream` | Tool-aware chat -- Server-Sent Events stream |
 
-Chat proxies the configured LLM provider (LM Studio local or OpenAI cloud, switchable via `F1_LLM_PROVIDER`). Tool-aware endpoints route through the **MCP-driven `chat_engine`** (see below); raw `/message` and `/stream` skip the tool layer and return whatever the model writes.
+Chat uses LM Studio, the paid OpenAI API or a connected ChatGPT plan. Plan access requires the [native loopback launcher](#/setup) on port 5188. The web client sends the selected account and role settings with each turn and report. A stale selection returns HTTP 409 before inference. Tool-aware endpoints route through the **MCP-driven `chat_engine`** (see below); raw `/message` and `/stream` skip the tool layer and return whatever the model writes.
 
 ### MCP-Driven Tool Routing
 

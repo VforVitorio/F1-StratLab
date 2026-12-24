@@ -246,8 +246,11 @@ def _build_parser(prog: str) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--provider",
-        metavar="{lmstudio,openai}",
-        help="LLM provider for this run. Overrides F1_LLM_PROVIDER.",
+        metavar="{lmstudio,openai,chatgpt}",
+        help=(
+            "LLM provider for this run. Overrides F1_LLM_PROVIDER. "
+            "ChatGPT uses a saved selection or F1_CHATGPT_CONNECTION_ID and F1_CHATGPT_MODEL."
+        ),
     )
     parser.add_argument(
         "--interval",
@@ -328,16 +331,26 @@ def parse_and_validate(
     lap_range = _parse_laps(args.laps, parser)
     from scripts.cli.pickers import resolve_launch_provider
     from scripts.cli.setup_run import load_cli_env
-    from src.f1_strat_manager.provider import ProviderError, resolve_provider
+    from src.f1_strat_manager.plan_selection import require_plan_selection
+    from src.f1_strat_manager.provider import ProviderError
+    from src.f1_strat_manager.provider import resolve_launch_provider as resolve_provider
 
     if args.provider is not None:
         try:
-            args.provider = resolve_provider(args.provider, no_llm=args.no_llm)
+            resolve_provider(args.provider, no_llm=args.no_llm)
         except ProviderError:
-            parser.error("--provider must be openai or lmstudio. Use --no-llm to skip inference.")
+            parser.error(
+                "--provider must be openai, lmstudio or chatgpt. Use --no-llm to skip inference."
+            )
 
     dotenv_path = _REPO_ROOT / ".env"
     load_cli_env(dotenv_path, no_llm=args.no_llm)
+    args.plan_selection = None
+    if not args.no_llm and (args.provider or os.getenv("F1_LLM_PROVIDER")) == "chatgpt":
+        try:
+            args.plan_selection = require_plan_selection()
+        except ProviderError as error:
+            parser.error(str(error))
     raw_dir, featured = _resolve_data_paths(args)
     race_dir = _prepare_strategy_cache(args, raw_dir, featured, parser)
     args.gp_name = race_dir.name
@@ -381,17 +394,29 @@ def parse_and_validate(
     _verify_featured_season(featured, parser)
     try:
         args.provider = resolve_launch_provider(
-            args.provider, no_llm=args.no_llm, dotenv_path=dotenv_path, interactive=interactive
+            args.provider,
+            no_llm=args.no_llm,
+            dotenv_path=dotenv_path,
+            interactive=interactive,
+            allow_chatgpt=True,
         )
     except ProviderError as error:
-        parser.error(f"{error} Use --provider openai, --provider lmstudio or --no-llm.")
+        parser.error(f"{error} Use --provider with openai, lmstudio or chatgpt, or use --no-llm.")
     except (EOFError, KeyboardInterrupt):
         parser.exit(130, "\nInterrupted.\n")
+    if args.provider == "chatgpt" and args.plan_selection is None:
+        try:
+            args.plan_selection = require_plan_selection()
+        except ProviderError as error:
+            parser.error(str(error))
     args.no_llm = args.provider is None
     from src.f1_strat_manager.profiles import replay_profile
 
+    requested_profile = args.profile
+    if args.provider == "chatgpt" and requested_profile is None:
+        requested_profile = os.getenv("F1_STRAT_PROFILE", "fast")
     try:
-        args.profile = replay_profile(no_llm=args.no_llm, requested=args.profile)
+        args.profile = replay_profile(no_llm=args.no_llm, requested=requested_profile)
     except ValueError as error:
         parser.error(str(error))
     args.raw_dir = str(raw_dir)
@@ -402,10 +427,12 @@ def parse_and_validate(
 
 
 def main() -> None:
-    """Validate strategy CLI inputs before delegating to the PMV runner."""
+    """Validate strategy CLI inputs before selecting the simulation runner."""
     args = parse_and_validate(interactive=True)
-    if getattr(args, "profile", None) == "fast" or (
-        not args.no_llm and os.getenv("F1_STRAT_COMPUTE_WARMUP") == "1"
+    if (
+        args.provider == "chatgpt"
+        or args.profile == "fast"
+        or (not args.no_llm and os.getenv("F1_STRAT_COMPUTE_WARMUP") == "1")
     ):
         from scripts.cli.simulate import run_cli
 

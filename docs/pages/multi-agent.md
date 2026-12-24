@@ -410,7 +410,7 @@ One consequence worth knowing before debugging a call: **the effect does not sho
 
 N30 (rag) shares the sub-agent model. N25 (pace) is not in this table because it never calls an LLM. See the "No LLM step" note under [N25: Pace Agent](#/multi-agent#n25-pace-agent-paceagentpy) above.
 
-Select `F1_LLM_PROVIDER=openai` or `F1_LLM_PROVIDER=lmstudio` explicitly for LLM runs. See [setup](#/setup).
+The table lists API and LM Studio defaults. With `F1_LLM_PROVIDER=chatgpt`, run `f1-chatgpt` to select the model and reasoning effort for specialists and chat. N31 inherits both unless you select a separate model or effort. Model availability comes from your account. With `rich`, active specialists can explain results before N31 synthesizes the recommendation. With `fast`, only N31 calls the model on events or at intervals. The provider does not change the default 500 Monte Carlo draws. See [setup](#/setup).
 
 ## Data flow
 

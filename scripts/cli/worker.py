@@ -1,4 +1,4 @@
-"""Supervise a provider-bound simulation child over a private Pipe."""
+"""Supervise a simulation child bound to a provider and optional plan selection."""
 
 from __future__ import annotations
 
@@ -18,7 +18,8 @@ from types import FrameType
 from typing import TYPE_CHECKING, TypeGuard
 
 from scripts.cli.run_result import RunResult
-from src.f1_strat_manager.provider import resolve_provider
+from src.f1_strat_manager.plan_selection import PlanSelection, require_plan_selection
+from src.f1_strat_manager.provider import resolve_launch_provider
 
 if TYPE_CHECKING and sys.platform == "win32":
     from multiprocessing.connection import PipeConnection
@@ -39,11 +40,16 @@ class _WorkerError(RuntimeError):
 
 
 def _selected_provider(args: Namespace) -> str | None:
-    return resolve_provider(args.provider, no_llm=args.no_llm)
+    return resolve_launch_provider(args.provider, no_llm=args.no_llm)
 
 
 def _run_in_child(
-    pipe: _Pipe, provider: str | None, request_id: str, args: Namespace, t0_ns: int
+    pipe: _Pipe,
+    provider: str | None,
+    plan_selection: PlanSelection | None,
+    request_id: str,
+    args: Namespace,
+    t0_ns: int,
 ) -> bool:
     def progress(*_args: object, **_kwargs: object) -> None:
         pipe.send(("PROGRESS", request_id, None))
@@ -51,6 +57,10 @@ def _run_in_child(
     try:
         if _selected_provider(args) != provider:
             raise _WorkerError("RUN requested a different provider")
+        if provider == "chatgpt" and (
+            plan_selection is None or getattr(args, "plan_selection", None) != plan_selection
+        ):
+            raise _WorkerError("RUN requested a different ChatGPT selection")
 
         pipe.send(("ACCEPTED", request_id, None))
         from scripts.cli.simulate import run_simulation_result
@@ -70,7 +80,7 @@ def _run_in_child(
     return False
 
 
-def _worker_main(pipe: _Pipe, provider: str | None) -> None:
+def _worker_main(pipe: _Pipe, provider: str | None, plan_selection: PlanSelection | None) -> None:
     with pipe, suppress(EOFError, OSError, KeyboardInterrupt):
         pipe.send(("READY", None, None))
         while True:
@@ -80,7 +90,7 @@ def _worker_main(pipe: _Pipe, provider: str | None) -> None:
             if kind != "RUN":
                 raise _WorkerError("Expected RUN or STOP")
             args, t0_ns = payload
-            if not _run_in_child(pipe, provider, request_id, args, t0_ns):
+            if not _run_in_child(pipe, provider, plan_selection, request_id, args, t0_ns):
                 return
 
 
@@ -209,14 +219,33 @@ def _matches_run(result: object, requested: RunResult) -> TypeGuard[RunResult]:
     )
 
 
+def _failed_run(
+    provider: str | None, request_id: str, t0_ns: int, worker_pid: int | None = None
+) -> RunResult:
+    return RunResult(
+        request_id=request_id,
+        process_status=1,
+        provider=provider,
+        lap_status_counts=None,
+        prewarm_succeeded=None,
+        worker_healthy=False,
+        t0_ns=t0_ns,
+        t1_ns=None,
+        t2_ns=None,
+        worker_pid=worker_pid,
+        used_fallback=False,
+    )
+
+
 class PersistentSimulationWorker:
-    """Own one lazily started child for sequential runs with the selected provider."""
+    """Reuse one child for sequential runs with the same provider and plan selection."""
 
     def __init__(self) -> None:
         self._context = multiprocessing.get_context("spawn")
         self._process: BaseProcess | None = None
         self._pipe: _Pipe | None = None
         self._provider: str | None = None
+        self._plan_selection: PlanSelection | None = None
 
     def __enter__(self) -> PersistentSimulationWorker:
         return self
@@ -227,12 +256,15 @@ class PersistentSimulationWorker:
     def run(
         self, args: Namespace, fallback_cmd: list[str], *, request_id: str, t0_ns: int
     ) -> RunResult:
-        """Dispatch a validated selection and fall back only if startup fails.
+        """Dispatch a validated selection with a startup fallback for legacy providers.
 
         KeyboardInterrupt propagates to the launcher after the child has stopped.
         """
         provider = _selected_provider(args)
-        if not args.no_llm and args.provider is None:
+        if provider == "chatgpt":
+            selection = getattr(args, "plan_selection", None) or require_plan_selection()
+            args = Namespace(**(vars(args) | {"provider": provider, "plan_selection": selection}))
+        elif not args.no_llm and args.provider is None:
             args = Namespace(**(vars(args) | {"provider": provider}))
         try:
             return self._run_or_fallback(args, fallback_cmd, provider, request_id, t0_ns)
@@ -248,10 +280,14 @@ class PersistentSimulationWorker:
         request_id: str,
         t0_ns: int,
     ) -> RunResult:
+        selection = args.plan_selection if provider == "chatgpt" else None
         try:
-            self._ensure_worker(provider)
+            self._ensure_worker(provider, selection)
         except (EOFError, OSError, _WorkerError) as error:
             self.close()
+            if provider == "chatgpt":
+                _LOG.warning("ChatGPT simulation worker startup failed (%s).", error)
+                return _failed_run(provider, request_id, t0_ns)
             _LOG.warning(
                 "Simulation worker startup failed (%s). Running the one-shot command.", error
             )
@@ -263,15 +299,22 @@ class PersistentSimulationWorker:
         """Stop the worker and release its process and connection handles."""
         self._stop(cooperative=True)
 
-    def _ensure_worker(self, provider: str | None) -> None:
-        if self._process is not None and self._process.is_alive() and self._provider == provider:
+    def _ensure_worker(self, provider: str | None, plan_selection: PlanSelection | None) -> None:
+        if (
+            self._process is not None
+            and self._process.is_alive()
+            and self._provider == provider
+            and self._plan_selection == plan_selection
+        ):
             return
 
         self.close()
         deadline = time.monotonic() + _READY_TIMEOUT
         self._pipe, child_pipe = self._context.Pipe()
         with child_pipe:
-            process = self._context.Process(target=_worker_main, args=(child_pipe, provider))
+            process = self._context.Process(
+                target=_worker_main, args=(child_pipe, provider, plan_selection)
+            )
             self._process = process
             try:
                 _start_process(process)
@@ -281,23 +324,12 @@ class PersistentSimulationWorker:
         if _receive(self._pipe, process, deadline, "READY") != ("READY", None, None):
             raise _WorkerError("Simulation worker did not send READY")
         self._provider = provider
+        self._plan_selection = plan_selection
 
     def _dispatch(self, args: Namespace, request_id: str, t0_ns: int) -> RunResult:
         pipe, process = self._pipe, self._process
         assert pipe is not None and process is not None
-        requested = RunResult(
-            request_id=request_id,
-            process_status=1,
-            provider=self._provider,
-            lap_status_counts=None,
-            prewarm_succeeded=None,
-            worker_healthy=False,
-            t0_ns=t0_ns,
-            t1_ns=None,
-            t2_ns=None,
-            worker_pid=process.pid,
-            used_fallback=False,
-        )
+        requested = _failed_run(self._provider, request_id, t0_ns, worker_pid=process.pid)
         deadline = time.monotonic() + _PROGRESS_TIMEOUT
         sent = False
         try:
@@ -362,6 +394,7 @@ class PersistentSimulationWorker:
                 _reap(process)
             self._process = None
             self._provider = None
+            self._plan_selection = None
 
 
 def _reap(process: BaseProcess) -> None:

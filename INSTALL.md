@@ -1,8 +1,9 @@
 # Install Guide: F1 StratLab
 
 The CLI and Arcade can be installed as `uv` tools. The web app runs from a
-repository checkout with Docker Compose. The Arcade setup below builds the
-PITWALL UI before installing the tool.
+source checkout. It runs natively for the ChatGPT plan and uses Docker Compose
+for OpenAI API, LM Studio or browsing without inference. The Arcade setup below
+builds the PITWALL UI before installing the tool.
 
 ---
 
@@ -34,14 +35,14 @@ sessions. The first run downloads the full starter dataset.
 - Python **3.11.5 or later in the 3.11 series, or 3.12** (the project pins
   `>=3.11.5,<3.13` in `pyproject.toml`; CI tests both minor versions).
 - `OPENAI_API_KEY` in a `.env` at the repo root (or exported in the shell)
-  when using OpenAI. Choose a provider explicitly for LLM runs.
+  when using the OpenAI API. Choose a provider explicitly for LLM runs.
   See [LLM provider, per surface](#llm-provider-per-surface).
-- For the web app Docker flow: **Docker Desktop** (Windows/Mac) or
-  `docker + compose` plugin (Linux).
+- For the optional Compose web app, install **Docker Desktop** (Windows/Mac)
+  or Docker with the Compose plugin (Linux).
 - For Arcade: a working OpenGL graphics stack and a platform webview. Linux
   also needs the WebKitGTK system dependency.
-- Node.js 20.19+ or 22.12+ and npm to build the PITWALL UI or run the web app
-  development server.
+- Node.js 20.19+ or 22.12+ and npm to build PITWALL or the native Telemetry
+  web app, or to run the web app development server.
 - For CLI and Arcade tool installs from source, use [`uv`](https://docs.astral.sh/uv/).
   `uv tool install` reads the platform markers in `pyproject.toml`: Windows
   selects CUDA 13.0 Torch and standard XGBoost; Linux selects CPU Torch and
@@ -65,17 +66,78 @@ sessions. The first run downloads the full starter dataset.
 ## LLM provider, per surface
 
 For a persistent choice, uncomment one `F1_LLM_PROVIDER` line in the root
-`.env` or export the variable. Use `lmstudio` for a local model or `openai`
-with `OPENAI_API_KEY` for paid requests. A key alone never selects OpenAI.
+`.env` or export the variable. Use `lmstudio` for a local model, `openai`
+with `OPENAI_API_KEY` for paid API requests, or `chatgpt` for the local plan
+integration described below. A key alone never selects OpenAI.
 Where supported, `--no-llm` takes precedence over `--provider`, which overrides
 the configured choice for one run. Scripts must set a provider before using an LLM.
 
+### ChatGPT plan on this computer
+
+From a prepared checkout on Windows, Linux or macOS, run this once per operating system user. If you already saved your settings in Telemetry, skip to the launch commands.
+
+```sh
+uv run --locked f1-chatgpt
+```
+
+1. Choose an **authorized** account by number. For a new connection, choose **Continue with ChatGPT**, approve access in the browser and return to the terminal.
+2. Select the model for chat and specialists by name in the numbered list. The order can change. If available, choose `gpt-6-luna` and type `low`.
+3. At **Choose different settings for the orchestrator?**, answer **Y** to choose a model and reasoning level for N31 separately. For example, choose `gpt-6-luna` again and type `high`. Answer **N** to reuse the specialist settings and conserve quota.
+4. Check the saved choices and [ChatGPT usage limits](https://chatgpt.com/settings/usage). Setup sends no prompts. Model requests use your plan and can consume extra credits if you allow them. There is no automatic switch to paid API billing.
+
+If you installed the global tool, use `f1-chatgpt` and `f1-arcade` directly instead of prefixing the commands with `uv run --locked`. Select **ChatGPT** in the `f1-strat` wizard or **ChatGPT (plan)** in Arcade. Provider choice and model choice are separate.
+
+| Profile | Specialist explanations | Final recommendation |
+|---|---|---|
+| `rich` | Active specialists use the selected model where applicable. Pace stays local. | N31 uses the orchestrator model on each eligible lap with cadence reuse off. |
+| `fast` | Specialists run locally. | Only N31 calls the model, on events or at the configured interval. Other laps use deterministic synthesis. |
+| `--no-llm` | Local only. | Deterministic, without a model request. |
+
+All three keep the local predictions and the default 500 Monte Carlo simulations. A reasoning level such as `high` controls the selected model's work per request. It does not change the simulation count.
+
+#### Windows PowerShell
+
+```powershell
+$env:F1_STRAT_PROFILE = "rich"
+$env:F1_STRAT_RICH_CADENCE = "0"
+uv run --locked f1-arcade --provider chatgpt
+```
+
+These settings last for the current PowerShell session. Use a fresh terminal to return to your previous defaults.
+
+#### Linux and macOS (Bash or Zsh)
+
+```sh
+F1_STRAT_PROFILE=rich F1_STRAT_RICH_CADENCE=0 uv run --locked f1-arcade --provider chatgpt
+```
+
+The shell variables on this line apply only to this launch. Arcade needs a graphical desktop. Linux also requires WebKitGTK for PITWALL. See the platform requirements above for macOS support.
+
+For a short trial, enable **Strategy** in the menu, select **Round 23 · Lusail** and **NOR / McLaren**, check **ChatGPT (plan)** and press **Enter**. Watch two or three laps. Use **Space** to pause and **Esc** to exit. If you prefer a single scripted lap, this command works on all three platforms.
+
+```sh
+uv run --locked f1-sim Lusail NOR McLaren --laps 8 --profile fast --provider chatgpt
+```
+
+Run `uv run --locked f1-chatgpt` again to change models. Restart an active simulation to use new settings. If the browser says to return to F1 StratLab, check the terminal for the authorization result. If it reports an invalid identity token, wait a moment and retry the saved account. Never paste an authorization code or token into chat. To disconnect, run `uv run --locked f1-chatgpt --sign-out`.
+
+Follow the [native web app setup](#native-web-app-for-the-chatgpt-plan) to
+configure the same local account and models from Telemetry Chat.
+
+For CLI and Arcade automation, set both `F1_CHATGPT_CONNECTION_ID` and
+`F1_CHATGPT_MODEL` to override the saved selection. Optional overrides are
+`F1_CHATGPT_EFFORT`,
+`F1_CHATGPT_ORCHESTRATOR_MODEL` and `F1_CHATGPT_ORCHESTRATOR_EFFORT`.
+Keep OAuth credentials out of the environment and repository.
+
+### Provider precedence
+
 | Surface | Reads `.env` | Provider when nothing is set | Overridden by | Model |
 |---|---|---|---|---|
-| `f1-sim` | repo root, source checkout only (`scripts/f1_sim.py`, then `scripts/run_simulation_cli.py`) | No default | `--provider openai\|lmstudio`, or `--no-llm` to skip the step | sub-agents `gpt-4.1-mini` (`F1_LLM_MODEL_AGENTS`), orchestrator `gpt-5.4-mini` (`F1_LLM_MODEL_ORCHESTRATOR`) |
+| `f1-sim` | repo root, source checkout only | No default | `--provider openai\|lmstudio\|chatgpt`, or `--no-llm` | OpenAI/LM Studio use `F1_LLM_MODEL_AGENTS` and `F1_LLM_MODEL_ORCHESTRATOR`. ChatGPT uses the plan selection. |
 | `f1-strat` | repo root in a source checkout (`scripts/f1_cli.py`) | the wizard's LLM-mode pick, which highlights "No LLM" | the wizard selects the worker's mode via `--provider` or `--no-llm` (`scripts/cli/runner.py`) | as `f1-sim` |
 | `f1-arcade`, `f1-pitwall` | `f1-arcade` uses python-dotenv's search from `src/arcade/main.py`; `f1-pitwall` inherits its process environment | No default | `--provider` or `--no-llm` for Arcade | as `f1-sim` for Arcade; none for PITWALL |
-| `f1-webapp` chat tab | repo root, then `src/telemetry/.env` as an override (`src/telemetry/backend/core/config.py`) | No default | `F1_LLM_PROVIDER`, then a bare `LLM_PROVIDER` | `gpt-5.4-mini`, or `OPENAI_CHAT_MODEL` |
+| `f1-webapp` chat tab | launcher reads root `.env` for provider selection. The native ChatGPT backend reads its launch environment. | No default | `--provider` or `--no-llm` override `F1_LLM_PROVIDER` | ChatGPT uses the saved specialist model and effort. OpenAI/LM Studio use `OPENAI_CHAT_MODEL` (default `gpt-5.4-mini`). |
 | backend `POST /simulate` | repo root, then `src/telemetry/.env` as an override | No default | `F1_LLM_PROVIDER`; optional request `provider` must match for LLM runs, otherwise HTTP 409 | as `f1-sim` |
 
 ### Configuration precedence
@@ -86,8 +148,9 @@ provider selector for strategy runs. Set `F1_LLM_PROVIDER` to remember it.
 For unattended runs, supply a provider or choose deterministic mode.
 The alert judge (`f1-eval alert-llm`) requires an explicit environment setting.
 
-The shell takes precedence over the root `.env`. When running the backend
-from source, `src/telemetry/.env` can override both. `POST /simulate` uses the provider configured
+The shell takes precedence over the root `.env`. For a directly launched
+Telemetry backend, `src/telemetry/.env` can override both. The native
+ChatGPT launcher disables backend dotenv loading. `POST /simulate` uses the provider configured
 for the backend process. For LLM runs, its optional `provider` field must match that value;
 a different value returns HTTP 409 before the SSE stream starts. To change the
 provider, update `F1_LLM_PROVIDER` and restart the native backend or recreate the Compose backend with `docker compose up -d --force-recreate backend`. Requests never change
@@ -103,9 +166,9 @@ The Telemetry chat backend reads `F1_LLM_TIMEOUT` in seconds. Its default is
 0 and at most 86,400 seconds. An invalid value stops backend startup
 with a configuration error.
 
-The model names in the table are defaults. `F1_LLM_MODEL_AGENTS` and
-`F1_LLM_MODEL_ORCHESTRATOR` override the strategy models. `OPENAI_CHAT_MODEL`
-configures the web app chat model.
+OpenAI and LM Studio strategy requests default to `gpt-4.1-mini` for sub-agents
+and `gpt-5.4-mini` for the orchestrator. Use `F1_LLM_MODEL_AGENTS` and
+`F1_LLM_MODEL_ORCHESTRATOR` to override those defaults.
 
 ---
 
@@ -221,12 +284,39 @@ controls legend, troubleshooting and window tour.
 
 ## Web app, post-race analysis UI (backend + React SPA)
 
+### Native web app for the ChatGPT plan
+
+Run these commands from the parent checkout with its paired Telemetry revision.
+The web launcher requires the source checkout even if the CLI and Arcade are
+installed as tools. The native server needs the Telemetry virtual environment at
+`src/telemetry/.venv` and a production frontend build.
+
+```sh
+git submodule update --init --recursive
+uv sync --project src/telemetry --locked
+npm --prefix src/telemetry/webapp ci
+npm --prefix src/telemetry/webapp run build
+uv run --locked f1-webapp --provider chatgpt
+```
+
+Open [Chat](http://127.0.0.1:5188/chat) and choose **ChatGPT plan**. Select a
+saved account and choose **Load models**, or choose **Continue with ChatGPT**
+and authorize the app in the system browser. Save the model and effort for
+**Chat and specialists** and any orchestrator override before sending a message.
+These settings are shared with CLI and Arcade on the same computer. Stop the
+local server with Ctrl+C.
+
+### Optional Docker Compose web app
+
 ```bash
 git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
 cd F1-StratLab
-cp .env.example .env          # choose a provider for chat
-uv run f1-webapp              # wraps `docker compose up` and prints the URLs
+uv run f1-webapp --no-llm     # browse data without inference
 ```
+
+For inference in Compose, pass `--provider lmstudio` or `--provider openai`.
+Set `OPENAI_API_KEY` for the OpenAI API. Use the native launcher for a ChatGPT
+plan. It keeps ChatGPT authorization on the host.
 
 `--recurse-submodules` is required: both containers build from `src/telemetry`,
 which is empty without it. Root Compose can start without a provider for data browsing.
@@ -246,7 +336,7 @@ rebuild; the web app ships as a built nginx image (rebuild to pick up frontend
 changes, or use the dev server below). `.env` at repo root is picked up by the
 backend image.
 
-For frontend development without Docker:
+To run the Vite development server against a backend on port 8000:
 
 ```bash
 cd src/telemetry/webapp

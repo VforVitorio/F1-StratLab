@@ -52,6 +52,8 @@ def _allows_parallel(profile: _Profile) -> bool:
         return False
     if profile == "fast":
         return True
+    if os.getenv("F1_LLM_PROVIDER") == "chatgpt":
+        return True
     # The flag opts in to overlapping standard OpenAI requests. A local
     # server or custom endpoint has an unknown concurrency budget.
     return (

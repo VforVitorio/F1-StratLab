@@ -66,7 +66,7 @@ def _observe_inference():
         yield calls
 
 
-def _capture_worker(connection, provider, capture_dir):
+def _capture_worker(connection, provider, plan_selection, capture_dir):
     attempts = install_network_guard()
     from scripts.cli import simulate
 
@@ -86,7 +86,7 @@ def _capture_worker(connection, provider, capture_dir):
         return result
 
     with patch.object(simulate, "run_simulation_result", capture):
-        _REAL_WORKER_MAIN(connection, provider)
+        _REAL_WORKER_MAIN(connection, provider, plan_selection)
 
 
 def _capture_legacy(cli_args, destination):

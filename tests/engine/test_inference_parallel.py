@@ -58,14 +58,20 @@ def inputs():
 
 
 @pytest.mark.parametrize(
-    ("profile", "warm_radio"), [("fast", False), ("rich", False), ("fast", True)]
+    ("profile", "warm_radio", "provider"),
+    [
+        ("fast", False, "openai"),
+        ("rich", False, "openai"),
+        ("rich", False, "chatgpt"),
+        ("fast", True, "openai"),
+    ],
 )
 def test_parallel_stages_overlap_and_preserve_results(
-    stages, inputs, monkeypatch, profile, warm_radio
+    stages, inputs, monkeypatch, profile, warm_radio, provider
 ):
     monkeypatch.setenv("F1_STRAT_PARALLEL_AGENTS", "1")
     if profile == "rich":
-        monkeypatch.setenv("F1_LLM_PROVIDER", "openai")
+        monkeypatch.setenv("F1_LLM_PROVIDER", provider)
 
     race, laps, lap_state = inputs
     expected_messages = []

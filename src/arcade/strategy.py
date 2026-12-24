@@ -34,8 +34,9 @@ from src.arcade.config import (
     TEXT_SECONDARY,
     WARNING,
 )
+from src.f1_strat_manager.plan_selection import PlanSelection, PlanSelectionError, plan_scope
 from src.f1_strat_manager.profiles import replay_profile
-from src.f1_strat_manager.provider import resolve_provider
+from src.f1_strat_manager.provider import resolve_launch_provider
 
 logger = logging.getLogger(__name__)
 
@@ -276,10 +277,16 @@ class SimConnector(threading.Thread):
         state: StrategyState,
         backend_url: str = "",  # kept for backwards compat, unused
         current_lap_provider: Callable[[], int] | None = None,
+        plan_selection: PlanSelection | None = None,
     ) -> None:
         super().__init__(name="SimConnector")
         self._request = request
         self._provider = request.provider
+        self._plan = None
+        if request.provider == "chatgpt" and not request.no_llm:
+            if not isinstance(plan_selection, PlanSelection):
+                raise PlanSelectionError("Select a ChatGPT account and model before launch.")
+            self._plan = plan_selection
         self._state = state
         self._stop_event = threading.Event()
         self._manual_wake_event = threading.Event()
@@ -357,14 +364,22 @@ class SimConnector(threading.Thread):
         silently (the replay panel / dashboard need to surface the
         failure to the user)."""
         try:
-            self._drive_pipeline()
+            if self._plan is None:
+                self._drive_pipeline()
+            else:
+                with plan_scope(self._plan):
+                    self._drive_pipeline()
         except Exception as exc:
             logger.exception("Arcade strategy driver crashed: %s", exc)
             self._set_error(f"driver error: {exc}")
 
     def _drive_pipeline(self) -> None:
         """One-shot replay loop: load data, emit start, iterate laps."""
-        self._provider = resolve_provider(self._request.provider, no_llm=self._request.no_llm)
+        self._provider = resolve_launch_provider(
+            self._request.provider, no_llm=self._request.no_llm
+        )
+        if self._provider == "chatgpt" and self._plan is None:
+            raise PlanSelectionError("Missing ChatGPT launch selection.")
 
         if not strategy_setup.featured_path(self._request.year).is_file():
             self._set_error(f"laps_featured_{self._request.year}.parquet missing")
@@ -448,6 +463,11 @@ class SimConnector(threading.Thread):
             except Exception as exc:
                 logger.exception("Lap %d pipeline failed: %s", lap, exc)
                 self._set_error(f"lap {lap}: {exc}")
+                if self._provider == "chatgpt":
+                    from src.agents.strategy_orchestrator import is_terminal_plan_error
+
+                    if is_terminal_plan_error(exc):
+                        break
 
         with self._state._lock:
             if self._stop_event.is_set():
