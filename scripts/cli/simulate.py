@@ -121,7 +121,10 @@ def run_simulation_result(
     try:
         try:
             with setup_run(
-                no_llm=args.no_llm, provider=args.provider, profile=getattr(args, "profile", None)
+                no_llm=args.no_llm,
+                provider=args.provider,
+                profile=getattr(args, "profile", None),
+                plan_selection=getattr(args, "plan_selection", None),
             ) as mode:
                 from scripts.cli.laps import iter_lap_outcomes
                 from scripts.cli.race_data import load_race_data
@@ -200,6 +203,9 @@ def run_simulation_result(
                         on_inference_start=start_inference,
                     )
                     for outcome in outcomes:
+                        if mode.provider == "chatgpt" and outcome.error is not None:
+                            lap_counts[outcome.status] += 1
+                            raise outcome.error
                         rendered = renderer.render(outcome)
                         lap_counts[rendered.status] += 1
                         recommendation = rendered.recommendation

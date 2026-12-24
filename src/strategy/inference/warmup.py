@@ -29,7 +29,7 @@ def prepare_local_specialists() -> None:
 
 
 def prepare_compute(profile: Literal["rich", "fast"]) -> None:
-    """Prepare cached inference resources and issue one N31 provider probe."""
+    """Prepare inference resources, probing only the legacy providers."""
     if os.getenv("F1_STRAT_OFFLINE") == "1":
         message = (
             "Strategy compute warmup requires online mode. Disable compute warmup for offline runs."
@@ -40,19 +40,25 @@ def prepare_compute(profile: Literal["rich", "fast"]) -> None:
     failure = "N31 client setup. Check the selected provider and its credentials."
     try:
         from src.agents.strategy_orchestrator import _get_orchestrator_llm
-        from src.f1_strat_manager.provider import resolve_provider
+        from src.f1_strat_manager.provider import resolve_launch_provider
 
-        provider = resolve_provider()
+        provider = resolve_launch_provider()
+        if provider == "chatgpt":
+            failure = "N31 client setup. Select a ChatGPT connection and model."
+
         _get_orchestrator_llm()
 
         failure = "direct specialist setup. Check strategy model files and provider configuration."
         from . import direct_conditional, direct_models
 
-        if profile == "rich":
+        if profile == "rich" and provider != "chatgpt":
             direct_models.prepare_clients()
             direct_conditional.prepare_clients()
         else:
             prepare_local_specialists()
+
+        if provider == "chatgpt":
+            return
 
         failure = (
             "RAG retriever setup. Check the local FIA index, its storage lock and embedding model."

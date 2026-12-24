@@ -53,7 +53,7 @@ from src.rag.retriever import (  # noqa: E402
     query_rag_tool,
 )
 
-from src.f1_strat_manager.provider import resolve_provider
+from src.f1_strat_manager.provider import resolve_launch_provider
 from src.agents._shared_defaults import LLM_MAX_RETRIES, lm_studio_base_url, subagent_model
 
 # ── Optional LangChain / LangGraph imports ─────────────────────────────
@@ -179,7 +179,7 @@ _rag_agent_provider = None
 
 
 def get_rag_react_agent():
-    """Return the cached LangGraph ReAct agent, creating it on first call.
+    """Return a ReAct graph for the active plan or a cached legacy provider.
 
     Uses `subagent_model()` (`F1_LLM_MODEL_AGENTS`, default `gpt-4.1-mini`) when
     `F1_LLM_PROVIDER=openai`, or explicit lmstudio for LM
@@ -188,7 +188,16 @@ def get_rag_react_agent():
     langchain_openai are not installed.
     """
     global _rag_agent, _rag_agent_provider
-    provider = resolve_provider()
+    provider = resolve_launch_provider()
+    if provider == "chatgpt":
+        from langchain.agents import create_agent
+
+        from src.f1_strat_manager.plan_model import plan_model
+
+        return create_agent(
+            model=plan_model(), tools=[query_rag_tool], system_prompt=_SYSTEM_PROMPT
+        )
+
     if _rag_agent is None or _rag_agent_provider != provider:
         if not _LC_OK:
             raise ImportError(

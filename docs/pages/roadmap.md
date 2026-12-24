@@ -533,8 +533,8 @@
       <span class="rl-version"><span class="sr-only">Version: </span>v2.8.0</span>
       <span class="rl-badge planned-badge"><span class="sr-only">Status: </span>Planned</span>
     </div>
-    <p class="rl-title">Rival Agent: anticipate each rival's next move</p>
-    <p class="rl-summary">A new, additive LangGraph node that predicts each nearby rival's next strategic move (pit window, compound, undercut / overcut) and feeds it to the orchestrator. Recommendations move from reactive to anticipatory. The six existing agents are untouched. Validated by ablation against real 2024-2025 pit-stop outcomes.</p>
+    <p class="rl-title">Rival Agent response forecasts</p>
+    <p class="rl-summary">A new, additive LangGraph node that estimates how nearby rivals may respond to each candidate action (pit window, compound, undercut / overcut) and feeds it to the orchestrator. Recommendations move from reactive to anticipatory. The six existing agents are untouched. Validated by ablation against real 2024-2025 pit-stop outcomes.</p>
   </div>
 </li>
 
@@ -545,8 +545,8 @@
       <span class="rl-version"><span class="sr-only">Version: </span>v3.0.0</span>
       <span class="rl-badge planned-badge"><span class="sr-only">Status: </span>Planned</span>
     </div>
-    <p class="rl-title">Live race inference and 2026 regulation adaptation</p>
-    <p class="rl-summary">Real-time OpenF1 WebSocket ingestion. The <code>lap_state</code> contract is unchanged, so agents and the orchestrator do not change. Adaptation to the 2026 technical and sporting regulation: re-cluster circuits, re-label compounds, add drift monitoring.</p>
+    <p class="rl-title">Live race inference</p>
+    <p class="rl-summary">Real-time OpenF1 WebSocket ingestion. The <code>lap_state</code> contract is unchanged, so agents and the orchestrator do not change.</p>
   </div>
 </li>
 
@@ -582,11 +582,29 @@ The post-TFG plan proposes four projects outside the core release train. Their r
 
 </div>
 
+## Maintenance before Rival Agent
+
+The remaining checks cover radio alerts (#306), Telemetry visual regression (#1407), Monte Carlo and recommendation quality (#208 and #209 under #205) and pit decisions (#724).
+
+Usage measurement (#262) and caching (#265) under #261 are deferred until the project decides how to support ChatGPT plan usage in strategy and chat. Neither blocks the TFM.
+
+For v2.8, freeze the 24-race benchmark (#210), build reproducible response data (#247) and define what a pit wall can observe (#282). Compare how rivals might respond if our driver stops now or stays out. Display forecasts in PITWALL only after validation (#286).
+
+### Model adaptation and live gaps
+
+Plan [2026 compatibility](https://github.com/VforVitorio/F1-StratLab/issues/193) well after the Rival Agent TFM. Consider a dedicated release for data compatibility, model retraining, validation and rollback. The version and date remain open. The public strategy CLI stays on 2025. Retain the following proposals from [#189](https://github.com/VforVitorio/F1-StratLab/issues/189).
+
+- [#190](https://github.com/VforVitorio/F1-StratLab/issues/190). Extract N01 to N16 training and transforms into `src/strategy/training/` without editing notebooks, agent internals or the protected CLI. Use relative paths in an era-versioned `model_registry.json`. Reproduce all seven artifacts from Hugging Face through `f1-train` and document any differences.
+- [#192](https://github.com/VforVitorio/F1-StratLab/issues/192). Ingest supported practice, qualifying, sprint qualifying, sprint, race and preseason sessions through the shared data cache and an era-aware Hugging Face layout. Record valid labels by session, validate the practice fuel estimator for tyre degradation and reconcile a full 2025 weekend against FastF1 within 5% per session or explain differences.
+- [#194](https://github.com/VforVitorio/F1-StratLab/issues/194). After the relevant prerequisites, compare RevIN, year embeddings, ShifTS and TAFAS with temporal ablations. Define cold starts, cluster pooling, mid-season refresh, calibration, acceptance and rollback against the previous model and accumulating 2026 holdouts. Keep PitLab separate.
+
+[PITWALL live gaps](https://github.com/VforVitorio/F1-StratLab/issues/931) depend on the observation contract in #282. Keep the lap-based display until a measured UTC anchor matches a known crossing. Compare OpenF1 intervals with replay timing, decide which of GAP and INT can refresh between laps, and label their source. Test stale samples and missing drivers. Melbourne 2025 covered 19 drivers at a median interval of 4.27 seconds.
+
 ## Deferred core proposals
 
 These proposals are retained for later planning and are not active maintenance work.
 
-- PitLab covers ingestion, preparation, stable source identity, and preview-join manifests for stages 1–2. Retraining and registry stages remain in #189. The separate Hugging Face migration moves `VforVitorio/f1-strategy-dataset`, splits model weights, updates the loader, and documents redirects. Release revision pinning remains in #294 ([#248](https://github.com/VforVitorio/F1-StratLab/issues/248), [#246](https://github.com/VforVitorio/F1-StratLab/issues/246)).
+- PitLab covers ingestion, preparation, stable source identity, and preview-join manifests for stages 1–2. The v3.0 proposals above preserve the retraining and registry requirements from #189. The separate Hugging Face migration moves `VforVitorio/f1-strategy-dataset`, splits model weights, updates the loader, and documents redirects. Preserve the revision pins delivered in #294 ([#248](https://github.com/VforVitorio/F1-StratLab/issues/248), [#246](https://github.com/VforVitorio/F1-StratLab/issues/246)).
 - Long-horizon work proceeds from separate safety-car and virtual-safety-car calibration on 71 races, to pre-race contingency lookup and validation on 1,810 stops, then to target-car traffic and rejoin-cost research. Keep traffic valuation distinct from the five-lap stop decision and leave the MONITOR layer out of scope ([#648](https://github.com/VforVitorio/F1-StratLab/issues/648), [#649](https://github.com/VforVitorio/F1-StratLab/issues/649), [#650](https://github.com/VforVitorio/F1-StratLab/issues/650), [#651](https://github.com/VforVitorio/F1-StratLab/issues/651)).
 - CLI distribution work covers the `src/f1_strat_manager/cli/` package, a distribution smoke test, and an entry-point change only after output parity and explicit approval. Desktop packaging needs a real clean-install spike with Tauri, FastAPI, React, ML dependencies, Whisper, and Qdrant. PyPI publishing requires a verified release wheel, trusted publishing, and provenance ([#238](https://github.com/VforVitorio/F1-StratLab/issues/238), [#295](https://github.com/VforVitorio/F1-StratLab/issues/295), [#297](https://github.com/VforVitorio/F1-StratLab/issues/297)).
 - Decide PITWALL/web parity only after the web pit wall and agent cards can be compared with the native circuit using replay and seek measurements. Give radio rows stable keys that survive insertions and preserve duplicate events before adding row motion. Keep model refresh criteria at span-F1 0.70 on the reserved GOLD set, against the 0.4151 baseline and four weak classes; core 2026 checks remain in #193 and RadioGate vocabulary work is separate ([#287](https://github.com/VforVitorio/F1-StratLab/issues/287), [#1075](https://github.com/VforVitorio/F1-StratLab/issues/1075), [#307](https://github.com/VforVitorio/F1-StratLab/issues/307)).

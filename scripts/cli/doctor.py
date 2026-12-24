@@ -255,13 +255,16 @@ def _check_provider(env: dict[str, str]) -> bool:
     if provider == "lmstudio":
         _check_lm_studio(env.get("LM_STUDIO_HOST") or "localhost")
         return True
+    if provider == "chatgpt":
+        print("[OK] ChatGPT selected. Run f1-chatgpt to manage accounts. Access not tested.")
+        return True
     if provider == "openai":
         if env.get("OPENAI_API_KEY", "").strip():
             print("[OK] OpenAI - OPENAI_API_KEY present")
             return True
         print("[FAIL] OpenAI - set OPENAI_API_KEY or unset F1_LLM_PROVIDER.")
         return False
-    print("[FAIL] Provider - set F1_LLM_PROVIDER to openai or lmstudio, or unset it.")
+    print("[FAIL] Provider - set F1_LLM_PROVIDER to openai, lmstudio or chatgpt, or unset it.")
     return False
 
 

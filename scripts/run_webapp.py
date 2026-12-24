@@ -37,8 +37,9 @@ Runs `docker compose up` from the repo root and serves:
   web app  {WEBAPP_URL}
   backend  {BACKEND_URL}
 
-Requires Docker and a source checkout (git clone --recurse-submodules).
-Use --provider {{lmstudio,openai}} to override F1_LLM_PROVIDER for this launch,
+Use a source checkout with submodules. Docker is needed only for Compose.
+Use --provider chatgpt for the local subscription app on 127.0.0.1:5188.
+Use --provider {{lmstudio,openai}} to override F1_LLM_PROVIDER for Compose,
 or --no-llm to browse data with inference disabled.
 Extra arguments are forwarded to `docker compose up` verbatim
 (e.g. `f1-webapp --build`, `f1-webapp -d`). Stop with Ctrl+C or
@@ -70,16 +71,8 @@ def main() -> int:
         )
         return 2
 
-    if shutil.which("docker") is None:
-        print(
-            "f1-webapp: docker not found on PATH — install Docker Desktop "
-            "(or Docker Engine) to run the web app stack.",
-            file=sys.stderr,
-        )
-        return 2
-
     parser = argparse.ArgumentParser(prog="f1-webapp", add_help=False, allow_abbrev=False)
-    parser.add_argument("--provider", metavar="{lmstudio,openai}")
+    parser.add_argument("--provider", metavar="{lmstudio,openai,chatgpt}")
     parser.add_argument("--no-llm", action="store_true")
     args, compose_args = parser.parse_known_args()
     if any(arg.split("=")[0] == "--no-recreate" for arg in compose_args):
@@ -102,6 +95,7 @@ def main() -> int:
             no_llm=args.no_llm,
             dotenv_path=dotenv_path,
             no_llm_label="Browse data with inference disabled",
+            allow_chatgpt=True,
         )
     except ProviderError as error:
         if args.provider is not None:
@@ -114,6 +108,32 @@ def main() -> int:
         # A blank, present value also disables the backend's chat-only alias.
         env["F1_LLM_PROVIDER"] = provider or ""
 
+    if env.get("F1_LLM_PROVIDER") == "chatgpt" and not args.no_llm:
+        if compose_args:
+            parser.error("The local ChatGPT host does not take Docker options.")
+        telemetry = repo_root / "src" / "telemetry"
+        python = telemetry / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        if not python.is_file() or not (telemetry / "webapp/dist/index.html").is_file():
+            parser.error("Prepare src/telemetry with uv sync and build its webapp first.")
+        env.pop("OPENAI_API_KEY", None)
+        env.pop("F1_CHATGPT_CHAT_MODEL", None)
+        env.pop("F1_CHATGPT_CHAT_EFFORT", None)
+        env.update(
+            F1_CHATGPT_LOCAL="1",
+            F1_HOST="127.0.0.1",
+            F1_PORT="5188",
+            F1_COMPOSE="false",
+            F1_MCP_ENABLED="false",
+            PYTHON_DOTENV_DISABLED="1",
+            PYTHONPATH=os.pathsep.join((str(repo_root), str(telemetry))),
+            FRONTEND_URL="http://127.0.0.1:5188",
+        )
+        return subprocess.call(
+            [str(python), "-m", "src.f1_strat_manager.plan_web"], cwd=repo_root, env=env
+        )
+    if shutil.which("docker") is None:
+        print("f1-webapp: docker not found on PATH. Install Docker Desktop.", file=sys.stderr)
+        return 2
     cmd = ["docker", "compose", "up", *compose_args]
     print(f"$ {' '.join(shlex.quote(arg) for arg in cmd)}", file=sys.stderr)
     print(f"web app: {WEBAPP_URL}  ·  backend: {BACKEND_URL}", file=sys.stderr)

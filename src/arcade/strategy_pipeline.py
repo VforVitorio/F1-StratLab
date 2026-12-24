@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from src.f1_strat_manager.profiles import replay_profile
-from src.f1_strat_manager.provider import resolve_provider
+from src.f1_strat_manager.provider import resolve_launch_provider
 from src.strategy.inference.engine import run_lap
 from src.strategy.inference.rich_cadence import arcade_interval
 
@@ -44,7 +44,7 @@ def _lap_provider(provider: str | None, *, no_llm: bool) -> Iterator[None]:
     # process environment, so keep it stable for the whole call.
     key = "F1_LLM_PROVIDER"
     with _provider_lock:
-        selected = resolve_provider(provider)
+        selected = resolve_launch_provider(provider)
         assert selected is not None
         previous = os.environ.get(key)
         os.environ[key] = selected
