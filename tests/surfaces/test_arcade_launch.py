@@ -10,6 +10,7 @@ import importlib
 import os
 import subprocess
 import sys
+from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -24,6 +25,7 @@ from src.arcade.data import SessionData  # noqa: E402
 from src.arcade.strategy import SimConnector  # noqa: E402
 from src.arcade.stream import TelemetryStreamServer  # noqa: E402
 from src.arcade.views import MenuView  # noqa: E402
+from src.f1_strat_manager.plan_selection import PlanSelection, require_plan_selection  # noqa: E402
 from src.f1_strat_manager.provider import ProviderError  # noqa: E402
 
 
@@ -141,6 +143,8 @@ def test_windows_launcher_respects_explicit_audio_preferences(
     ("explicit", "environment", "expected"),
     [
         ("openai", "lmstudio", "openai"),
+        ("chatgpt", "openai", "chatgpt"),
+        (None, "chatgpt", "chatgpt"),
         ("lmstudio", "openai", "lmstudio"),
         (None, "lmstudio", "lmstudio"),
         (None, "openai", "openai"),
@@ -151,6 +155,9 @@ def test_provider_reaches_strategy_request(
     monkeypatch, launch_window, route, explicit, environment, expected
 ):
     """An explicit CLI provider wins; omission preserves the environment."""
+    if expected == "chatgpt":
+        monkeypatch.setenv("F1_CHATGPT_CONNECTION_ID", "a" * 64)
+        monkeypatch.setenv("F1_CHATGPT_MODEL", "fixture")
     if environment is None:
         monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
     else:
@@ -162,6 +169,48 @@ def test_provider_reaches_strategy_request(
     assert request.year == 2025
     assert request.no_llm is False
     assert os.getenv("F1_LLM_PROVIDER") == environment
+
+
+@pytest.mark.parametrize("route", ["menu", "viewer"])
+def test_chatgpt_selection_survives_account_change_during_preparation(
+    monkeypatch, launch_window, route
+):
+    preparing = Event()
+    resume = Event()
+
+    def prepare(*args, **kwargs):
+        preparing.set()
+        assert resume.wait(timeout=5)
+        return SessionData(year=2025, location="Melbourne")
+
+    def select(account, effort, orchestrator_effort):
+        monkeypatch.setenv("F1_CHATGPT_CONNECTION_ID", account * 64)
+        monkeypatch.setenv("F1_CHATGPT_MODEL", f"specialist-{account}")
+        monkeypatch.setenv("F1_CHATGPT_EFFORT", effort)
+        monkeypatch.setenv("F1_CHATGPT_ORCHESTRATOR_MODEL", f"orchestrator-{account}")
+        monkeypatch.setenv("F1_CHATGPT_ORCHESTRATOR_EFFORT", orchestrator_effort)
+
+    monkeypatch.setattr("src.arcade.views.prepare_race", prepare)
+    select("a", "low", "high")
+    menu = _launch(monkeypatch, launch_window, route, 2025, "chatgpt")
+    try:
+        assert preparing.wait(timeout=5)
+        select("b", "medium", "xhigh")
+    finally:
+        resume.set()
+
+    connector = _finish_launch(menu, launch_window)._strategy_connector
+    observed = []
+    monkeypatch.setattr(
+        connector, "_drive_pipeline", lambda: observed.append(require_plan_selection())
+    )
+    Thread.start(connector)
+    connector.join(timeout=5)
+    assert not connector.is_alive()
+    assert observed == [PlanSelection("a" * 64, "specialist-a", "low", "orchestrator-a", "high")]
+    assert require_plan_selection().connection_id == "b" * 64
+    with pytest.raises(ProviderError, match="before launch"):
+        SimConnector(connector._request, connector._state)
 
 
 @pytest.mark.parametrize("route", ["menu", "viewer"])

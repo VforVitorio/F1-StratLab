@@ -38,6 +38,7 @@ import math
 import importlib.util
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,7 +48,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.f1_strat_manager.provider import resolve_provider
+from src.f1_strat_manager.provider import resolve_launch_provider
 from src.agents._shared_defaults import LLM_MAX_RETRIES, lm_studio_base_url, orchestrator_model
 
 logger = logging.getLogger(__name__)
@@ -190,11 +191,60 @@ current prompt guidance.
 """
 
 
-def _get_orchestrator_llm():
-    """Return the cached structured-output LLM, creating it on first call.
+def _bind_orchestrator_synthesis(llm):
+    """Wrap the structured model with the shared N31 prompt envelope."""
+    from langchain_core.messages import HumanMessage, SystemMessage
+    from langchain_core.runnables import RunnableLambda
 
-    Checks F1_LLM_PROVIDER env var: 'openai' uses the real OpenAI API
-    (requires OPENAI_API_KEY); lmstudio selects LM Studio at CFG.base_url.
+    synthesis = llm.with_structured_output(_LLMSynthesis)
+    return RunnableLambda(
+        lambda prompt: synthesis.invoke([
+            SystemMessage(content=_ORCHESTRATOR_SYSTEM_PROMPT),
+            HumanMessage(content=prompt),
+        ])
+    )
+
+
+_TERMINAL_PLAN_ERROR_CODES = frozenset({
+    "chatpass_v2_invalid_authorization_context",
+    "chatpass_v2_scope_not_authorized",
+    "insufficient_quota",
+    "subscription_sharing_invalid_user",
+    "subscription_sharing_usage_limit_exceeded",
+    "subscription_sharing_user_not_eligible",
+})
+
+
+def is_terminal_plan_error(error: Exception) -> bool:
+    """Identify plan quota or authorization failures that should end a replay."""
+    from src.f1_strat_manager.chatgpt_auth import ChatGPTAuthError
+    from src.f1_strat_manager.chatgpt_credentials import CredentialError
+    from src.f1_strat_manager.chatgpt_responses import ChatGPTResponsesError
+    from src.f1_strat_manager.plan_selection import PlanSelectionError
+
+    pending: list[BaseException] = [error]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, (ChatGPTAuthError, CredentialError, PlanSelectionError)):
+            return True
+        if isinstance(current, ChatGPTResponsesError) and (
+            current.status_code in (401, 403)
+            or current.error_code in _TERMINAL_PLAN_ERROR_CODES
+        ):
+            return True
+        pending.extend(link for link in (current.__cause__, current.__context__) if link is not None)
+    return False
+
+
+def _get_orchestrator_llm():
+    """Return the structured N31 client for the selected provider.
+
+    ChatGPT binds the current account and model on each call. OpenAI API and
+    LM Studio keep their process-local client cache.
 
     Warns once, on creation, when CFG.temperature does not survive into the
     client (see OrchestratorCFG). The warning is deliberately not a raise: the
@@ -205,15 +255,18 @@ def _get_orchestrator_llm():
     Raises ImportError when langchain_openai is not installed.
     """
     global _orchestrator_llm, _orchestrator_llm_provider
-    provider = resolve_provider()
+    provider = resolve_launch_provider()
+    if provider == "chatgpt":
+        from src.f1_strat_manager.plan_model import plan_model
+
+        return _bind_orchestrator_synthesis(plan_model(orchestrator=True))
+
     if _orchestrator_llm is None or _orchestrator_llm_provider != provider:
         if not _LC_OK:
             raise ImportError(
                 "langchain_openai is not installed. "
                 "Install with: pip install langchain-openai"
             )
-        from langchain_core.messages import HumanMessage, SystemMessage
-        from langchain_core.runnables import RunnableLambda
         from langchain_openai import ChatOpenAI
         model_name = CFG.model_name or orchestrator_model()
         if provider == "openai":
@@ -240,13 +293,7 @@ def _get_orchestrator_llm():
                 "See documents/audits/assessments/orchestrator-memory.md, section 1.1.",
                 CFG.temperature, model_name,
             )
-        synthesis = llm.with_structured_output(_LLMSynthesis)
-        _orchestrator_llm = RunnableLambda(
-            lambda prompt: synthesis.invoke([
-                SystemMessage(content=_ORCHESTRATOR_SYSTEM_PROMPT),
-                HumanMessage(content=prompt),
-            ])
-        )
+        _orchestrator_llm = _bind_orchestrator_synthesis(llm)
         _orchestrator_llm_provider = provider
     return _orchestrator_llm
 
@@ -2069,10 +2116,12 @@ def _run_always_on_agents_from_state(
     # SAFETY_CAR_DEPLOYED message is in the current lap window.
     sit_lap_state   = {**lap_state, "rcm_events": rcm_events}
 
-    # N25 + N27 in parallel (no shared PyTorch state)
+    # Each worker needs its own context to keep request-local selections.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        fut_pace = pool.submit(run_pace_agent_from_state, lap_state)
-        fut_sit  = pool.submit(run_race_situation_agent_from_state, sit_lap_state, laps_df)
+        fut_pace = pool.submit(copy_context().run, run_pace_agent_from_state, lap_state)
+        fut_sit = pool.submit(
+            copy_context().run, run_race_situation_agent_from_state, sit_lap_state, laps_df
+        )
         pace_out      = fut_pace.result()
         situation_out = fut_sit.result()
 

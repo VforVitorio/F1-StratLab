@@ -12,7 +12,7 @@ pick_race(races)      → str
 pick_driver(label, repo_root) → (code, team)
 pick_rival_code(repo_root)    → str
 pick_laps()           → '15-40' | None
-pick_provider()       → 'no-llm' | 'openai' | 'lmstudio'
+pick_provider()       → 'no-llm' | 'openai' | 'lmstudio' | 'chatgpt'
 ask_again()           → bool
 
 Arrow-key navigation is used for pick_mode / pick_race / pick_provider.
@@ -28,7 +28,13 @@ from pathlib import Path
 
 from rich.prompt import Confirm, Prompt
 
-from src.f1_strat_manager.provider import ProviderError, resolve_provider
+from src.f1_strat_manager.provider import (
+    ProviderError,
+    resolve_provider,
+)
+from src.f1_strat_manager.provider import (
+    resolve_launch_provider as resolve_simulation_provider,
+)
 
 from .theme import F1_AMBER, F1_RED, F1_WHITE, console
 
@@ -520,11 +526,15 @@ def _offer_provider_save(path: Path, provider: str) -> None:
 
 
 def pick_provider(
-    dotenv_path: Path, *, no_llm_label: str = "No LLM      Run with deterministic scores"
+    dotenv_path: Path,
+    *,
+    no_llm_label: str = "No LLM      Run with deterministic scores",
+    allow_chatgpt: bool = True,
 ) -> str:
     """Choose a run mode, highlighting the configured provider if available."""
+    resolve = resolve_simulation_provider if allow_chatgpt else resolve_provider
     try:
-        configured = resolve_provider()
+        configured = resolve()
     except ProviderError:
         configured = None
 
@@ -534,6 +544,9 @@ def pick_provider(
         "OpenAI      Requires an OpenAI API key",
         "LM Studio   Uses a local model server",
     ]
+    if allow_chatgpt:
+        providers.append("chatgpt")
+        options.append("ChatGPT     Uses a connected account and selected model")
     default = 0
     if configured is not None:
         default = providers.index(configured)
@@ -544,7 +557,7 @@ def pick_provider(
         default=default,
     )
     provider = providers[sel]
-    if configured is None and provider != "no-llm":
+    if configured is None and provider in ("openai", "lmstudio"):
         _offer_provider_save(dotenv_path, provider)
     return provider
 
@@ -556,10 +569,12 @@ def resolve_launch_provider(
     dotenv_path: Path,
     interactive: bool = True,
     no_llm_label: str = "No LLM      Run with deterministic scores",
+    allow_chatgpt: bool = False,
 ) -> str | None:
     """Use a terminal picker only when an interactive launch lacks a valid setting."""
+    resolve = resolve_simulation_provider if allow_chatgpt else resolve_provider
     try:
-        return resolve_provider(explicit, no_llm=no_llm)
+        return resolve(explicit, no_llm=no_llm)
     except ProviderError:
         if (
             explicit is not None
@@ -569,7 +584,7 @@ def resolve_launch_provider(
         ):
             raise
 
-    provider = pick_provider(dotenv_path, no_llm_label=no_llm_label)
+    provider = pick_provider(dotenv_path, no_llm_label=no_llm_label, allow_chatgpt=allow_chatgpt)
     return None if provider == "no-llm" else provider
 
 

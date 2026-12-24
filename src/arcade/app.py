@@ -64,7 +64,8 @@ from src.arcade.overlays import (
     track_status_label,
 )
 from src.arcade.track import Track, track_viewport
-from src.f1_strat_manager.provider import resolve_provider
+from src.f1_strat_manager.plan_selection import PlanSelection
+from src.f1_strat_manager.provider import resolve_launch_provider
 
 logger = logging.getLogger(__name__)
 
@@ -232,6 +233,7 @@ class F1ArcadeView(arcade.View):
         team: str | None = None,
         no_llm: bool = False,
         provider: str | None = None,
+        plan_selection: PlanSelection | None = None,
     ) -> None:
         super().__init__(window=window)
         arcade.set_background_color(BG_COLOR)
@@ -252,6 +254,7 @@ class F1ArcadeView(arcade.View):
         # hardcode `no_llm=False` regardless of what the caller wanted (#1155).
         self._no_llm = no_llm
         self._provider = provider
+        self._plan_selection = plan_selection
         self._strategy_connector = None  # set by __init__ if strategy_enabled
         self._strategy_state = None
         self._stream_server = None
@@ -423,7 +426,7 @@ class F1ArcadeView(arcade.View):
         from src.arcade.stream import TelemetryStreamServer
 
         gp_name = self._resolve_gp_name()
-        provider = resolve_provider(self._provider, no_llm=self._no_llm)
+        provider = resolve_launch_provider(self._provider, no_llm=self._no_llm)
         request = SimulateRequestDTO(
             year=self._year,
             gp=gp_name,
@@ -444,6 +447,7 @@ class F1ArcadeView(arcade.View):
             request=request,
             state=self._strategy_state,
             current_lap_provider=self._current_arcade_lap,
+            plan_selection=self._plan_selection,
         )
         self._strategy_connector.start()
 

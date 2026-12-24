@@ -901,10 +901,12 @@ dependencies = [
     { name = "catboost" },
     { name = "fastapi" },
     { name = "fastf1" },
+    { name = "filelock" },
     { name = "httpx" },
     { name = "huggingface-hub" },
     { name = "jiwer" },
     { name = "joblib" },
+    { name = "jsonschema" },
     { name = "kafka-python" },
     { name = "langchain" },
     { name = "langchain-openai" },
@@ -923,6 +925,7 @@ dependencies = [
     { name = "pillow" },
     { name = "plotly" },
     { name = "pyarrow" },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "pypdf" },
     { name = "python-dotenv" },
     { name = "python-multipart" },
@@ -930,6 +933,7 @@ dependencies = [
     { name = "pywebview" },
     { name = "pyyaml" },
     { name = "qdrant-client" },
+    { name = "referencing" },
     { name = "requests" },
     { name = "rich" },
     { name = "scikit-learn" },
@@ -989,12 +993,14 @@ requires-dist = [
     { name = "catboost", specifier = ">=1.2.10" },
     { name = "fastapi", specifier = ">=0.100.0" },
     { name = "fastf1", specifier = ">=3.9.2" },
+    { name = "filelock", specifier = ">=4.3.0" },
     { name = "httpx", specifier = ">=0.25.0" },
     { name = "httpx2", marker = "extra == 'dev'", specifier = ">=2.13.0,<3.0.0" },
     { name = "huggingface-hub", specifier = ">=0.20" },
     { name = "ipykernel", marker = "extra == 'dev'", specifier = ">=6.25.0" },
     { name = "jiwer", specifier = ">=3.0.0" },
     { name = "joblib", specifier = ">=1.5.3" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "jupyter", marker = "extra == 'dev'", specifier = ">=1.0.0" },
     { name = "jupyterlab", marker = "extra == 'dev'", specifier = ">=4.5.10" },
     { name = "jupytext", marker = "extra == 'dev'", specifier = ">=1.16.0" },
@@ -1017,6 +1023,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=13.0.0,<14.0.0" },
     { name = "plotly", specifier = ">=5.14.0" },
     { name = "pyarrow", specifier = ">=23.0.1,!=25.0.0,<26.0.0" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.0" },
     { name = "pypdf", specifier = ">=7.2.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.21.0" },
@@ -1028,6 +1035,7 @@ requires-dist = [
     { name = "pywebview", specifier = ">=5.0" },
     { name = "pyyaml", specifier = ">=6.0.0" },
     { name = "qdrant-client", specifier = ">=1.6.0" },
+    { name = "referencing", specifier = ">=0.37.0" },
     { name = "requests", specifier = ">=2.33.0" },
     { name = "rich", specifier = ">=14.3.3" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.16.6" },
@@ -3419,6 +3427,11 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/02/a5/5197bfd06417837ac079921c66fa6393f1dea3557272a263cebfef69e432/pyjwt-2.15.0.tar.gz", hash = "sha256:b11c5f9791d7bf51c2b39a81ed669f6b2dbbd669df2942f6c60167e9e3d1abe4", size = 120513, upload-time = "2026-09-23T16:56:00.689Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e8/55/40e45bf052ee8ee12a4dfd785519660f8effa7b065442b91646ec6828619/pyjwt-2.15.0-py3-none-any.whl", hash = "sha256:7a3742debf6b879e912dbb9819ceec1594be812452b78c5f2e2dfc56564954f8", size = 33680, upload-time = "2026-09-23T16:55:59.241Z" },
+]
+
+[package.optional-dependencies]
+crypto = [
+    { name = "cryptography" },
 ]
 
 [[package]]

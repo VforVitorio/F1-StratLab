@@ -74,6 +74,20 @@ def webapp(monkeypatch, tmp_path):
     return calls
 
 
+def test_strategy_picker_offers_plan_without_saving_it(monkeypatch, tmp_path):
+    def choose(_title, options, *, default):
+        assert default == 0
+        assert any("ChatGPT" in option for option in options)
+        return 3
+
+    monkeypatch.setattr(pickers, "_arrow_pick", choose)
+    monkeypatch.setattr(pickers.Confirm, "ask", lambda *a, **kw: pytest.fail("Unexpected save"))
+    dotenv_path = tmp_path / ".env"
+
+    assert pickers.pick_provider(dotenv_path) == "chatgpt"
+    assert not dotenv_path.exists()
+
+
 @pytest.mark.parametrize(
     ("config", "flags", "selected"),
     [
@@ -107,6 +121,7 @@ def test_webapp_prompts_for_provider_or_browsing(monkeypatch, tmp_path, webapp, 
     def pick(_title, options, *, default):
         assert default == 0
         assert options[0] == "Browse data with inference disabled"
+        assert "ChatGPT" in options[3]
         return choice
 
     monkeypatch.setattr(pickers, "_arrow_pick", pick)
