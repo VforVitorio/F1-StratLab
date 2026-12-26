@@ -351,6 +351,7 @@ def test_rows_fall_into_the_three_decisions_they_are() -> None:
         "driver_rival": "cars",
         "team": "cars",
         "strategy": "pipeline",
+        "view_3d": "pipeline",
         "provider": "pipeline",
     }
 
