@@ -11,17 +11,12 @@ import pytest
 from langchain_core.caches import InMemoryCache
 from langchain_core.language_models import chat_models
 
-from src.agents import strategy_orchestrator as n31
-from src.agents.pace_agent import PaceOutput
-from src.agents.race_situation_agent import RaceSituationOutput
-from src.agents.radio_agent import RadioOutput
-from src.agents.tire_agent import TireOutput
 from src.f1_strat_manager import plan_transport
 from src.f1_strat_manager.chatgpt_auth import PlanAuth
 from src.f1_strat_manager.chatgpt_responses import ChatGPTResponsesError
 from src.f1_strat_manager.plan_selection import PlanSelection, plan_scope
 from src.strategy import startup
-from src.strategy.inference import engine, warmup
+from src.strategy.inference import warmup
 from src.strategy.inference.decision_memory import DecisionMemory
 
 _FIRST = PlanSelection("a" * 64, "fixture-model")
@@ -32,8 +27,15 @@ def _unexpected(*args, **kwargs):
     pytest.fail("Unexpected network, provider, or global generation cache access")
 
 
+@pytest.fixture(scope="module")
+def n31(plan_agent_artifacts):
+    from src.agents import strategy_orchestrator
+
+    return strategy_orchestrator
+
+
 @pytest.fixture(autouse=True)
-def offline_plan(monkeypatch):
+def offline_plan(monkeypatch, n31):
     import langchain_openai
 
     monkeypatch.setenv("F1_LLM_PROVIDER", "chatgpt")
@@ -63,7 +65,13 @@ def offline_plan(monkeypatch):
 
 
 @pytest.fixture
-def run_fast_lap(monkeypatch):
+def run_fast_lap(monkeypatch, n31):
+    from src.agents.pace_agent import PaceOutput
+    from src.agents.race_situation_agent import RaceSituationOutput
+    from src.agents.radio_agent import RadioOutput
+    from src.agents.tire_agent import TireOutput
+    from src.strategy.inference import engine
+
     state = n31.RaceState(
         driver="NOR",
         lap=20,
@@ -98,7 +106,7 @@ def run_fast_lap(monkeypatch):
 
 
 @pytest.fixture
-def plan_http(monkeypatch):
+def plan_http(monkeypatch, n31):
     requests = []
 
     def use_response(outcome="completed"):
@@ -178,7 +186,7 @@ def plan_http(monkeypatch):
 
 
 def test_fast_n31_synthesizes_once_per_eligible_lap_and_uses_current_selection(
-    run_fast_lap, plan_http
+    run_fast_lap, plan_http, n31
 ):
     use_response, requests = plan_http
     use_response()
@@ -225,9 +233,13 @@ def test_fast_n31_failure_does_not_commit_a_lap(run_fast_lap, plan_http, outcome
 
 def test_plan_warmup_prepares_local_specialists_without_provider_queries(monkeypatch):
     from src.agents import pace_agent
+    from src.f1_strat_manager import chatgpt_credentials
     from src.rag import retriever
 
     monkeypatch.delenv("F1_STRAT_OFFLINE", raising=False)
+    monkeypatch.setattr(
+        chatgpt_credentials, "CredentialStore", lambda: SimpleNamespace(selection=lambda: None)
+    )
     monkeypatch.setattr(pace_agent, "_get_default_pace_agent", lambda: None)
     monkeypatch.setattr(retriever, "get_retriever", _unexpected)
     monkeypatch.setattr(warmup, "_ping_provider", _unexpected)
