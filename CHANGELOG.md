@@ -11,6 +11,21 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.16](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.15...v2.7.16) (2026-12-26)
+
+### Fixes
+
+- Align the package version and release manifest with the published tag. The v2.7.15 source tag still reported 2.7.14.
+- Allow the ChatGPT plan tests to run in clean CI checkouts without downloading production model weights.
+
+## [2.7.15](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.14...v2.7.15) (2026-12-24)
+
+### ChatGPT plan support
+
+- Connect an eligible ChatGPT account with `f1-chatgpt`. Share model settings across the CLI, Arcade and native Telemetry chat, with an independent model and reasoning level for the orchestrator.
+- Choose `rich` for specialist explanations or `fast` for event-driven synthesis. Both keep the default 500 Monte Carlo draws.
+- Keep plan requests separate from API billing. Stop on exhausted plan quota and reject incomplete model responses.
+
 ## [2.7.14](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.13...v2.7.14) (2026-12-13)
 
 

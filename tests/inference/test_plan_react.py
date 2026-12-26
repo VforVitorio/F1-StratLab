@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from langchain_core.messages import ToolMessage
 
-from src.agents import pit_strategy_agent, race_situation_agent, radio_agent, rag_agent, tire_agent
+from src.agents import radio_agent, rag_agent
 from src.f1_strat_manager.chatgpt_responses import ChatGPTResponsesError
 from src.f1_strat_manager.plan_selection import PlanSelection, plan_scope
 from src.f1_strat_manager.plan_transport import PlanCall, PlanResult
@@ -72,22 +72,22 @@ def tool_loop(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "agent_type,tool_name,arguments,output",
+    "specialist,tool_name,arguments,output",
     [
         (
-            tire_agent.TireAgent,
+            "tire",
             "predict_tire_deg_tool",
             {"driver": "NOR", "compound_id": "C2", "tyre_life": 12},
             "No laps found for driver NOR",
         ),
         (
-            race_situation_agent.RaceSituationAgent,
+            "situation",
             "predict_sc_tool",
             {"lap_number": 12},
             "Insufficient lap data at lap 12",
         ),
         (
-            pit_strategy_agent.PitStrategyAgent,
+            "pit",
             "recommend_compound_tool",
             {"driver": "NOR", "lap_number": 12, "current_compound": "MEDIUM"},
             "Recommended: HARD",
@@ -95,8 +95,15 @@ def tool_loop(monkeypatch):
     ],
 )
 def test_specialist_tool_loop_uses_current_selection(
-    agent_type, tool_name, arguments, output, tool_loop
+    specialist, tool_name, arguments, output, tool_loop, plan_agent_artifacts
 ):
+    from src.agents.pit_strategy_agent import PitStrategyAgent
+    from src.agents.race_situation_agent import RaceSituationAgent
+    from src.agents.tire_agent import TireAgent
+
+    agent_type = {"tire": TireAgent, "situation": RaceSituationAgent, "pit": PitStrategyAgent}[
+        specialist
+    ]
     script, requests = tool_loop
     script(tool_name, arguments, output, "Local evidence received.")
 

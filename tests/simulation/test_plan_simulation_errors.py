@@ -10,7 +10,6 @@ from src.f1_strat_manager.chatgpt_auth import ChatGPTAuthError
 from src.f1_strat_manager.chatgpt_responses import ChatGPTResponsesError
 from src.f1_strat_manager.plan_selection import PlanSelection, plan_scope, require_plan_selection
 from src.simulation import replay_engine
-from src.strategy.inference import engine
 from src.strategy.inference.parallel import AlwaysOnStageError
 
 
@@ -41,7 +40,9 @@ class TwoLapReplay:
     ],
     ids=["wrapped-quota", "wrapped-auth", "http-auth", "transient-429", "legacy"],
 )
-def failing_inference(request, monkeypatch):
+def failing_inference(request, monkeypatch, plan_agent_artifacts):
+    from src.strategy.inference import engine
+
     provider, failure, expected_calls = request.param
     selected = PlanSelection("c" * 64, "synthetic-model")
     attempted = []
