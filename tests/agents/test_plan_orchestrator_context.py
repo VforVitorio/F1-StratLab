@@ -6,11 +6,12 @@ from types import SimpleNamespace
 
 import pandas as pd
 
-from src.agents import strategy_orchestrator as orchestrator
 from src.f1_strat_manager.plan_selection import PlanSelection, plan_scope, require_plan_selection
 
 
-def test_from_state_workers_inherit_independent_plan_contexts(monkeypatch):
+def test_from_state_workers_inherit_independent_plan_contexts(monkeypatch, plan_agent_artifacts):
+    from src.agents import strategy_orchestrator as orchestrator
+
     ambient = PlanSelection("a" * 64, "ambient-model")
     selected = PlanSelection("b" * 64, "selected-model", "high")
     monkeypatch.setenv("F1_CHATGPT_CONNECTION_ID", ambient.connection_id)
