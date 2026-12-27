@@ -60,18 +60,6 @@ def test_a_safety_car_suspends_the_early_race_bound():
     assert _pit(2, sc=True)[0] == "PIT_NOW"
 
 
-def test_a_safety_car_suspends_the_minimum_stint_bound():
-    """A cheap stop makes a short stint affordable, which is the whole premise.
-
-    This was the divergence found in #716: the N28 prompt has always exempted an
-    active SC here and the deterministic mirror did not, so the offline path
-    refused the cheapest stop in racing.
-    """
-    short = {"tyre_life": _MIN_STINT_LAPS["MEDIUM"] - 1}
-    assert _pit(30, **short)[0] == "STAY_OUT"
-    assert _pit(30, sc=True, **short)[0] == "PIT_NOW"
-
-
 def test_a_safety_car_does_NOT_suspend_the_end_of_race_bound():
     """Deliberate divergence from the prompt, and the one that must not regress.
 

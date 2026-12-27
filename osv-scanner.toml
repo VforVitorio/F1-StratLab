@@ -7,7 +7,16 @@
 # `osv-scanner scan --lockfile uv.lock` after any dependency change and prune
 # entries whose fix has become reachable.
 
-# All Pillow exceptions were removed after updating the lock to Pillow 13.0.0.
+# Reviewed 2026-12-27. Recheck both upstream releases before expiry.
+[[IgnoredVulns]]
+id = "GHSA-fhjh-xqqj-cjf5"
+effectiveUntil = 2027-01-10T10:51:00Z
+reason = "Dependabot #456. LightGBM through 4.7.0 has no patched PyPI release. The affected path evaluates SHAP contributions for crafted text models. The strategy code uses trusted model artifacts and ordinary prediction. Reassess before accepting external models or enabling contribution output."
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+effectiveUntil = 2027-01-10T10:51:00Z
+reason = "Dependabot #458. Pillow through 13.0.0 has no patched PyPI release. The affected operations are integer division and modulo in ImageMath. The inspected Python sources do not call ImageMath. Reassess before adding expression evaluation or when a fixed release ships."
 
 # --- ecdsa: waiver removed, the dependency is gone ----------------------------
 # GHSA-wj6h-64fc-37mp was waived here on the grounds that ecdsa arrived
