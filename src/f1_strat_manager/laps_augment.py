@@ -137,14 +137,15 @@ def _raw_race_dir(data_root: Path, year: int, gp_name: str) -> Optional[Path]:
 STINT_COLUMNS = ("Stint", "TyreLife", "Compound")
 
 
-def _stint_corrections(repaired_raw: pd.DataFrame, path: Path, gp_name: object) -> pd.DataFrame:
+def _stint_corrections(
+    original: pd.DataFrame, repaired_raw: pd.DataFrame, gp_name: object
+) -> pd.DataFrame:
     """The repaired tyre-stint columns for one race, keyed for the featured join.
 
     Carried separately from the `Time_s`/`TrackStatus` merge because these three columns
     ALREADY exist on the featured frame: they have to overwrite, not be appended, and a
     plain merge would silently produce `_x`/`_y` pairs that no consumer reads.
     """
-    original = pd.read_parquet(path)
     changed = pd.Series(False, index=repaired_raw.index)
     for column in STINT_COLUMNS:
         before, after = original[column], repaired_raw[column]
@@ -261,9 +262,11 @@ def augment_featured_laps(
         # shipped races" while #790's NaN-block shape was the only one repaired; #988 added
         # the republished-age shape, which also fires on Melbourne 2025, so the count is
         # what the repair reports rather than a number written here.
+        original = raw
         raw, stint_report = repair_tyre_stints(raw)
         if stint_report.changed_anything:
-            corrections.append(_stint_corrections(raw, path, gp_name))
+            corrections.append(_stint_corrections(original, raw, gp_name))
+        del original
         slice_ = raw[["Driver", "LapNumber", *RAW_COLUMNS_TO_RESTORE]].copy()
         slice_["GP_Name"] = gp_name
         if wants_weather:
