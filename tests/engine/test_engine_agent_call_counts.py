@@ -84,7 +84,7 @@ def _exercise(engine, orchestrator, no_llm, profile, retain, duplicate=False, mi
             assert state["session_meta"]["year"] == 2025
         if frame is not None:
             assert set(frame["GP_Name"]) == {"Lusail"}
-            assert list(frame["LapNumber"]) == [20, 21]
+            assert list(frame["LapNumber"]) == ([20] if lap == 20 else [20, 21])
         with lock:
             calls[lap, agent] += 1
 

@@ -44,6 +44,8 @@ class RaceReplayEngine:
         driver_code: str,
         team: str,
         interval_seconds: float = 0.0,
+        *,
+        scheduled_laps: int | None = None,
     ) -> None:
         """Load race data and initialise the state manager.
 
@@ -63,6 +65,8 @@ class RaceReplayEngine:
                               ``StrategyRequest.interval_s``. A caller that
                               forgets the argument pays nothing, which is the
                               direction that fails safe (#1202).
+            scheduled_laps:   Race distance known before replay. Overrides the
+                              optional ``scheduled_laps`` in ``metadata.json``.
         """
         race_dir = Path(race_dir)
 
@@ -88,7 +92,7 @@ class RaceReplayEngine:
                     file=sys.stderr,
                 )
 
-        gp_name, year = self._parse_meta(race_dir)
+        gp_name, year, meta_scheduled_laps = self._parse_meta(race_dir)
 
         self.rsm = RaceStateManager(
             laps_df=laps_df,
@@ -96,13 +100,14 @@ class RaceReplayEngine:
             team=team,
             gp_name=gp_name,
             year=year,
+            scheduled_laps=meta_scheduled_laps if scheduled_laps is None else scheduled_laps,
         )
         self.total_laps: int = self.rsm.total_laps
         self.interval: float = interval_seconds
 
     @staticmethod
-    def _parse_meta(race_dir: Path) -> tuple[str, int]:
-        """Extract ``gp_name`` and ``year`` from ``metadata.json`` if present.
+    def _parse_meta(race_dir: Path) -> tuple[str, int, int | None]:
+        """Read race identity and any explicitly recorded schedule from metadata.
 
         Falls back to the directory name and 2025 when the file is absent
         so the engine works with any race directory structure.
@@ -111,7 +116,10 @@ class RaceReplayEngine:
         if meta_path.exists():
             with open(meta_path) as f:
                 meta = json.load(f)
-            return meta.get("gp_name", race_dir.name), int(meta.get("year", 2025))
+            schedule = meta.get("scheduled_laps")
+            if type(schedule) is not int or schedule < 1:
+                schedule = None
+            return meta.get("gp_name", race_dir.name), int(meta.get("year", 2025)), schedule
         # No metadata.json: warn loudly instead of silently assuming 2025 - a
         # wrong year mis-selects circuit-aware thresholds and season config.
         print(
@@ -119,7 +127,7 @@ class RaceReplayEngine:
             "year=2025 (circuit thresholds + season may be wrong).",
             file=sys.stderr,
         )
-        return race_dir.name, 2025
+        return race_dir.name, 2025, None
 
     def replay(self) -> Iterator[dict[str, Any]]:
         """Yield ``lap_state`` dicts one per lap, sleeping ``interval`` between.
