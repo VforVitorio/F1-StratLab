@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import functools
 import math
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -693,11 +694,68 @@ def _active_frames() -> list:
     frames = [
         frame for driver in session.frames_by_driver.values() for frame in driver if frame.active
     ]
-    # The set is DISCOVERED, so its size is asserted before anything reads it: an
-    # empty list would make every assertion below vacuously true, which is the
-    # exact shape of the green-on-nothing guard this repo has already shipped once.
-    assert len(frames) > 1_000_000, f"only {len(frames)} active frames"
+    _assert_active_frame_count(len(frames))
     return frames
+
+
+def _assert_active_frame_count(count: int) -> None:
+    # A missing or truncated replay must fail the active-channel guards.
+    assert count > 1_000_000, f"only {count} active frames"
+
+
+@dataclass(frozen=True)
+class _CachedFrameSummary:
+    active_count: int
+    drs_codes: frozenset[int]
+    brake_values: frozenset[float]
+    fractional_tyre_count: int
+    backwards_frames: tuple[str, ...]
+
+
+@functools.lru_cache(maxsize=1)
+def _cached_frame_summary() -> _CachedFrameSummary:
+    """Scan served frames once for the four cached-session guards."""
+    session = _cached_session_or_skip()
+    active_count = 0
+    drs_codes = set()
+    brake_values = set()
+    fractional_tyre_count = 0
+    backwards_frames = []
+    for code, frames in session.frames_by_driver.items():
+        current = None
+        for frame in frames:
+            previous, current = current, frame
+            if not current.active:
+                continue
+            active_count += 1
+            drs_codes.add(current.drs)
+            brake_values.add(round(current.brake, 6))
+            tyre_life = current.tyre_life
+            if not math.isfinite(tyre_life) or abs(tyre_life - round(tyre_life)) > 1e-9:
+                fractional_tyre_count += 1
+
+            # Compare to the immediately preceding sample, even if it was inactive.
+            if previous is None:
+                continue
+            if current.lap < previous.lap:
+                backwards_frames.append(f"{code} lap {previous.lap}->{current.lap}")
+            # A drop to a fresh tyre is a pit stop.
+            if tyre_life < previous.tyre_life and tyre_life > 2:
+                backwards_frames.append(f"{code} life {previous.tyre_life}->{tyre_life}")
+
+    return _CachedFrameSummary(
+        active_count,
+        frozenset(drs_codes),
+        frozenset(brake_values),
+        fractional_tyre_count,
+        tuple(backwards_frames),
+    )
+
+
+def _active_frame_summary() -> _CachedFrameSummary:
+    summary = _cached_frame_summary()
+    _assert_active_frame_count(summary.active_count)
+    return summary
 
 
 @pytest.mark.slow
@@ -726,32 +784,6 @@ def test_no_served_frame_carries_a_gear_the_car_cannot_select():
     assert min(gears) >= 0
 
 
-def test_neutral_is_repaired_as_a_real_reading_not_as_an_impossible_one():
-    """A one-sided validity test, asserted on the repair itself.
-
-    This is what `neutral > 1000` was reaching for. Stated on the function it
-    guards, it needs no session, runs in CI where the pickle never exists, and
-    fails on the actual mistake: widening the predicate to `g < 1 or g > 8`,
-    which would erase a stationary car's reading while leaving every other
-    assertion in this file green.
-    """
-    import numpy as np
-
-    from src.arcade.data import _drop_impossible_gears
-
-    # 0 alongside a genuinely impossible 128, so the array takes the repair path
-    # rather than the untouched-return shortcut.
-    repaired = _drop_impossible_gears(np.array([0.0, 3.0, 128.0, 0.0, 5.0]))
-    assert list(repaired) == [0.0, 3.0, 3.0, 0.0, 5.0], (
-        f"neutral did not survive the repair: {list(repaired)}"
-    )
-
-    untouched = np.array([0.0, 0.0, 1.0])
-    assert list(_drop_impossible_gears(untouched)) == [0.0, 0.0, 1.0], (
-        "an all-valid array containing neutral was rewritten"
-    )
-
-
 def test_no_served_frame_carries_a_drs_code_the_feed_never_emits():
     """The raw channel holds {0, 1, 2, 3, 8, 10, 12, 14}; the wire used to hold more.
 
@@ -760,8 +792,7 @@ def test_no_served_frame_carries_a_drs_code_the_feed_never_emits():
     two open frames - so an open wing drew as a flicker. Measured before the fix:
     **1,775 served frames** on 4, 5, 6, 7, 9, 11 or 13.
     """
-    frames = _active_frames()
-    served = {frame.drs for frame in frames}
+    served = _active_frame_summary().drs_codes
     manufactured = served - {0, 1, 2, 3, 8, 10, 12, 14}
     assert not manufactured, f"codes FastF1 never emits are on the wire: {sorted(manufactured)}"
     # The open codes must still be REACHED, or a channel stuck at 0 would pass.
@@ -775,8 +806,7 @@ def test_the_brake_channel_is_the_boolean_it_was_measured_as():
     **86,925 served frames (3.49%) sat strictly between 2 and 98** across 10,976
     distinct values, none of which any car ever published.
     """
-    frames = _active_frames()
-    served = {round(frame.brake, 6) for frame in frames}
+    served = _active_frame_summary().brake_values
     assert served <= {0.0, 100.0}, f"interpolated brake pressures are served: {sorted(served)[:8]}"
     assert served == {0.0, 100.0}, "both states must occur, or the channel is stuck"
 
@@ -789,9 +819,8 @@ def test_a_tyre_age_is_a_whole_number_of_laps():
     either neighbouring value, the worst 16.4 laps out**. The TimingTower renders this
     number, and a pit exit is exactly where it was wrong.
     """
-    frames = _active_frames()
-    fractional = [f.tyre_life for f in frames if abs(f.tyre_life - round(f.tyre_life)) > 1e-9]
-    assert not fractional, f"{len(fractional)} frames carry a fractional tyre age"
+    fractional_count = _active_frame_summary().fractional_tyre_count
+    assert not fractional_count, f"{fractional_count} frames carry a fractional tyre age"
 
 
 # --- #1069: the shared lap-boundary sample is ordered stably --------------------
@@ -809,19 +838,8 @@ def test_no_served_frame_takes_the_lap_number_backwards():
     per-sample channel cannot be hurt by the swap, which is why gear and DRS are not
     here.
     """
-    session = _cached_session_or_skip()
-    offenders = []
-    for code, frames in session.frames_by_driver.items():
-        for previous, current in zip(frames, frames[1:]):
-            if not current.active:
-                continue
-            if current.lap < previous.lap:
-                offenders.append(f"{code} lap {previous.lap}->{current.lap}")
-            # A tyre age may only fall onto a FRESH tyre, which is a pit stop and
-            # correct. Melbourne has 35 of those and they must survive.
-            if current.tyre_life < previous.tyre_life and current.tyre_life > 2:
-                offenders.append(f"{code} life {previous.tyre_life}->{current.tyre_life}")
-    assert not offenders, f"{len(offenders)} backwards frames, first few: {offenders[:5]}"
+    offenders = _cached_frame_summary().backwards_frames
+    assert not offenders, f"{len(offenders)} backwards frames, first few: {list(offenders[:5])}"
 
 
 @pytest.mark.slow
@@ -903,12 +921,8 @@ def _resampled_midpoint():
     return frames[1]
 
 
-def test_a_discrete_channel_only_ever_takes_a_value_the_car_published():
-    """The mechanism, on four samples, without the 382 MB artefact.
-
-    This is the guard that goes red on a revert to `np.interp`, which the pickle-backed
-    guards above cannot: they would still be reading frames built by the fixed code.
-    """
+def test_discrete_channels_step_and_continuous_channels_interpolate():
+    """Rebuild the midpoint to check discrete picks and continuous interpolation."""
     midpoint = _resampled_midpoint()
     assert midpoint.gear == 2, "gear 5 is what linear interpolation invents here"
     assert midpoint.drs == 0, "DRS 6 is a code FastF1 never emits"
@@ -916,15 +930,6 @@ def test_a_discrete_channel_only_ever_takes_a_value_the_car_published():
     assert midpoint.tyre == 1, "tyre 2 is MEDIUM, invented between SOFT and HARD"
     assert midpoint.tyre_life == 4.0, "an age is a whole number of laps"
     assert midpoint.lap == 1, "the lap does not advance until the sample that carries it"
-
-
-def test_a_continuous_channel_still_interpolates():
-    """The other half, or the fix could be 'resample nothing' and pass.
-
-    Speed, throttle and position are continuous and must still take the value
-    between two samples: a stepped speed trace is the defect this change must not create.
-    """
-    midpoint = _resampled_midpoint()
     assert midpoint.speed == 150.0
     assert midpoint.throttle == 50.0
     assert (midpoint.x, midpoint.y) == (50.0, 25.0)
@@ -954,7 +959,15 @@ def test_an_impossible_gear_is_replaced_by_the_last_real_one():
 
     assert list(_drop_impossible_gears(np.array([3.0, 128.0, 128.0, 5.0]))) == [3.0, 3.0, 3.0, 5.0]
     assert list(_drop_impossible_gears(np.array([128.0, 12.0, 3.0, 4.0]))) == [3.0, 3.0, 3.0, 4.0]
-    # Neutral is a real reading, so a two-sided predicate would erase these.
+    # Include neutral in both the repair path and the all-valid shortcut.
+    repaired = _drop_impossible_gears(np.array([0.0, 3.0, 128.0, 0.0, 5.0]))
+    assert list(repaired) == [0.0, 3.0, 3.0, 0.0, 5.0], (
+        f"neutral did not survive the repair: {list(repaired)}"
+    )
+    untouched = np.array([0.0, 0.0, 1.0])
+    assert list(_drop_impossible_gears(untouched)) == [0.0, 0.0, 1.0], (
+        "an all-valid array containing neutral was rewritten"
+    )
     untouched = np.array([0.0, 0.0, 2.0, 8.0])
     assert list(_drop_impossible_gears(untouched)) == [0.0, 0.0, 2.0, 8.0]
 

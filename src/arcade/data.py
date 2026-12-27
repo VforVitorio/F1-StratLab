@@ -23,6 +23,7 @@ Contents:
 from __future__ import annotations
 
 import gc
+import json
 import logging
 import pickle
 from bisect import bisect_right
@@ -31,6 +32,7 @@ from dataclasses import dataclass, field
 from multiprocessing import Pool
 from operator import itemgetter
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import fastf1
@@ -39,13 +41,19 @@ import numpy as np
 import pandas as pd
 
 from src.arcade.config import (
+    _GP_NAMES_JSON_PATH,
     ARCADE_CACHE_DIR,
     CACHE_VERSION,
     DT,
     FASTF1_CACHE_DIR,
+    GP_NAMES,
+    GP_TO_LOCATION,
     POOL_SIZE,
+    STRATEGY_REQUIRED_YEAR,
 )
 from src.arcade.track_status import track_status_banner
+from src.f1_strat_manager.data_cache import get_data_root
+from src.f1_strat_manager.laps_augment import _raw_race_dir
 from src.f1_strat_manager.tyre_stint_repair import repair_tyre_stints
 
 logger = logging.getLogger(__name__)
@@ -231,10 +239,8 @@ class SessionData:
     # calendar. They diverge on one path: when
     # ``data/tire_compounds_by_race.json`` is missing or lacks the year,
     # ``get_gp_names`` falls back to a hardcoded 2024 table and 2025 round 3
-    # comes back "Australia" when it is Suzuka. ``gp_name`` also names the
-    # session pickle (``_cache_path``), so on that path the cache is
-    # mislabelled too, which is why this field exists and why every path
-    # that touches disk must read it instead.
+    # comes back "Australia" when it is Suzuka. Use the actual location
+    # for race assets and legacy cache validation.
     location: str = ""
     year: int = 0
     frames_by_driver: dict[str, DriverFrames] = field(default_factory=dict)
@@ -301,6 +307,7 @@ class SessionData:
     # Original compound observations on the FastF1 session clock, grouped by
     # driver and ordered by lap start.
     compound_windows: dict[str, list[tuple[float, float, str | None]]] = field(default_factory=dict)
+    round_number: int | None = None
 
     def __post_init__(self) -> None:
         """Accept a list of frames per driver and hold it as columns.
@@ -484,6 +491,81 @@ def _observed_compound_windows(
     for windows in windows_by_driver.values():
         windows.sort(key=itemgetter(0))
     return windows_by_driver
+
+
+def _legacy_round_location(data_root: Path | None, year: int, round_: int) -> str | None:
+    """Resolve the round from local JSON or the shipped strategy-year calendar."""
+    try:
+        calendar_path = _GP_NAMES_JSON_PATH
+        if data_root is not None:
+            local_calendar = data_root / calendar_path.name
+            if local_calendar.is_file():
+                calendar_path = local_calendar
+        calendar = json.loads(calendar_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        calendar = None
+
+    races = calendar.get(str(year)) if isinstance(calendar, dict) else None
+    if isinstance(races, dict):
+        locations = [name for name in races if not name.startswith("_")]
+        if 1 <= round_ <= len(locations):
+            return locations[round_ - 1]
+    if year == STRATEGY_REQUIRED_YEAR:
+        return GP_NAMES.get(round_)
+    return None
+
+
+def _location_key(location: str) -> str:
+    return " ".join(GP_TO_LOCATION.get(location, location).replace("_", " ").casefold().split())
+
+
+def _has_shortened_generated_windows(sd: SessionData, data_root: Path) -> bool:
+    """Check for truncated final windows against the local raw timing export."""
+    if not sd.location or not sd.compound_windows:
+        return False
+    try:
+        race_dir = _raw_race_dir(data_root, sd.year, sd.location)
+        if race_dir is None:
+            return False
+        laps = pd.read_parquet(
+            race_dir / "laps.parquet",
+            columns=["Driver", "LapStartTime", "Time", "Compound", "FastF1Generated"],
+        )
+    except (ImportError, OSError, ValueError):
+        return False
+
+    if not all(
+        pd.api.types.is_timedelta64_dtype(laps[column]) for column in ("LapStartTime", "Time")
+    ) or not pd.api.types.is_bool_dtype(laps["FastF1Generated"]):
+        return False
+    generated_laps = laps[laps["FastF1Generated"].fillna(False)]
+    if generated_laps.empty:
+        return False
+
+    observed_windows = _observed_compound_windows(laps)
+    if observed_windows.keys() != sd.compound_windows.keys():
+        return False
+    generated_windows = _observed_compound_windows(generated_laps)
+
+    shortened = False
+    for driver, observed in observed_windows.items():
+        cached = sd.compound_windows[driver]
+        if cached == observed:
+            continue
+        # Require the timing export to agree on the rest of the observations.
+        if len(cached) != len(observed) or cached[:-1] != observed[:-1]:
+            return False
+        start, end, compound = observed[-1]
+        cached_start, cached_end, cached_compound = cached[-1]
+        if (
+            observed[-1] not in generated_windows.get(driver, ())
+            or cached_start != start
+            or cached_compound != compound
+            or not start < cached_end < end
+        ):
+            return False
+        shortened = True
+    return shortened
 
 
 def _repair_session_stints(session) -> None:
@@ -705,7 +787,7 @@ def _merge_driver_channels(laps_driver) -> "fastf1.core.Telemetry | None":
     caller treats the same way it treats an empty lap set.
 
     --- WHERE TO CHANGE IF THIS CHANGES ---
-    The per-lap windows are still cut afterwards by `slice_by_lap`, so
+    The windows still include each lap's endpoints, so
     `_concat_sorted_by_time` keeps its boundary ties and `_nearest_sample`
     keeps its `<=` tie-break. Switching to `Laps.get_telemetry()` would drop
     both: it interpolates an edge sample only at the driver's first lap start
@@ -723,6 +805,86 @@ def _merge_driver_channels(laps_driver) -> "fastf1.core.Telemetry | None":
     if merged is None or merged.empty:
         return None
     return merged
+
+
+def _batch_lap_windows(
+    merged: fastf1.core.Telemetry, laps: fastf1.core.Laps
+) -> tuple[fastf1.core.Telemetry, list[slice]] | None:
+    """Interpolate the distinct endpoints once when each window is unambiguous."""
+    # This relies on the merge and interpolation semantics of FastF1 3.9.2.
+    if (
+        fastf1.__version__ != "3.9.2"
+        or type(merged) is not fastf1.core.Telemetry
+        or type(laps) is not fastf1.core.Laps
+        or not merged.index.is_unique
+        or not laps.index.is_unique
+        or not merged.columns.is_unique
+        or not laps.columns.is_unique
+        or "DriverNumber" not in laps.columns
+    ):
+        return None
+
+    # Combining different resolutions can silently overflow during promotion to ns.
+    timedelta_ns = np.dtype("timedelta64[ns]")
+    if laps["LapStartTime"].dtype != timedelta_ns or laps["Time"].dtype != timedelta_ns:
+        return None
+
+    bounds = laps[["LapStartTime", "Time"]].to_numpy()
+    if np.isnat(bounds).any():
+        return None
+    starts, ends = bounds.T
+    # Adjacent laps can share an endpoint. An overlap could bring a different
+    # lap's interpolated sample inside this lap's window.
+    if np.any(starts >= ends) or np.any(starts[1:] < ends[:-1]):
+        return None
+
+    origin = merged.session.t0_date
+    if not isinstance(origin, pd.Timestamp) or origin.tz is not None:
+        return None
+    if (
+        merged["Date"].dtype != np.dtype("datetime64[ns]")
+        or merged["SessionTime"].dtype != bounds.dtype
+    ):
+        return None
+    dates = pd.DatetimeIndex(merged["Date"])
+    if dates.hasnans or not dates.is_unique or not dates.is_monotonic_increasing:
+        return None
+    times = dates - origin
+    if (
+        not times.equals(pd.TimedeltaIndex(merged["SessionTime"]))
+        or starts[0] < times[0]
+        or ends[-1] > times[-1]
+    ):
+        return None
+
+    for name, dtype in merged.dtypes.items():
+        channel = merged._CHANNELS.get(name)
+        if channel is None or not isinstance(dtype, np.dtype):
+            return None
+        # Index-based fits use the same observed pairs regardless of which
+        # missing dates are evaluated, including pre-existing missing values.
+        if channel["type"] == "continuous" and (
+            channel["method"] not in ("index", "quadratic") or dtype != np.dtype("float64")
+        ):
+            return None
+        if channel["type"] == "discrete" and name != "Status" and dtype.kind not in "biuf":
+            return None
+        # A merge with a new date can promote integers through float64.
+        if dtype.kind in "iu" and dtype.itemsize > 4:
+            values = merged[name]
+            if int(values.min()) < -(2**53) or int(values.max()) > 2**53:
+                return None
+
+    endpoints = pd.TimedeltaIndex(np.unique(bounds))
+    edges = fastf1.core.Telemetry(
+        {"SessionTime": endpoints, "Date": endpoints + origin}, session=merged.session
+    ).__finalize__(merged)
+    batched = merged.merge_channels(edges, frequency="original")
+    # Extraction uses SessionTime, so the lap-relative Time shift is unnecessary.
+    clock = pd.TimedeltaIndex(batched["SessionTime"])
+    left = clock.searchsorted(starts, side="left")
+    right = clock.searchsorted(ends, side="right")
+    return batched, [slice(start, end) for start, end in zip(left, right, strict=True)]
 
 
 def _process_driver_data(args: tuple) -> dict | None:
@@ -749,6 +911,12 @@ def _process_driver_data(args: tuple) -> dict | None:
     if merged is None:
         return None
 
+    try:
+        batch = _batch_lap_windows(merged, laps_driver)
+    except (AttributeError, KeyError, NotImplementedError, OverflowError, TypeError, ValueError):
+        # Let the original per-lap calls handle ambiguous input and errors.
+        batch = None
+
     arrays: dict[str, list[np.ndarray]] = {
         k: []
         for k in (
@@ -768,11 +936,15 @@ def _process_driver_data(args: tuple) -> dict | None:
     }
     max_lap = 0
 
-    for _, lap in laps_driver.iterlaps():
-        try:
-            tel = merged.slice_by_lap(lap, interpolate_edges=True)
-        except (KeyError, ValueError, AttributeError):
-            continue
+    for lap_index, (_, lap) in enumerate(laps_driver.iterlaps()):
+        if batch is None:
+            try:
+                tel = merged.slice_by_lap(lap, interpolate_edges=True)
+            except (KeyError, ValueError, AttributeError):
+                continue
+        else:
+            batched, windows = batch
+            tel = batched.iloc[windows[lap_index]]
         if tel is None or tel.empty:
             continue
 
@@ -873,6 +1045,34 @@ class SessionLoader:
             finally:
                 gc.enable()
 
+    @staticmethod
+    def _cache_mismatch(sd: SessionData, year: int, round_: int) -> str | None:
+        """Return the first demonstrated incompatibility in the cache payload."""
+        if not isinstance(sd, SessionData):
+            return "invalid session payload"
+        stored = vars(sd)
+        if stored.get("version") != CACHE_VERSION:
+            return f"version {stored.get('version')!r} (expected {CACHE_VERSION!r})"
+        if stored.get("year") != year:
+            return f"year {stored.get('year')!r} (expected {year})"
+        if "compound_windows" not in stored:
+            return "missing compound windows"
+        if sd.round_number is not None:
+            if sd.round_number != round_:
+                return f"round {sd.round_number!r} (expected {round_})"
+            return None
+
+        try:
+            data_root = get_data_root()
+        except OSError:
+            data_root = None
+        location = _legacy_round_location(data_root, year, round_)
+        if location and sd.location and _location_key(location) != _location_key(sd.location):
+            return f"location {sd.location!r} (expected {location!r} for round {round_})"
+        if data_root is not None and _has_shortened_generated_windows(sd, data_root):
+            return "compound windows end early compared with the raw lap timing"
+        return None
+
     def load(self, year: int, round_: int, gp_name: str) -> SessionData:
         """Fetch a race session, resample every driver to 25 Hz, and cache."""
         self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -881,7 +1081,8 @@ class SessionLoader:
         if cache_path.exists():
             try:
                 sd = self._read_cache(cache_path)
-                if sd.version == CACHE_VERSION:
+                mismatch = self._cache_mismatch(sd, year, round_)
+                if mismatch is None:
                     sd.events = _build_race_events(
                         sd.track_status_by_lap,
                         sd.frames_by_driver,
@@ -894,11 +1095,7 @@ class SessionLoader:
                         sd.year,
                     )
                     return sd
-                logger.info(
-                    "Cache version mismatch (got %s, want %s) — refetching",
-                    sd.version,
-                    CACHE_VERSION,
-                )
+                logger.info("Cache mismatch (%s): %s", mismatch, cache_path)
             except (pickle.PickleError, EOFError, AttributeError) as exc:
                 logger.warning("Cache unreadable (%s) — refetching", exc)
 
@@ -975,10 +1172,17 @@ class SessionLoader:
             has_position=has_position,
             official_status=official_status,
             compound_windows=compound_windows,
+            round_number=round_,
         )
 
-        with cache_path.open("wb") as f:
-            pickle.dump(sd, f, protocol=pickle.HIGHEST_PROTOCOL)
+        handle = NamedTemporaryFile(dir=cache_path.parent, delete=False)
+        temporary_path = Path(handle.name)
+        try:
+            with handle:
+                pickle.dump(sd, handle, protocol=pickle.HIGHEST_PROTOCOL)
+            temporary_path.replace(cache_path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
         logger.info(
             "Cached session: %s (%d drivers, %d frames, %d laps)",
             cache_path,

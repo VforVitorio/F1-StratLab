@@ -52,7 +52,6 @@ def failing_inference(request, monkeypatch, plan_agent_artifacts):
     monkeypatch.setenv("F1_COMPOSE", "0")
     monkeypatch.setenv("F1_HOST", "127.0.0.1")
     monkeypatch.delenv("F1_STRAT_COMPUTE_WARMUP", raising=False)
-    monkeypatch.setattr(replay_engine, "RaceReplayEngine", TwoLapReplay)
 
     def call(_state, _laps, lap_state, **_kwargs):
         attempted.append(lap_state["lap_number"])
@@ -113,6 +112,8 @@ def test_arcade_stops_after_terminal_plan_failure(monkeypatch, tmp_path, failing
     from src.arcade import strategy, strategy_pipeline
 
     run = failing_inference
+    # Arcade imports the replay engine inside SimConnector.run().
+    monkeypatch.setattr(replay_engine, "RaceReplayEngine", TwoLapReplay)
     featured = tmp_path / "featured.parquet"
     featured.touch()
     monkeypatch.setattr(strategy.strategy_setup, "featured_path", lambda *_: featured)
