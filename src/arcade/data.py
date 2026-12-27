@@ -1073,12 +1073,18 @@ class SessionLoader:
             return "compound windows end early compared with the raw lap timing"
         return None
 
-    def load(self, year: int, round_: int, gp_name: str) -> SessionData:
-        """Fetch a race session, resample every driver to 25 Hz, and cache."""
+    def load(self, year: int, round_: int, gp_name: str, *, refresh: bool = False) -> SessionData:
+        """Load a compatible replay or build it from FastF1 at 25 Hz.
+
+        A legacy replay remains usable offline when local timing cannot
+        disprove its tyre windows. Set ``refresh`` to rebuild without reading
+        the existing pickle. The existing file stays in place until the new
+        replay has been built and serialized.
+        """
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         cache_path = self._cache_path(year, round_)
 
-        if cache_path.exists():
+        if not refresh and cache_path.exists():
             try:
                 sd = self._read_cache(cache_path)
                 mismatch = self._cache_mismatch(sd, year, round_)

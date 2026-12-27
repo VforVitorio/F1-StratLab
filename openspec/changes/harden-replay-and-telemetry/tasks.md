@@ -13,9 +13,9 @@ The five batches follow the approved issue order. Use the existing checkout. Bef
 
 ## 2. Replay readiness
 
-- [ ] 2.1 GPT-6.2 Sol high owns Arcade replay loader, prefetch, tests and usage text. Work in order on F1 #1529, F1 #1535. Reproduce each failure or cost before editing.
-- [ ] 2.2 GPT-6 Luna xhigh coordinates independent checks and integration. Exercise fresh, valid, mismatched and unavailable sources, an explicit refresh, failure recovery and skip reporting on private files.
-- [ ] 2.3 GPT-6.3 Astra high independently reviews the exact diff, executed evidence and remaining risks. Require APPROVED. On REJECTED, return fixes to Sol, rerun verification and repeat independent review before continuing.
+- [x] 2.1 GPT-6.2 Sol high owns Arcade replay loader, prefetch, tests and usage text. Work in order on F1 #1529, F1 #1535. Reproduce each failure or cost before editing.
+- [x] 2.2 GPT-6 Luna xhigh coordinates independent checks and integration. Exercise fresh, valid, mismatched and unavailable sources, an explicit refresh, failure recovery and skip reporting on private files.
+- [x] 2.3 GPT-6.3 Astra high independently reviews the exact diff, executed evidence and remaining risks. Require APPROVED. On REJECTED, return fixes to Sol, rerun verification and repeat independent review before continuing.
 
 ## 3. Race data
 
