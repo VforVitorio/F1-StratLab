@@ -13,19 +13,25 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 ## [2.7.17](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.16...v2.7.17) (2026-12-27)
 
-
 ### Performance
 
-* **arcade:** interpolate lap edges once per driver and validate replay identity ([29be678](https://github.com/VforVitorio/F1-StratLab/commit/29be678ac954834746c70b902907f17917f1921f))
-* **data:** reuse the original lap frame for stint corrections ([809de80](https://github.com/VforVitorio/F1-StratLab/commit/809de80c439398867c54d12fb44005015fe650be))
-* promote faster Arcade preparation and strategy replay to main ([#1531](https://github.com/VforVitorio/F1-StratLab/issues/1531)) ([004d30d](https://github.com/VforVitorio/F1-StratLab/commit/004d30d511702dcc708b28e0d33ccdda7c6c918f))
-* shorten cold Arcade loads and preserve strategy replay decisions ([#1530](https://github.com/VforVitorio/F1-StratLab/issues/1530)) ([e35a0f7](https://github.com/VforVitorio/F1-StratLab/commit/e35a0f70a04104599ea93ddf78553d061c01260e))
-* **strategy:** convert causal lap times once per feature build ([f2822e8](https://github.com/VforVitorio/F1-StratLab/commit/f2822e806d6bd639586d063b93a7f7879dfb37f5))
+Arcade now interpolates lap boundaries once per driver. Three paired cold builds per circuit used identical local FastF1 inputs and an empty replay cache on Windows.
 
+| 2025 race | Before | After | Time saved |
+| --- | ---: | ---: | ---: |
+| Qatar | 101.68 s | 13.18 s | 87.0% |
+| Australia | 98.86 s | 12.47 s | 87.4% |
+| Japan | 112.23 s | 15.88 s | 85.9% |
 
-### Documentation
+- Offline decisions for Norris at Lusail took 96.67 ms before and 92.16 ms after, a 4.7% reduction across ten replay medians. The strategy engine still uses 500 common Monte Carlo simulations per decision.
+- For a loaded season, the first race-data request took 25.9% less time in Qatar, 7.6% less in Australia and 7.4% less in Japan.
+- Stint repair reuses the original lap data, saving two Parquet reads on a 2025 season load.
 
-* **performance:** record the decision to keep native acceleration out of Arcade ([0cb9dcb](https://github.com/VforVitorio/F1-StratLab/commit/0cb9dcb60729380135033d2c3d811a53058d7008))
+### Fixes and limitations
+
+- Reject mismatched replay files and check older tyre windows against raw data when available.
+- Cold preparation used about 65 MiB more peak memory at Suzuka. Initial downloads and application startup are outside the timing comparison.
+- Two temporary OSV exceptions for unpatched LightGBM and Pillow advisories expire on 2027-01-10. Both Dependabot alerts remain open.
 
 ## [2.7.16](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.15...v2.7.16) (2026-12-26)
 
