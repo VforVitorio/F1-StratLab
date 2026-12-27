@@ -19,7 +19,7 @@
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "@playwright/test";
+import { chromium, errors } from "@playwright/test";
 import { serveDist } from "./serve-dist.mjs";
 import { watchPage } from "./page-guard.mjs";
 import { staysStill } from "./settle.mjs";
@@ -1082,7 +1082,35 @@ check(
 
 // Drop and restore PACE on the same lap, keeping its last prediction in view.
 const historicalLabel = "Historical prediction to L23";
-const pace = page.getByLabel("Pace prediction", { exact: true });
+const paceChartState = (expected) => {
+  const card = document.querySelector(".slot-pace");
+  const host = card?.querySelector('.chart[aria-label="Pace prediction"]');
+  const chart = host?.__pitwallChart;
+  const headlineElement = card?.querySelector(".agent-headline");
+  const headline = headlineElement?.textContent?.trim() ?? null;
+  const headlineBox = headlineElement?.getBoundingClientRect();
+  const headlineVisible = Boolean(
+    headlineElement?.checkVisibility({ visibilityProperty: true }) &&
+    headlineBox.width > 0 && headlineBox.height > 0,
+  );
+  const description = host?.getAttribute("aria-description") ?? null;
+  const texts = chart?.getZr().storage.getDisplayList()
+    .filter((shape) => shape.__isRendered && typeof shape.style?.text === "string")
+    .map((shape) => shape.style.text) ?? [];
+  const opacity = host ? getComputedStyle(host.closest(".agent-chart")).opacity : null;
+  const state = { headline, headlineVisible, description, texts, opacity };
+  if (!expected) return state;
+
+  const visibleLabels = texts.filter((text) => text.startsWith("Historical prediction"));
+  const describedLabels = description?.split(". ").filter((text) => text.includes("Historical prediction")) ?? [];
+  const labelsMatch = (labels) => expected.label === null
+    ? labels.length === 0
+    : labels.length === 1 && labels[0] === expected.label;
+  const ready = headlineVisible && headline === expected.headline && Boolean(description) && texts.length > 0 &&
+    labelsMatch(visibleLabels) && labelsMatch(describedLabels);
+  return ready ? state : null;
+};
+
 for (const status of ["OK", "IDLE", "WATCH"]) {
   await page.evaluate((status) => {
     const view = window.__agentsSmokeView;
@@ -1094,17 +1122,28 @@ for (const status of ["OK", "IDLE", "WATCH"]) {
     Object.assign(view.scenarios[0], { is_scored: false, score: "  --" });
     view.scenarios[1].score = "+0.00";
   }, status);
-  const headline = status === "IDLE" ? "no reading this lap" : `Pace ${status}`;
-  await page.getByText(headline, { exact: true }).waitFor({ timeout: 5000 });
-  const description = await pace.getAttribute("aria-description");
-  const texts = await paceChartText();
-  const chartOpacity = await pace.evaluate((node) => getComputedStyle(node.closest(".agent-chart")).opacity);
+  const expected = {
+    headline: status === "IDLE" ? "no reading this lap" : `Pace ${status}`,
+    label: status === "IDLE" ? historicalLabel : null,
+  };
+  // React commits the headline and description before ECharts paints the update.
+  // Read all three in one frame so the next state cannot inherit a pending chart.
+  let state;
+  let ready = false;
+  try {
+    const snapshot = await page.waitForFunction(paceChartState, expected, { timeout: 5000 });
+    state = await snapshot.jsonValue();
+    await snapshot.dispose();
+    ready = true;
+  } catch (error) {
+    if (!(error instanceof errors.TimeoutError)) throw error;
+    state = await page.evaluate(paceChartState);
+  }
   check(
-    texts !== null && texts.some((text) => text.startsWith("Historical prediction")) === (status === "IDLE") &&
-      description?.includes(historicalLabel) === (status === "IDLE"),
-    `same-lap ${status}: the chart marks only the inactive prediction as historical, including its accessible description`,
+    ready,
+    `same-lap ${status}: the visible headline, rendered chart and description agree with ${JSON.stringify(expected)} (${JSON.stringify(state)})`,
   );
-  check(chartOpacity === "1", `same-lap ${status}: the chart keeps full opacity (${chartOpacity})`);
+  check(state.opacity === "1", `same-lap ${status}: the chart keeps full opacity (${state.opacity})`);
 }
 const scores = await page.locator(".scenario-score").allTextContents();
 check(scores[0] === "--" && scores[1] === "+0.00", "an absent score and a scored zero render differently");
