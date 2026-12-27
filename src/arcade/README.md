@@ -8,6 +8,8 @@ opens three top-level windows: the arcade replay, **PITWALL · AGENTS**
 race pace and race trace). The PySide6 pair those two replaced was
 retired; `src/pitwall/` is where the followers live now.
 
+The interactive menu also offers an optional fourth, read-only Circuit view for supported 2025 races. Choose **Strategy → ON** and set **3D view** to **ON · Team** or **ON · SL26**. See the [companion setup](../../docs/pages/arcade-quick-start.md#optional-3d-view-on-windows).
+
 ## Run
 
 ```bash

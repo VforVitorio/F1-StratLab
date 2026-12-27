@@ -20,6 +20,20 @@ One command launches everything. The arcade process owns the simulation loop and
 - Race data cache: the replay reads `data/raw/{year}/{Location}/laps.parquet` and optionally `weather.parquet`. The parquet files are produced by FastF1 on first run. Expect a 20-40 second delay on the first launch of a round.
 - Vector store (optional): the N30 RAG agent reads a local Qdrant index under `data/rag/`. If missing, the orchestrator degrades gracefully, regulation lookups return an empty context. Run `python scripts/build_rag_index.py` once to build it.
 
+## Optional 3D view on Windows
+
+Run `f1-arcade` from the prepared checkout. In the initial menu select **Strategy → ON**, choose a prepared 2025 round, and use **Left** or **Right** on **3D view**. Select the usual strategy provider. Press **Enter** to start.
+
+| 3D view | Result |
+| --- | --- |
+| OFF | Arcade and the two PITWALL windows |
+| ON · Team | Add a camera following **Driver** in team colours |
+| ON · SL26 | Start with the followed car in the high-visibility SL26 livery |
+
+The separate StratLab Circuit checkout must be available as `StratLab-Replay` beside this checkout or through `F1_CIRCUIT_ROOT`. The current prepared races are Suzuka (3), Sakhir (4) and Silverstone (12). A missing layout leaves you in the menu so you can switch off 3D. A session started from Circuit's older external launcher shows **External** and keeps a single 3D window.
+
+In the 3D window, use **SL26** to change the paint or **V** to follow the selected rival. Only the local camera and paint change. Arcade still owns playback, telemetry and model decisions. Closing the 3D window leaves Arcade and PITWALL running. Turning Strategy off resets the choice to OFF.
+
 ## Try Qatar 2025 with your ChatGPT plan
 
 From a prepared checkout on Windows, Linux or macOS, run this once per operating system user. If you already saved your settings in Telemetry, skip to the launch commands.

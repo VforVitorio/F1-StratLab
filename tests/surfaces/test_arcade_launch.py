@@ -10,6 +10,7 @@ import importlib
 import os
 import subprocess
 import sys
+from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -21,7 +22,8 @@ arcade = pytest.importorskip("arcade", reason="the arcade replay is an optional 
 
 from src.arcade import main as arcade_main  # noqa: E402
 from src.arcade.app import F1ArcadeView  # noqa: E402
-from src.arcade.data import SessionData  # noqa: E402
+from src.arcade.companion import View3D, preflight  # noqa: E402
+from src.arcade.data import DriverFrames, SessionData  # noqa: E402
 from src.arcade.strategy import SimConnector  # noqa: E402
 from src.arcade.stream import TelemetryStreamServer  # noqa: E402
 from src.arcade.views import MenuView  # noqa: E402
@@ -326,3 +328,118 @@ def test_strategy_year_is_rejected_before_preparation(monkeypatch, launch_window
     assert menu._prep_thread is None
     assert menu._prep_result is None
     assert launch_window.current_view is menu
+
+
+@pytest.fixture
+def circuit_root(monkeypatch, tmp_path):
+    """Only metadata and empty placeholders. Never start a desktop process."""
+    monkeypatch.delenv("F1_ARCADE_EXTERNAL_3D", raising=False)
+    monkeypatch.setenv("F1_CIRCUIT_ROOT", str(tmp_path))
+    for relative in (
+        ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python",
+        "tools/arcade_3d.py",
+        "web/replay.js",
+        "web/data/race.json",
+        "web/data/environment.json",
+        "data/sessions/packages/japan-2025/manifest.json",
+    ):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles/calendar-2025.json").write_text(
+        '[{"round":3,"id":"japan-2025","layout":"suzuka-2025"},'
+        '{"round":4,"id":"bahrain-2025","layout":"sakhir-2025","work":"web/data"}]'
+    )
+    (tmp_path / "data/sessions/catalog.json").write_text('{"installed":["japan-2025"]}')
+    return tmp_path
+
+
+def _circuit_menu(window):
+    menu = MenuView(window)
+    menu._cfg.no_llm = True
+    menu._cfg.round_ = 4
+    menu._cfg.driver_main = "PIA"
+    menu._cfg.driver_rival = "NOR"
+    menu._focus_idx = next(i for i, f in enumerate(menu._fields) if f.key == "view_3d")
+    return menu
+
+
+@pytest.mark.parametrize("steps,mode", [(0, View3D.OFF), (1, View3D.TEAM), (2, View3D.SL26)])
+def test_menu_3d_uses_existing_stream_and_selected_pair(
+    monkeypatch, launch_window, circuit_root, steps, mode
+):
+    session = SessionData(
+        year=2025,
+        location="Sakhir",
+        frames_by_driver={code: DriverFrames.from_frames([]) for code in ("PIA", "NOR")},
+    )
+    monkeypatch.setattr("src.arcade.views.prepare_race", lambda *args, **kwargs: session)
+    popen = Mock()
+    monkeypatch.setattr("src.arcade.companion.subprocess.Popen", popen)
+    menu = _circuit_menu(launch_window)
+    field = menu._fields[menu._focus_idx]
+    menu.on_key_press(arcade.key.RIGHT, 0)
+    assert menu._cfg.view_3d is View3D.OFF and "Strategy" in field.get_value(menu._cfg)
+    menu._toggle_strategy()
+    for _ in range(steps):
+        menu.on_key_press(arcade.key.RIGHT, 0)
+    assert field.get_value(menu._cfg) == mode.value
+    menu.on_key_press(arcade.key.ENTER, 0)
+    replay = _finish_launch(menu, launch_window)
+    request = replay._strategy_connector._request
+    assert (request.driver, request.driver2, request.no_llm) == ("PIA", "NOR", True)
+    assert replay._view_3d is mode
+    if mode is View3D.OFF:
+        popen.assert_not_called()
+        return
+    popen.assert_called_once()
+    command = popen.call_args.args[0]
+    from src.arcade.app import STREAM_PORT
+
+    assert popen.call_args.kwargs["cwd"] == circuit_root
+    assert command[command.index("--port") + 1] == str(STREAM_PORT)
+    assert os.path.samefile(
+        popen.call_args.kwargs["env"]["F1_ARCADE_ROOT"], Path(__file__).resolve().parents[2]
+    )
+    assert "--launch" not in command and "--exit-on-disconnect" in command
+    assert ("--sl26" in command) == (mode is View3D.SL26)
+    launch_window.remove_handlers = Mock()
+    replay.on_hide_view()
+    replay.on_hide_view()
+    popen.return_value.terminate.assert_called_once()
+
+
+def test_unsupported_3d_keeps_menu_and_can_be_switched_off(launch_window, circuit_root):
+    menu = _circuit_menu(launch_window)
+    menu._toggle_strategy()
+    menu.on_key_press(arcade.key.LEFT, 0)
+    assert menu._cfg.view_3d is View3D.SL26
+    menu._cfg.round_ = 19
+    menu.on_key_press(arcade.key.ENTER, 0)
+    assert "No 3D circuit" in menu._error and menu._prep_thread is None
+    menu._toggle_strategy()
+    assert menu._cfg.view_3d is View3D.OFF and not menu._validate(menu._cfg)
+    assert preflight(2025, 3) == ""
+    (circuit_root / "data/sessions/catalog.json").write_text("invalid")
+    assert "catalog" in preflight(2025, 3)
+    (circuit_root / "tools/arcade_3d.py").unlink()
+    assert "3D unavailable" in preflight(2025, 4)
+
+
+@pytest.mark.parametrize("case", ["external", "bind", "spawn"])
+def test_optional_3d_isolated_from_strategy(monkeypatch, launch_window, circuit_root, case):
+    menu = _circuit_menu(launch_window)
+    menu._toggle_strategy()
+    menu._cfg.view_3d = View3D.TEAM
+    companion = Mock(side_effect=OSError("unavailable"))
+    monkeypatch.setattr("src.arcade.app.start_companion", companion)
+    if case == "external":
+        monkeypatch.setenv("F1_ARCADE_EXTERNAL_3D", "1")
+    if case == "bind":
+        monkeypatch.setattr(TelemetryStreamServer, "start", Mock(side_effect=OSError("busy")))
+    menu.on_key_press(arcade.key.ENTER, 0)
+    replay = _finish_launch(menu, launch_window)
+    assert replay._strategy_connector is not None
+    assert replay._circuit_proc is None
+    assert companion.call_count == int(case == "spawn")

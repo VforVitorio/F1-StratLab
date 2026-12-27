@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Final, NamedTuple
 
 import arcade
+from src.arcade.companion import View3D, externally_managed, preflight
 from src.arcade.config import (
     ACCENT,
     BG_COLOR,
@@ -75,6 +76,7 @@ class LaunchConfig:
     # LLM path by default. #1155.
     no_llm: bool = False
     provider: str | None = None
+    view_3d: View3D = View3D.OFF
 
 
 @dataclass
@@ -83,7 +85,7 @@ class _FormField:
 
     key: str
     label: str
-    kind: str  # "int", "round", "mode", "text", "bool", "provider"
+    kind: str  # "int", "round", "mode", "text", "bool", "choice", "provider"
     # Which of the three decisions this row belongs to: "race" picks the event,
     # "cars" picks who is followed, "pipeline" decides whether the agents run.
     # Rows are drawn in group order and a gap separates one group from the next.
@@ -390,6 +392,17 @@ def _step_provider(cfg: LaunchConfig, delta: int) -> None:
         cfg.provider = choices[(index + delta) % len(choices)]
 
 
+def _view_3d_label(cfg: LaunchConfig) -> str:
+    if externally_managed():
+        return "External" if cfg.strategy_mode else "Needs Strategy"
+    return cfg.view_3d.value if cfg.strategy_mode else "OFF · Needs Strategy"
+
+
+def _step_3d(cfg: LaunchConfig, delta: int) -> None:
+    if cfg.strategy_mode and not externally_managed():
+        cfg.view_3d = cfg.view_3d.step(delta)
+
+
 def build_menu_fields(toggle_strategy: Callable[[], None]) -> list[_FormField]:
     """Return the rows the menu can draw, in draw order.
 
@@ -461,6 +474,15 @@ def build_menu_fields(toggle_strategy: Callable[[], None]) -> list[_FormField]:
             step_left=lambda c: toggle_strategy(),
             step_right=lambda c: toggle_strategy(),
             emphasis=True,
+        ),
+        _FormField(
+            key="view_3d",
+            label="3D view",
+            kind="choice",
+            group="pipeline",
+            get_value=_view_3d_label,
+            step_left=lambda c: _step_3d(c, -1),
+            step_right=lambda c: _step_3d(c, 1),
         ),
         _FormField(
             key="provider",
@@ -593,6 +615,8 @@ class MenuView(arcade.View):
         self._cfg.strategy_mode = not self._cfg.strategy_mode
         if self._cfg.strategy_mode:
             self._cfg.year = STRATEGY_REQUIRED_YEAR
+        else:
+            self._cfg.view_3d = View3D.OFF
 
     # --- Arcade hooks ---------------------------------------------------
 
@@ -743,6 +767,8 @@ class MenuView(arcade.View):
             val.color = TEXT_PRIMARY if focused else TEXT_SECONDARY
             if f.key == "strategy":
                 val.color = SUCCESS if self._cfg.strategy_mode else TEXT_SECONDARY
+            elif f.key == "view_3d" and self._cfg.view_3d is not View3D.OFF:
+                val.color = SUCCESS
             val.x = axis + gutter
             val.y = row_y
             val.draw()
@@ -940,11 +966,15 @@ class MenuView(arcade.View):
             return "driver must be 3 letters"
         if cfg.mode_two_drivers and len(cfg.driver_rival) != 3:
             return "rival must be 3 letters"
+        if cfg.view_3d is not View3D.OFF and not cfg.strategy_mode:
+            return "3D view requires Strategy."
         if cfg.strategy_mode:
             if cfg.year != STRATEGY_REQUIRED_YEAR:
                 return f"strategy requires year {STRATEGY_REQUIRED_YEAR}"
             if not cfg.team.strip():
                 return "team required for strategy mode"
+            if cfg.view_3d is not View3D.OFF and not externally_managed():
+                return preflight(cfg.year, cfg.round_)
         return ""
 
     def launch_with(self, cfg: LaunchConfig) -> None:
@@ -994,6 +1024,7 @@ class MenuView(arcade.View):
             driver_rival=driver_rival,
             year=self._cfg.year,
             strategy_enabled=self._cfg.strategy_mode,
+            view_3d=self._cfg.view_3d,
             team=self._cfg.team,
             no_llm=self._cfg.no_llm,
             provider=self._launch_provider,
