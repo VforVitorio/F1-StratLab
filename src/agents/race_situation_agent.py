@@ -566,16 +566,15 @@ def _lap_count(lap: pd.Series, column: str) -> float:
     return int(value)
 
 
-def _agg(grp: pd.DataFrame) -> pd.Series:
-    """Aggregate lap times for one lap group into mean, std, min scalars."""
-    lt = grp["LapTime"].dt.total_seconds().dropna()
-    return pd.Series(
-        {
-            "lt_mean": lt.mean() if not lt.empty else np.nan,
-            "lt_std": lt.std(ddof=1) if len(lt) > 1 else 0.0,
-            "lt_min": lt.min() if not lt.empty else np.nan,
-        }
+def _aggregate_lap_times(lap_seconds: pd.Series) -> tuple[float, float, float]:
+    """Return the mean, sample standard deviation and minimum for one lap."""
+    times = lap_seconds.dropna()
+    stats = (
+        times.mean() if not times.empty else np.nan,
+        times.std(ddof=1) if len(times) > 1 else 0.0,
+        times.min() if not times.empty else np.nan,
     )
+    return stats
 
 
 def _zscore(series: pd.DataFrame, col: str, lap_number: int) -> float:
@@ -657,17 +656,12 @@ def _compute_laptime_features(all_laps: pd.DataFrame, lap_number: int) -> dict:
             "lap_time_trend_5": 1.0,
         }
 
-    per_lap = causal.groupby("LapNumber").apply(_agg)
-    # apply() on an empty-after-filter group can return a DataFrame with no
-    # columns at all: guard before dropna to avoid a KeyError on 'lt_mean'.
-    if "lt_mean" not in per_lap.columns:
-        return {
-            "lap_time_mean_z": 0.0,
-            "lap_time_std_z": 0.0,
-            "lap_time_min_z": 0.0,
-            "lap_time_cv": 0.0,
-            "lap_time_trend_5": 1.0,
-        }
+    # Convert once, keeping the per-lap reductions and row order for exact z-scores.
+    lap_seconds = causal["LapTime"].dt.total_seconds()
+    lap_stats = lap_seconds.groupby(causal["LapNumber"]).apply(_aggregate_lap_times)
+    per_lap = pd.DataFrame(
+        lap_stats.tolist(), index=lap_stats.index, columns=["lt_mean", "lt_std", "lt_min"]
+    )
     per_lap = per_lap.dropna(subset=["lt_mean"])
 
     lt_mean_z = _zscore(per_lap, "lt_mean", lap_number)

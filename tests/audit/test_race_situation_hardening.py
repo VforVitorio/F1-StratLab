@@ -309,3 +309,90 @@ def test_a_live_pair_still_scores(agent_at_lap_50):
     )
     assert "REFUSED" not in result, f"a live, in-range pair was refused: {result}"
     assert "P(overtake)" in result
+
+
+@pytest.fixture(scope="module")
+def lusail_sc_replay():
+    """Keep the raw race status and the replay's per-lap driver roster."""
+    from src.agents.race_situation_agent import _ensure_timedelta_laps
+    from src.simulation.replay_engine import RaceReplayEngine
+
+    replay = RaceReplayEngine(RACE_DIR, driver_code="NOR", team="McLaren")
+    states = {state["lap_number"]: state for state in replay.replay()}
+    laps = _ensure_timedelta_laps(pd.read_parquet(RACE_DIR / "laps.parquet"))
+    return laps, states
+
+
+def _score_sc_features(agent, state: dict, laps: pd.DataFrame) -> pd.DataFrame:
+    """Capture the feature row used by the direct scoring path."""
+    rows = []
+    build_features = agent._build_sc_features
+
+    def capture(*args, **kwargs):
+        features = build_features(*args, **kwargs)
+        rows.append(features.copy(deep=True))
+        return features
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(agent, "_build_sc_features", capture)
+        agent.run_direct_from_state(state, laps)
+    (features,) = rows
+    return features
+
+
+def test_sc_features_match_fresh_scoring_after_seek_repeat_and_restart(lusail_sc_replay):
+    """Reusing N27 across laps must yield the same row as a fresh scorer."""
+    from src.agents.race_situation_agent import RaceSituationAgent
+
+    laps, states = lusail_sc_replay
+    agent = RaceSituationAgent()
+    expected = {}
+    for lap in (1, 6, 7, 8, 24, 50, 57):
+        expected[lap] = _score_sc_features(RaceSituationAgent(), states[lap], laps)
+
+    for lap in (1, 6, 7, 8, 24, 50, 57, 8, 8, 50, 6, 1, 57):
+        actual = _score_sc_features(agent, states[lap], laps)
+        pd.testing.assert_frame_equal(actual, expected[lap], check_exact=True)
+
+
+def test_sc_features_refresh_after_in_place_history_correction(lusail_sc_replay):
+    """A historical correction at the same lap must invalidate the old feature row."""
+    from src.agents.race_situation_agent import RaceSituationAgent
+
+    source, states = lusail_sc_replay
+    laps = source.copy(deep=True)
+    lap = 24
+    agent = RaceSituationAgent()
+    before = _score_sc_features(agent, states[lap], laps)
+
+    corrected = laps["LapNumber"].between(lap - 3, lap - 1)
+    laps.loc[corrected, "LapTime"] *= 1.4
+    fresh = _score_sc_features(RaceSituationAgent(), states[lap], laps)
+    assert not before.equals(fresh)
+    after = _score_sc_features(agent, states[lap], laps)
+    pd.testing.assert_frame_equal(after, fresh, check_exact=True)
+
+    laps["LapTime"] = source["LapTime"]
+    restored = _score_sc_features(agent, states[lap], laps)
+    pd.testing.assert_frame_equal(restored, before, check_exact=True)
+
+
+def test_sc_features_ignore_future_lap_values_until_they_enter_history(lusail_sc_replay):
+    """Future lap-time and status edits become observable only on later laps."""
+    from src.agents.race_situation_agent import RaceSituationAgent
+
+    source, states = lusail_sc_replay
+    laps = source.copy(deep=True)
+    agent = RaceSituationAgent()
+    past, later = 24, 56
+    before = _score_sc_features(agent, states[past], laps)
+    later_before = _score_sc_features(agent, states[later], laps)
+
+    future = laps["LapNumber"].gt(past)
+    laps.loc[future, "LapTime"] *= 0.6
+    laps.loc[future, "TrackStatus"] = "4"
+    after = _score_sc_features(agent, states[past], laps)
+    pd.testing.assert_frame_equal(after, before, check_exact=True)
+
+    later_after = _score_sc_features(agent, states[later], laps)
+    assert not later_before.equals(later_after)

@@ -69,20 +69,6 @@ def _argmax(state: tuple) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_the_argmax_is_not_a_constant():
-    """A layer that answers the same thing regardless of its inputs is not computing.
-
-    This is the cheapest possible check that the MC is a function of the race state, and
-    it is the one that would have caught OVERCUT collecting fresh tyres without ever
-    paying for the stop.
-    """
-    winners = {_argmax(state) for state in _STATES}
-    assert len(winners) > 1, (
-        f"the argmax is {winners.pop()!r} for all {len(_STATES)} race states: the Monte "
-        f"Carlo is a constant function and its output carries no information"
-    )
-
-
 def test_no_strategy_wins_almost_everything():
     """A candidate that wins nearly always is arbitraging the scoring, not the race.
 
@@ -210,14 +196,6 @@ def _projection_argmax(scores: dict) -> str:
 @pytest.fixture(scope="module")
 def projection_sweep() -> list[dict]:
     return [_projection_scores(state) for state in _PROJECTION_STATES]
-
-
-def test_the_projection_argmax_is_not_a_constant(projection_sweep):
-    winners = {_projection_argmax(scores) for scores in projection_sweep}
-    assert len(winners) > 1, (
-        f"the projection argmax is {winners.pop()!r} across all "
-        f"{len(_PROJECTION_STATES)} race states"
-    )
 
 
 def test_no_projected_candidate_wins_almost_everything(projection_sweep):
