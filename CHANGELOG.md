@@ -11,6 +11,22 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.17](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.16...v2.7.17) (2026-12-27)
+
+
+### Performance
+
+* **arcade:** interpolate lap edges once per driver and validate replay identity ([29be678](https://github.com/VforVitorio/F1-StratLab/commit/29be678ac954834746c70b902907f17917f1921f))
+* **data:** reuse the original lap frame for stint corrections ([809de80](https://github.com/VforVitorio/F1-StratLab/commit/809de80c439398867c54d12fb44005015fe650be))
+* promote faster Arcade preparation and strategy replay to main ([#1531](https://github.com/VforVitorio/F1-StratLab/issues/1531)) ([004d30d](https://github.com/VforVitorio/F1-StratLab/commit/004d30d511702dcc708b28e0d33ccdda7c6c918f))
+* shorten cold Arcade loads and preserve strategy replay decisions ([#1530](https://github.com/VforVitorio/F1-StratLab/issues/1530)) ([e35a0f7](https://github.com/VforVitorio/F1-StratLab/commit/e35a0f70a04104599ea93ddf78553d061c01260e))
+* **strategy:** convert causal lap times once per feature build ([f2822e8](https://github.com/VforVitorio/F1-StratLab/commit/f2822e806d6bd639586d063b93a7f7879dfb37f5))
+
+
+### Documentation
+
+* **performance:** record the decision to keep native acceleration out of Arcade ([0cb9dcb](https://github.com/VforVitorio/F1-StratLab/commit/0cb9dcb60729380135033d2c3d811a53058d7008))
+
 ## [2.7.16](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.15...v2.7.16) (2026-12-26)
 
 ### Fixes
