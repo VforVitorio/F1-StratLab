@@ -19,9 +19,9 @@ The five batches follow the approved issue order. Use the existing checkout. Bef
 
 ## 3. Race data
 
-- [ ] 3.1 GPT-6.2 Sol high owns shared lap augmentation, backend lap cache, race-data endpoint and tests. Work in order on Telemetry #259, Telemetry #260, Telemetry #261. Reproduce each failure or cost before editing.
-- [ ] 3.2 GPT-6 Luna xhigh coordinates independent checks and integration. Verify complete and filtered responses, partial timing, failures, write isolation, per-year parallelism, same-year sharing, cancellation and refresh ordering.
-- [ ] 3.3 GPT-6.3 Astra high independently reviews the exact diff, executed evidence and remaining risks. Require APPROVED. On REJECTED, return fixes to Sol, rerun verification and repeat independent review before continuing.
+- [x] 3.1 GPT-6.2 Sol high owns shared lap augmentation, backend lap cache, race-data endpoint and tests. Work in order on Telemetry #259, Telemetry #260, Telemetry #261. Reproduce each failure or cost before editing.
+- [x] 3.2 GPT-6 Luna xhigh coordinates independent checks and integration. Verify complete and filtered responses, partial timing, failures, write isolation, per-year parallelism, same-year sharing, cancellation and refresh ordering.
+- [x] 3.3 GPT-6.3 Astra high independently reviews the exact diff, executed evidence and remaining risks. Require APPROVED. On REJECTED, return fixes to Sol, rerun verification and repeat independent review before continuing.
 
 ## 4. Stable regression checks
 

@@ -414,9 +414,8 @@ def augment_featured_laps(
     re-upload, no divergence from the published dataset, no fork of the pipeline.
 
     The join is safe: `(GP_Name, Driver, LapNumber)` is unique in the featured frame and
-    every featured row is a subset of raw. A race whose raw parquet is absent is skipped
-    with a warning rather than failing: the agents' existing fallbacks then behave as
-    they did before, which is the old status quo rather than a new failure.
+    every featured row is a subset of raw. An absent or empty raw parquet is skipped
+    with a warning so callers can use their existing fallbacks.
 
     Args:
         df: A featured laps frame, as read from `laps_featured_<year>.parquet`.
@@ -470,7 +469,7 @@ def augment_featured_laps(
             missing.append(str(gp_name))
             continue
         raw = pd.read_parquet(path)
-        if not set(RAW_COLUMNS_TO_RESTORE).issubset(raw.columns):
+        if raw.empty or not set(RAW_COLUMNS_TO_RESTORE).issubset(raw.columns):
             missing.append(str(gp_name))
             continue
         # Correct tyre-stint metadata the live-timing feed published wrong, BEFORE the
