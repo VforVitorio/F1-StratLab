@@ -3,18 +3,12 @@ Tests for the simulation service and its SSE endpoint.
 
 Two kinds of coverage live here:
 
-1. Unit test against ``simulate_race`` directly — confirms the generator emits
-   the documented frame order (``start`` first, at least one ``lap``, one
-   ``summary`` last) when driven with a ``SimConfig(no_llm=True)`` config on a
-   small lap window. The no-LLM path is chosen deliberately so that LM Studio
-   / OpenAI do not have to be running in CI: sub-agent stubs kick in whenever
-   an ``APIConnectionError`` surfaces, keeping the run deterministic.
+1. The ``simulate_race`` generator uses local inference to replay Melbourne
+   laps 5 through 7 with ``no_llm=True``.
 
-2. Integration test against the ``/api/v1/strategy/simulate`` endpoint using
-   ``starlette.testclient.TestClient.stream`` — the exact pattern the manual
-   smoke test used. The mini-app only mounts ``strategy.router`` so we avoid
-   pulling ``backend.main`` (which imports FastMCP, Supabase, etc.) and the
-   test stays hermetic.
+2. The ``/api/v1/strategy/simulate`` test reads the same lap window through
+   ``starlette.testclient.TestClient.stream`` with just ``strategy.router``
+   mounted.
 
 Both tests skip cleanly when either the featured parquet or the race
 directory for ``2025/Melbourne`` is missing, so contributors without the
@@ -23,6 +17,7 @@ full data set still get a green suite.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -72,6 +67,16 @@ def _ensure_backend_on_path() -> None:
         sys.path.insert(0, path_str)
 
 
+def _assert_complete_melbourne_window(events: list[dict]) -> None:
+    error_events = [event for event in events if event["type"] == "error"]
+    assert not error_events, f"no-LLM simulation emitted error frames: {error_events}"
+
+    lap_numbers = [event["data"]["lap_number"] for event in events if event["type"] == "lap"]
+    assert lap_numbers == [5, 6, 7]
+    assert [event["type"] for event in events] == ["start", "lap", "lap", "lap", "summary"]
+    assert events[-1]["data"]["status"] == {"ok_laps": 3, "error_laps": 0}
+
+
 # ---------------------------------------------------------------------------
 # Unit — simulate_race generator contract
 # ---------------------------------------------------------------------------
@@ -80,15 +85,7 @@ def _ensure_backend_on_path() -> None:
 @_skip_no_data
 @_skip_no_backend
 def test_simulate_race_emits_start_lap_summary():
-    """Generator must yield ``start`` first, at least one ``lap``, then ``summary``.
-
-    Uses a 3-lap window (laps 5..7) on Melbourne 2025 with ``no_llm=True`` so
-    no LLM backend is required. Validates the exact ordering contract the
-    SSE endpoint relies on: consumers (Arcade, curl probes) cannot lock the
-    layout until ``start`` arrives, and cannot finalise stats until
-    ``summary`` arrives. The happy path must emit ZERO ``error`` frames (this
-    guards the ``--no-llm`` class of bug, #166) and close with the summary.
-    """
+    """The no-LLM generator reports each requested lap and completes the window."""
     _ensure_backend_on_path()
     from backend.services.simulation import SimConfig, simulate_race
 
@@ -103,28 +100,10 @@ def test_simulate_race_emits_start_lap_summary():
     )
 
     events = list(simulate_race(config))
-
-    assert events, "simulate_race yielded nothing"
-    assert events[0]["type"] == "start", f"first event should be start, got {events[0]['type']}"
-    assert events[-1]["type"] == "summary", (
-        f"last event should be summary, got {events[-1]['type']}"
-    )
-
-    lap_events = [e for e in events if e["type"] == "lap"]
-    assert len(lap_events) >= 1, "expected at least one lap event in 3-lap window"
-
-    # The no-LLM happy path must not degrade to error frames. Tightened from the
-    # old "errors tolerated" contract: a per-lap crash here is exactly the
-    # --no-llm class of bug (#166) this test now guards against.
-    error_events = [e for e in events if e["type"] == "error"]
-    assert not error_events, (
-        f"no-LLM happy path emitted {len(error_events)} error frame(s) "
-        f"(--no-llm class, #166): {error_events[:2]}"
-    )
+    _assert_complete_melbourne_window(events)
 
     # Spot-check the LapDecision schema on the first lap payload.
-    first_lap = lap_events[0]["data"]
-    assert "lap_number" in first_lap
+    first_lap = events[1]["data"]
     assert "action" in first_lap
     assert "scenario_scores" in first_lap
     assert isinstance(first_lap["scenario_scores"], dict)
@@ -149,21 +128,7 @@ def test_simulate_race_emits_start_lap_summary():
 @_skip_no_data
 @_skip_no_backend
 def test_simulate_endpoint_streams_sse_frames(monkeypatch):
-    """POST /api/v1/strategy/simulate must return an SSE stream with 4+ frames.
-
-    Mounts only ``strategy.router`` on a bare FastAPI app so the test does not
-    pull ``backend.main`` (which imports FastMCP, Supabase, and other service
-    stacks). The retired voice router is no longer part of the active tree.
-    This mirrors the pattern used by the manual smoke test and keeps the
-    integration cost low enough for CI.
-
-    We assert:
-      * HTTP 200 on the streaming response,
-      * at least 4 SSE ``data:`` frames (start + >=2 laps + summary),
-      * the first ``data:`` frame parses as JSON and declares ``type=start``.
-    """
-    import json
-
+    """The endpoint sends the complete no-LLM lap window as SSE data frames."""
     _ensure_backend_on_path()
     from backend.api.v1.endpoints import strategy
     from fastapi import FastAPI
@@ -186,24 +151,18 @@ def test_simulate_endpoint_streams_sse_frames(monkeypatch):
 
     with TestClient(app) as client:
         with client.stream("POST", "/api/v1/strategy/simulate", json=payload) as response:
-            assert response.status_code == 200, response.text
+            assert response.status_code == 200, response.read()
             assert "text/event-stream" in response.headers.get("content-type", "")
 
-            data_frames: list[str] = []
-            for line in response.iter_lines():
-                if line and line.startswith("data:"):
-                    data_frames.append(line[len("data:") :].strip())
+            events = [
+                json.loads(line[len("data:") :])
+                for line in response.iter_lines()
+                if line.startswith("data:")
+            ]
 
-    assert len(data_frames) >= 4, (
-        f"expected >=4 SSE data frames (start + laps + summary), got {len(data_frames)}"
-    )
-
-    first = json.loads(data_frames[0])
-    assert first.get("type") == "start"
-    assert first["data"]["provider"] is None
+    _assert_complete_melbourne_window(events)
+    assert events[0]["data"]["provider"] is None
     assert os.environ["F1_LLM_PROVIDER"] == "lmstudio"
-    last = json.loads(data_frames[-1])
-    assert last.get("type") == "summary"
 
 
 # ---------------------------------------------------------------------------
