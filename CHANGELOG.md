@@ -11,6 +11,28 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.17](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.16...v2.7.17) (2026-12-27)
+
+### Performance
+
+Arcade now interpolates lap boundaries once per driver. Three paired cold builds per circuit used identical local FastF1 inputs and an empty replay cache on Windows.
+
+| 2025 race | Before | After | Time saved |
+| --- | ---: | ---: | ---: |
+| Qatar | 101.68 s | 13.18 s | 87.0% |
+| Australia | 98.86 s | 12.47 s | 87.4% |
+| Japan | 112.23 s | 15.88 s | 85.9% |
+
+- Offline decisions for Norris at Lusail took 96.67 ms before and 92.16 ms after, a 4.7% reduction across ten replay medians. The strategy engine still uses 500 common Monte Carlo simulations per decision.
+- For a loaded season, the first race-data request took 25.9% less time in Qatar, 7.6% less in Australia and 7.4% less in Japan.
+- Stint repair reuses the original lap data, saving two Parquet reads on a 2025 season load.
+
+### Fixes and limitations
+
+- Reject mismatched replay files and check older tyre windows against raw data when available.
+- Cold preparation used about 65 MiB more peak memory at Suzuka. Initial downloads and application startup are outside the timing comparison.
+- Two temporary OSV exceptions for unpatched LightGBM and Pillow advisories expire on 2027-01-10. Both Dependabot alerts remain open.
+
 ## [2.7.16](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.15...v2.7.16) (2026-12-26)
 
 ### Fixes
