@@ -30,6 +30,13 @@ from src.f1_strat_manager.gp_slugs import (
     resolve_gp_key,
     resolve_gp_slug,
 )
+from src.nlp.rcm_state import (
+    ReplayRCMRow,
+    ReplayRCMWindow,
+    decision_times,
+    offer_rcm_history,
+    schedule_rcm,
+)
 
 __all__ = [
     "COUNTRY_SLUG_BY_GP",
@@ -269,6 +276,7 @@ class RadioPipelineRunner:
             ]
 
         self._delivery_laps = self._radio_schedule()
+        self._rcm_schedule = self._schedule_rcm()
 
         if self.eager_transcribe:
             self.prepare_transcripts()
@@ -317,6 +325,21 @@ class RadioPipelineRunner:
         if not self.disable_transcription and not self._on_arrival and not (cancelled and cancelled()):
             self._transcribe_all(cancelled)
 
+    def _schedule_rcm(self) -> pd.DataFrame:
+        if self.rcm_df.empty:
+            return self.rcm_df
+        laps = self.laps_df
+        if "GP_Name" in laps:
+            gp = resolve_gp_key(laps["GP_Name"].dropna().unique(), self.gp_name)
+            laps = laps.loc[laps["GP_Name"] == gp]
+        if "Year" in laps:
+            laps = laps.loc[laps["Year"] == self.year]
+        cutoffs = decision_times(laps, self.playback_driver)
+        rows = self.rcm_df.rename(columns={"lap_number": "lap", "date": "time"})
+        labels = pd.to_numeric(rows.get("lap", pd.Series(dtype=float)), errors="coerce").dropna()
+        last_lap = max([0, *cutoffs.index, *labels])
+        return schedule_rcm(rows, cutoffs, int(last_lap) + 1, allow_untimed_current="time" not in rows)
+
     def close(self) -> None:
         """Release the parquet DataFrames so the GC can reclaim them.
 
@@ -328,6 +351,7 @@ class RadioPipelineRunner:
         """
         self.radios_df = pd.DataFrame()
         self.rcm_df    = pd.DataFrame()
+        self._rcm_schedule = pd.DataFrame()
 
     # ── Public API ───────────────────────────────────────────────────────────
 
@@ -347,8 +371,9 @@ class RadioPipelineRunner:
     def radios_for_lap(self, lap_number: int) -> tuple[list[dict], list[dict]]:
         """Return ``(radio_dicts, rcm_dicts)`` for the given race lap.
 
-        Filters both DataFrames by ``lap_number`` and converts each row
-        to the dict shape that
+        Returns radio messages and newly visible RCMs for the decision lap.
+        The RCM list also carries a bounded prefix for strategy consumers.
+        Message rows use the dict shape that
         ``strategy_orchestrator._to_radio_message`` and
         ``strategy_orchestrator._to_rcm_event`` accept. Radios always
         carry a transcript field (empty string when the MP3 was
@@ -373,11 +398,20 @@ class RadioPipelineRunner:
                         self._save_transcript_cache()
                 radios.append(self._radio_row_to_dict(row))
 
-        rcms: list[dict] = []
-        if not self.rcm_df.empty:
-            mask = self.rcm_df["lap_number"] == lap_number
-            for _, row in self.rcm_df[mask].iterrows():
-                rcms.append(self._rcm_row_to_dict(row))
+        legacy_cli = self.eager_transcribe and not self.disable_transcription and self.playback_driver is None
+        if self._rcm_schedule.empty:
+            if legacy_cli:
+                offer_rcm_history(self.laps_df, lap_number, self.gp_name, self.year, ())
+            return radios, []
+        prefix = self._rcm_schedule[self._rcm_schedule["available_lap"] <= lap_number]
+        history = tuple(self._rcm_row_to_dict(row) for _, row in prefix.iterrows())
+        if legacy_cli:
+            offer_rcm_history(self.laps_df, lap_number, self.gp_name, self.year, history)
+        rcms = ReplayRCMWindow(history=history)
+        for event in history:
+            if event["available_lap"] == lap_number:
+                row = {key: value for key, value in event.items() if key != "available_lap"}
+                rcms.append(ReplayRCMRow(row, history=history))
 
         return radios, rcms
 
@@ -636,10 +670,11 @@ class RadioPipelineRunner:
             racing_number = None
 
         return {
-            "message":       str(row.get("message", "") or ""),
-            "flag":          str(row.get("flag", "") or ""),
-            "category":      str(row.get("category", "") or ""),
-            "lap":           int(row["lap_number"]),
+            "message":       str(row["message"]) if pd.notna(row.get("message")) else "",
+            "flag":          str(row["flag"]) if pd.notna(row.get("flag")) else "",
+            "category":      str(row["category"]) if pd.notna(row.get("category")) else "",
+            "lap":           int(row["lap"]),
             "racing_number": racing_number,
-            "scope":         str(row.get("scope", "") or ""),
+            "scope":         str(row.get("scope") or "") if pd.notna(row.get("scope")) else "",
+            "available_lap": int(row["available_lap"]),
         }

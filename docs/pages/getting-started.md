@@ -53,12 +53,15 @@ Copy `.env.example` to `.env` to persist a provider.
 f1-prefetch --year 2025                   # the whole calendar
 f1-prefetch --year 2025 --rounds 1,3,5-8  # commas and ranges
 f1-prefetch --year 2025 --with-radio      # also fetch the team radio the agents read
-f1-prefetch --year 2025 --force           # rebuild rounds that are already cached
+f1-prefetch --year 2025 --force           # check cached rounds and rebuild rejected replays
+f1-prefetch --year 2025 --rounds 1 --refresh  # rebuild the Melbourne replay from FastF1
 ```
 
-A round whose file is already on disk is skipped without being read, which is what makes a second run cheap. The check is the presence of that file and nothing else, so it cannot see a cache left stale by a release that changed the replay format. After such a release the skip reports every round as cached and rebuilds nothing, and `--force` is the way past it.
+By default, prefetch skips existing files without reading the pickle and counts them as `unchecked (skipped)`. Use `--force` to run Arcade's normal preparation for those rounds. It reuses replays that pass the loader's checks and rebuilds rejected ones, for example after a cache version bump. Successful preparations count as `verified replay`.
 
-Rounds already cached are skipped without being loaded, so re-running it costs one filesystem check per round.
+Arcade's loader accepts a compatible legacy replay offline when local timing cannot corroborate its tyre windows. Use `--refresh` to rebuild a selected replay from FastF1 even if the loader would accept the old file. The previous replay stays on disk if preparation is unavailable or the rebuild fails. When you pass both flags, `--refresh` takes precedence.
+
+If any round fails and the run has no verified replays, prefetch returns exit code 1. Check the summary for unchecked or unavailable rounds, which can occur in a run that exits 0.
 
 `f1-eval` and `f1-pitwall` are developer tools rather than end-user surfaces. The first writes versioned markdown and JSON reports under `documents/eval_reports/` (`f1-eval registry`, `f1-eval rag`, `f1-eval calibration`, `f1-eval all`, ...); the second opens the PITWALL windows against an arcade process that is already running, which is how the UI is developed without restarting the replay.
 

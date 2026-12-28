@@ -1073,12 +1073,18 @@ class SessionLoader:
             return "compound windows end early compared with the raw lap timing"
         return None
 
-    def load(self, year: int, round_: int, gp_name: str) -> SessionData:
-        """Fetch a race session, resample every driver to 25 Hz, and cache."""
+    def load(self, year: int, round_: int, gp_name: str, *, refresh: bool = False) -> SessionData:
+        """Load a compatible replay or build it from FastF1 at 25 Hz.
+
+        A legacy replay remains usable offline when local timing cannot
+        disprove its tyre windows. Set ``refresh`` to rebuild without reading
+        the existing pickle. The existing file stays in place until the new
+        replay has been built and serialized.
+        """
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         cache_path = self._cache_path(year, round_)
 
-        if cache_path.exists():
+        if not refresh and cache_path.exists():
             try:
                 sd = self._read_cache(cache_path)
                 mismatch = self._cache_mismatch(sd, year, round_)
@@ -1247,11 +1253,16 @@ class SessionLoader:
         global_t_min: float,
         circuit_length_m: float,
     ) -> dict[str, DriverFrames]:
+        """Build replay frames and consume the loader's private extraction results."""
         # Pedal scales are decided ONCE for the session, not per frame. See
         # `_pedal_multiplier`.
         multipliers = {name: _pedal_multiplier(results, name) for name in ("throttle", "brake")}
         out: dict[str, DriverFrames] = {}
-        for r in results:
+        # Consume the private extraction results in driver order so the raw arrays
+        # can be released as each driver's replay frames are built.
+        results.reverse()
+        while results:
+            r = results.pop()
             t = r["data"]["t"] - global_t_min
             t_max_local = r["t_max"] - global_t_min
             out[r["code"]] = self._resample_driver(

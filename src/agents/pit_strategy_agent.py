@@ -41,6 +41,7 @@ from src.strategy.inference.guard_rails import (
     apply_guard_rails,
 )
 
+from src.f1_strat_manager.laps_augment import decision_laps_for_state
 from src.f1_strat_manager.provider import resolve_launch_provider
 from src.agents._shared_defaults import (
     DEFAULT_TOTAL_LAPS,
@@ -176,6 +177,7 @@ _TIGHT_PIT_BOX_SLUGS: frozenset[str] = frozenset({'Monaco', 'Marina Bay', 'Budap
 # stops N15 was actually trained on.
 _NORMAL_STOP_MIN_S: float = 2.0
 _NORMAL_STOP_MAX_S: float = 4.5
+_UNDERCUT_RATE_FALLBACK: float = 0.38
 
 CLIFF_IMMINENT_LAPS = 3    # laps_to_cliff_p10 below this → PIT_NOW
 CLIFF_SOON_LAPS     = 10   # laps_to_cliff_p10 below this → prefer harder compound
@@ -206,17 +208,10 @@ class PitAgentCFG:
     team_encoder is a sklearn LabelEncoder reconstructed from the class list in
     model_config.json, no separate .pkl needed.
 
-    team_year_median_fallback (2.8 s): N15 never exported its per-team×year medians, so
-    this constant used to stand in for EVERY call regardless of team or year (#450).
-    __post_init__ now aggregates the real medians from raw pit data
-    (_load_team_year_medians); this constant only backstops a (team, year) combo with
-    no raw data (e.g. a team's rookie season). It sits inside N15's [2.0, 4.5 s]
-    training range so an unseen combo still lands in-distribution. It is NOT the
-    centre of that range, which would be 3.25 s: real stop times are skewed toward
-    the fast end, so 2.8 is nearer the typical stop than the midpoint is.
-
-    circuit_undercut_rate and team_x_undercut_rate are pre-aggregated at startup
-    from undercut_clean.parquet so tool calls are stateless.
+    N15 uses the team's last available prior-season median from raw pit data.
+    N16 uses circuit and team success rates pooled across prior seasons. The
+    reference files do not establish when every stop or label became available
+    within a season, so the query season is excluded from all three features.
 
     Attributes:
         team_year_median_fallback: Global fallback for team_year_median feature (s).
@@ -273,17 +268,27 @@ class PitAgentCFG:
         self.undercut_threshold: float    = uc_cfg['best_threshold']
         self.dry_compounds: list[str]     = uc_cfg['dry_compounds']
 
-        # Pre-aggregate circuit and team undercut rates from N16 training parquet.
-        # This parquet is keyed by full event name; re-key to slugs for the same
-        # reason as circuit_traversal above (#448).
-        _uc = pd.read_parquet(_PROCESSED / 'undercut_labeled' / 'undercut_clean.parquet')
-        self.circuit_undercut_rate: dict = rekey_by_slug(
-            _uc.groupby('GP_Name')['undercut_success'].mean().to_dict(),
+        labels = pd.read_parquet(_PROCESSED / 'undercut_labeled' / 'undercut_clean.parquet')
+        labels = labels.dropna(subset=['undercut_success'])
+        self.circuit_undercut_rate, self.team_x_undercut_rate = self._undercut_rates(labels)
+        self._undercut_rates_through: dict[int, tuple[dict, dict]] = {}
+        if 'Year' in labels:
+            for season in labels['Year'].dropna().unique():
+                through_season = labels.loc[labels['Year'] <= season]
+                self._undercut_rates_through[int(season)] = self._undercut_rates(through_season)
+
+    @staticmethod
+    def _undercut_rates(labels: pd.DataFrame) -> tuple[dict, dict]:
+        circuit_rates = rekey_by_slug(
+            labels.groupby('GP_Name')['undercut_success'].mean().to_dict(),
             'circuit_undercut_rate',
         )
-        self.team_x_undercut_rate: dict = (
-            _uc.groupby('Team_X')['undercut_success'].mean().to_dict()
-        )
+        team_rates = labels.groupby('Team_X')['undercut_success'].mean().to_dict()
+        return circuit_rates, team_rates
+
+    def _undercut_rates_before(self, year: int) -> tuple[dict, dict]:
+        latest = max((season for season in self._undercut_rates_through if season < year), default=None)
+        return self._undercut_rates_through[latest] if latest is not None else ({}, {})
 
     def _load_team_year_medians(self) -> dict[tuple[str, int], float]:
         """Aggregate real per-(team, year) physical-stop medians from raw pit data.
@@ -302,8 +307,8 @@ class PitAgentCFG:
 
         Returns:
             Dict keyed by (team name normalised through _TEAM_ALIASES, year) → median
-            physical_stop_est in seconds. A combo absent here falls back to
-            team_year_median_fallback at read time (team_year_median_for).
+            physical_stop_est in seconds. team_year_median_for looks up the
+            latest eligible season for the team.
         """
         records: list[dict] = []
         for gp_dir in sorted((_DATA_ROOT / 'raw').glob('*/*')):
@@ -349,29 +354,23 @@ class PitAgentCFG:
         return self.circuit_traversal.get(slug, 20.0)
 
     def team_year_median_for(self, team: str, year: int) -> float:
-        """Per-(team, year) physical-stop median (s), or the global fallback if unseen.
+        """Physical-stop median from the latest season before year for a normalised team."""
+        seasons = (season for name, season in self.team_year_median if name == team and season < year)
+        latest = max(seasons, default=None)
+        if latest is None:
+            return self.team_year_median_fallback
+        return self.team_year_median[team, latest]
 
-        Args:
-            team: Team name already normalised through _TEAM_ALIASES. Callers must
-                apply that alias BEFORE this lookup so a 2025 'Racing Bulls' row
-                lands on the same key as the '2023/2024 'RB' rows it aggregated with.
-            year: Race year.
-
-        Returns:
-            Median physical_stop_est (s) for that team/year, or
-            team_year_median_fallback (2.8 s) when the combo has no raw pit data.
-        """
-        return self.team_year_median.get((team, year), self.team_year_median_fallback)
-
-    def undercut_rate_for(self, gp_name: str) -> float:
-        """Circuit undercut base rate for a GP in either keyspace (an N16 feature).
-
-        Same dual-keyspace resolution as traversal_for. Without it the FastF1 path fed
-        N16 a constant 0.38 on every circuit, which is the #448 dead-feature bug moved to
-        the sibling path rather than fixed.
-        """
+    def undercut_rate_for(self, gp_name: str, year: int | None = None) -> float:
+        """Circuit success rate in either GP keyspace, pooled before year when supplied."""
         slug = slug_from_event_name(gp_name) or gp_name
-        return self.circuit_undercut_rate.get(slug, 0.38)
+        rates = self.circuit_undercut_rate if year is None else self._undercut_rates_before(year)[0]
+        return rates.get(slug, _UNDERCUT_RATE_FALLBACK)
+
+    def team_undercut_rate_for(self, team: str, year: int) -> float:
+        """Team success rate from labels in seasons before year."""
+        _, rates = self._undercut_rates_before(year)
+        return rates.get(team, _UNDERCUT_RATE_FALLBACK)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -811,22 +810,28 @@ class PitStrategyAgent:
 
     # ── Lap data helpers ──────────────────────────────────────────────────────
 
-    def _get_lap_row(self, driver: str, lap_number: int) -> Optional[pd.Series]:
-        """Return the single self.laps_df row for driver at lap_number, or None if missing.
+    def _lap_range_error(self, lap_number: int) -> str | None:
+        """Reject requests outside the observed race laps."""
+        if lap_number < 1:
+            return f'invalid lap_number {lap_number} — laps start at 1'
+        current_lap = self.session_meta.get('current_lap')
+        if current_lap is not None and lap_number > current_lap:
+            return f'cannot query future lap {lap_number} at lap {current_lap}'
+        return None
 
-        When no exact lap match exists (common at lap 1 because FastF1 sometimes
-        omits the opening lap row, or at the very end of a stint when the LLM
-        ReAct loop reasons about a lap that has not been recorded yet), fall back
-        to the most recent prior lap for the same driver. This keeps the
-        feature-builder usable instead of forcing the caller to raise.
+    def _get_lap_row(self, driver: str, lap_number: int) -> Optional[pd.Series]:
+        """Return the requested row or the most recent earlier row for the driver.
 
         Args:
             driver: FastF1 driver abbreviation.
             lap_number: Lap number as int.
 
         Returns:
-            Pandas Series for that lap, the closest prior lap, or None.
+            Pandas Series for that lap or a prior lap, or None without visible data.
         """
+        if self.laps_df.empty or self._lap_range_error(lap_number):
+            return None
+
         # A car that is not on track this lap has no valid row, however many stale ones
         # it left behind. Without this, a driver who retired on lap 5 answers a lap-50
         # query with his lap-5 row (the prior-lap fallback below has no staleness bound,
@@ -846,11 +851,7 @@ class PitStrategyAgent:
         prior = driver_rows[driver_rows['LapNumber'] < lap_number]
         if not prior.empty:
             return prior.sort_values('LapNumber').iloc[-1]
-        # No prior lap: the query is for a lap before this driver's first recorded one
-        # (FastF1 sometimes omits lap 1). Return the earliest lap as a start-of-race
-        # stand-in. This is not the retired-car case, which the presence guard above and
-        # the prior-lap branch already handle.
-        return driver_rows.sort_values('LapNumber').iloc[0]
+        return None
 
     def _get_position_map(self, lap_number: int) -> dict[str, float]:
         """Return {driver: position} for all drivers at lap_number with valid position.
@@ -861,6 +862,8 @@ class PitStrategyAgent:
         Returns:
             Dict mapping driver abbreviation to race position float.
         """
+        if self.laps_df.empty or self._lap_range_error(lap_number):
+            return {}
         lap_data = self.laps_df[self.laps_df['LapNumber'] == lap_number][['Driver', 'Position']].dropna()
         return dict(zip(lap_data['Driver'], lap_data['Position']))
 
@@ -928,9 +931,8 @@ class PitStrategyAgent:
 
         Assembles features from self.laps_df, self.session_meta, and self.cfg lookups.
         tight_pit_box checks the circuit against N15's trained tight-pit-box set
-        (Monaco/Singapore/Hungary); team_year_median looks up the real aggregated
-        per-(team, year) median, falling back to cfg.team_year_median_fallback (2.8s)
-        only for a combo with no raw pit data (#450).
+        (Monaco/Singapore/Hungary). team_year_median uses the team's most recent
+        prior season or the configured fallback (2.8 s) when there is no evidence.
 
         Args:
             driver: FastF1 driver abbreviation.
@@ -1129,8 +1131,8 @@ class PitStrategyAgent:
             'pit_delta_X':           self.cfg.traversal_for(gp_name) + 4.5,
             'lap_race_pct':          lap_number / total_laps,
             'pos_X_before':          float(x_row.get('Position', 10)),
-            'circuit_undercut_rate': self.cfg.undercut_rate_for(gp_name),
-            'team_x_undercut_rate':  self.cfg.team_x_undercut_rate.get(team_x, 0.38),
+            'circuit_undercut_rate': self.cfg.undercut_rate_for(gp_name, year),
+            'team_x_undercut_rate':  self.cfg.team_undercut_rate_for(team_x, year),
         }
         return pd.DataFrame([feat])[self.cfg.undercut_features]
 
@@ -1183,6 +1185,8 @@ class PitStrategyAgent:
         def driver_error(driver: str, lap_number: int) -> str | None:
             if not re.fullmatch(r'[A-Z0-9]{3}', driver):
                 return 'expected a three-character driver code'
+            if error := agent._lap_range_error(lap_number):
+                return error
             live = getattr(agent, '_live_drivers', None)
             if live is None or driver in live:
                 return None
@@ -1223,6 +1227,8 @@ class PitStrategyAgent:
             # is not (or no longer) on track (#476).
             if error := driver_error(driver, lap_number):
                 return f'Pit duration prediction REFUSED — {error}'
+            if agent._get_lap_row(driver, lap_number) is None:
+                return f'Pit duration prediction N/A — no lap data for {driver} at lap {lap_number}'
 
             # under_sc is also LLM free text. self.sc_currently_active (set only inside
             # _run_core, for the duration of one real invocation) is the RCM-confirmed
@@ -1491,13 +1497,14 @@ class PitStrategyAgent:
         self._live_drivers = set(_at_lap) | {driver} if len(_at_lap) else None
 
         team_lookup = (
-            laps[['Driver', 'Team']].drop_duplicates()
+            laps.loc[laps['LapNumber'] <= lap_number, ['Driver', 'Team']].drop_duplicates()
                 .set_index('Driver')['Team'].to_dict()
         )
         self.session_meta = {
             'gp_name':     session.event['EventName'],
             'year':        session.event['EventDate'].year,
-            'total_laps':  int(laps['LapNumber'].max()),
+            'total_laps':  getattr(session, 'total_laps', None) or DEFAULT_TOTAL_LAPS,
+            'current_lap': lap_number,
             'team_lookup': team_lookup,
         }
 
@@ -1586,14 +1593,15 @@ class PitStrategyAgent:
         on_track = {r['driver'] for r in rivals if r.get('driver')}
         self._live_drivers = on_track | {driver} if on_track else None
 
-        self.laps_df = laps_df.copy()
-        if 'LapNumber' in self.laps_df.columns:
-            self.laps_df['LapNumber'] = self.laps_df['LapNumber'].astype(int)
+        self.laps_df = decision_laps_for_state(
+            laps_df, driver, lap_number, gp_name=gp_name, year=meta.get('year')
+        )
 
         self.session_meta = {
             'gp_name':     gp_name,
             'year':        year,
             'total_laps':  total_laps,
+            'current_lap': lap_number,
             'team_lookup': team_lookup,
         }
 
@@ -1647,12 +1655,10 @@ class PitStrategyAgent:
             'laps_to_cliff': cliff,
         })
         next_compound = _parse_tool_outputs([recommendation])['compound_recommendation'] or 'MEDIUM'
-        results = [recommendation]
-        if self._get_lap_row(driver, lap) is not None:
-            results.append(duration_tool.invoke({
-                'driver': driver, 'lap_number': lap, 'compound': next_compound,
-                'compound_change': next_compound != compound, 'under_sc': self.sc_currently_active,
-            }))
+        duration = duration_tool.invoke({
+            'driver': driver, 'lap_number': lap, 'compound': next_compound,
+            'compound_change': next_compound != compound, 'under_sc': self.sc_currently_active,
+        })
 
         scores = [
             undercut_tool.invoke({'driver_x': driver, 'driver_y': rival, 'lap_number': lap})
@@ -1662,7 +1668,7 @@ class PitStrategyAgent:
         # A YES is based on the unrounded probability. Prefer it when output
         # probabilities tie after formatting, so action and target still agree.
         scores.sort(key=lambda score: score.endswith('verdict=YES'), reverse=True)
-        return _parse_tool_outputs([*results, *scores]), any(
+        return _parse_tool_outputs([recommendation, duration, *scores]), any(
             score.endswith('verdict=YES') for score in scores
         )
 

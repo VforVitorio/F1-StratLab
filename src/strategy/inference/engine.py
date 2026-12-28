@@ -38,10 +38,12 @@ from src.agents.strategy_orchestrator import (
 )
 from src.agents.position_projection import project_rejoin
 from src.f1_strat_manager.gp_slugs import resolve_gp_key
+from src.f1_strat_manager.laps_augment import decision_laps_at, decision_weather_at
 
 from src.strategy.inference import fast, rich_cadence
 from src.strategy.inference.parallel import provider_session, run_always_on
 from src.f1_strat_manager.profiles import PROFILES, Profile
+from src.nlp.rcm_state import take_rcm_history
 
 logger = logging.getLogger(__name__)
 
@@ -106,12 +108,22 @@ def run_lap(
     Raises:
         ValueError: on an unknown profile.
     """
-    # Scope BEFORE dispatch so both profiles, and therefore every surface that routes
-    # through this engine (CLI PMV, arcade), get the single-race frame (#429). Passing
-    # `race_state` lets scoping resolve a GP even when `lap_state` is None (#465), so the
-    # `_build_default_lap_state` fallback below/inside `_run_rich`/`run_no_llm_lap` always
-    # runs against an already-scoped frame instead of the season-wide one.
-    laps_df = _scope_laps_to_gp(laps_df, lap_state, race_state)
+    if profile not in PROFILES:
+        raise ValueError(f"unknown profile {profile!r}; expected one of {PROFILES}")
+
+    # The RCM handoff identifies the caller's original frame. GP scoping and the
+    # decision cutoff run next so every profile sees only available race observations.
+    session_meta = lap_state.get("session_meta") if lap_state is not None else None
+    pending_rcm_history = take_rcm_history(laps_df, race_state.lap, session_meta)
+    race_laps = _scope_laps_to_gp(laps_df, lap_state, race_state)
+    year = session_meta.get("year") if isinstance(session_meta, dict) else None
+    laps_df = decision_laps_at(race_laps, race_state.lap, year=year)
+    laps_df = decision_weather_at(laps_df, race_state.driver, race_state.lap, year=year)
+    rcm_history = getattr(race_state.rcm_events, "history", ()) or pending_rcm_history
+    if lap_state is None and (rcm_history or laps_df.empty):
+        lap_state = _build_default_lap_state(race_state, laps_df, race_laps=race_laps)
+    if rcm_history:
+        lap_state = {**lap_state, "rcm_history": rcm_history}
 
     if profile != "fast" and memory is not None:
         fast.reset_cadence(memory)
@@ -122,6 +134,8 @@ def run_lap(
     elif rich_interval is not None and rich_interval not in rich_cadence.INTERVALS:
         raise ValueError("rich_interval must be 3, 4, or 5")
     if profile in ("rich", "fast"):
+        if laps_df.empty and lap_state is not None:
+            lap_state = _rich_lap_state_with_year(lap_state, race_laps)
         memory_block = memory.block() if memory is not None else ""
         with provider_session():
             return _run_rich(
@@ -134,13 +148,10 @@ def run_lap(
                 memory=memory,
                 rich_interval=rich_interval,
             )
-    if profile == "no-llm":
-        # Imported lazily so the rich path never pays the no_llm module's agent
-        # class imports, and so a circular import can never form.
-        from src.strategy.inference.no_llm import run_no_llm_lap
+    # Imported lazily so the provider-backed paths never pay the no_llm imports.
+    from src.strategy.inference.no_llm import run_no_llm_lap
 
-        return run_no_llm_lap(race_state, laps_df, lap_state, return_agent_outputs)
-    raise ValueError(f"unknown profile {profile!r}; expected one of {PROFILES}")
+    return run_no_llm_lap(race_state, laps_df, lap_state, return_agent_outputs)
 
 
 def _rich_lap_state_with_year(
@@ -396,7 +407,12 @@ def _assemble_agent_outputs(
     return outputs
 
 
-def _build_default_lap_state(race_state: RaceState, laps_df: pd.DataFrame) -> dict[str, Any]:
+def _build_default_lap_state(
+    race_state: RaceState,
+    laps_df: pd.DataFrame,
+    *,
+    race_laps: pd.DataFrame | None = None,
+) -> dict[str, Any]:
     """Build the minimal ``lap_state`` every sub-agent expects from a bare RaceState.
 
     Lifted verbatim from ``src/arcade/strategy_pipeline._build_default_lap_state``
@@ -410,11 +426,21 @@ def _build_default_lap_state(race_state: RaceState, laps_df: pd.DataFrame) -> di
     ``_run_rich``/``run_no_llm_lap``, #465) — otherwise ``gp_name``/``year`` below read
     ``iloc[0]`` of a season-wide frame and can pick a GP unrelated to ``race_state``.
     """
-    driver_rows = laps_df[laps_df["Driver"] == race_state.driver]
-    lap_row = driver_rows[driver_rows["LapNumber"] == race_state.lap]
-    year = season_of(laps_df)
-    gp_name = str(laps_df["GP_Name"].iloc[0]) if "GP_Name" in laps_df.columns else ""
-    stint = int(lap_row["Stint"].iloc[0]) if not lap_row.empty else 1
+    lap_row = laps_df
+    if not laps_df.empty:
+        driver_rows = laps_df[laps_df["Driver"] == race_state.driver]
+        lap_row = driver_rows[driver_rows["LapNumber"] == race_state.lap]
+    # The featured data can start at lap two. Static session metadata is still known.
+    if race_laps is None:
+        race_laps = laps_df
+    year = season_of(race_laps)
+    gp_name = ""
+    if "GP_Name" in race_laps and not race_laps.empty:
+        gp_name = str(race_laps["GP_Name"].iloc[0])
+    stint = 1
+    if not lap_row.empty:
+        raw_stint = lap_row["Stint"].iloc[0]
+        stint = int(raw_stint) if pd.notna(raw_stint) else None
     team = str(lap_row["Team"].iloc[0]) if not lap_row.empty and "Team" in lap_row else "Unknown"
     lap_state = {
         "lap_number": race_state.lap,

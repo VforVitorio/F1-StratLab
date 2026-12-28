@@ -218,9 +218,9 @@ class PaceOutput:
     delta_vs_prev is the raw model delta (predicted lap_time minus Prev_LapTime).
     Negative means the driver is faster than the previous lap.
 
-    delta_vs_median is the difference between lap_time_pred and the historical
-    session median for this GP/year/compound combination. NaN when no median
-    reference is available (new circuits or sparse data).
+    delta_vs_median is the difference between lap_time_pred and the median for
+    this GP/year/compound through the requested lap. NaN when no median
+    reference is available.
 
     ci_p10 and ci_p90 are the P10/P90 bootstrap confidence bounds on
     lap_time_pred, computed over N_BOOTSTRAP perturbations of the continuous
@@ -477,18 +477,15 @@ class PaceAgent:
     def _load_reference_laps(self, processed_dir: Path) -> pd.DataFrame:
         """Load the reference laps parquet used for session median computation.
 
-        Four columns are loaded to keep the in-memory footprint small. The median
-        baseline is used by N31 to contextualise absolute predictions.
-
         Args:
             processed_dir: Root of the processed data directory.
 
         Returns:
-            DataFrame with columns GP_Name, Year, Compound, LapTime_s.
+            DataFrame with columns GP_Name, Year, Compound, LapNumber, LapTime_s.
         """
         return pd.read_parquet(
             processed_dir / "laps_featured_2025.parquet",
-            columns=["GP_Name", "Year", "Compound", "LapTime_s"],
+            columns=["GP_Name", "Year", "Compound", "LapNumber", "LapTime_s"],
         )
 
     # ── Encoding helpers ──────────────────────────────────────────────────────
@@ -778,22 +775,25 @@ class PaceAgent:
 
         return float(np.percentile(preds, 10)), float(np.percentile(preds, 90))
 
-    def _session_median(self, gp_name: str, year: int, compound: str) -> Optional[float]:
-        """Return the historical median lap time for a GP / year / compound.
+    def _session_median(
+        self, gp_name: str, year: int, compound: str, lap_number: int
+    ) -> Optional[float]:
+        """Return the median lap time for a GP, year and compound through the cutoff.
 
-        Filters self.laps_ref to the matching GP, year, and compound, then
-        returns the median of LapTime_s. N31 uses this value to contextualise
-        the absolute predicted lap time. A large positive delta_vs_median
-        signals a degrading tyre or a slower compound choice.
+        N31 uses this value to contextualise the absolute predicted lap time.
 
         Args:
             gp_name: GP name matching the GP_Name column.
             year: Race year integer.
             compound: Pirelli compound string.
+            lap_number: Latest completed lap available to the decision.
 
         Returns:
             Median lap time in seconds, or None when no matching laps exist.
         """
+        if not compound:
+            return None
+
         # The parquet spells this race 'Miami'; the replay path asks for 'Miami Gardens'.
         # Unresolved, the mask was empty for the whole race and N31 lost delta_vs_median
         # on every lap (../../documents/audits/implementation/pr3-gp-keyspace-sweep.md).
@@ -802,6 +802,7 @@ class PaceAgent:
             (self.laps_ref["GP_Name"] == stored_name)
             & (self.laps_ref["Year"] == year)
             & (self.laps_ref["Compound"] == compound)
+            & (self.laps_ref["LapNumber"] <= lap_number)
         )
         subset = self.laps_ref.loc[mask, "LapTime_s"].dropna()
         return float(subset.median()) if len(subset) > 0 else None
@@ -840,7 +841,7 @@ class PaceAgent:
 
         Builds the N06 feature vector, calls the XGBoost model, computes a
         bootstrap P10/P90 uncertainty interval, and looks up the historical
-        session median for the current GP/year/compound.
+        session median for the current GP/year/compound through the requested lap.
 
         Args:
             driver_number: Car number. A RAW feature the model splits on, not a
@@ -921,7 +922,7 @@ class PaceAgent:
         lap_time_pred = self._predict(feature_df)
         delta_vs_prev = lap_time_pred - prev_lap_time
         p10, p90 = self._bootstrap_ci(feature_df)
-        median = self._session_median(gp_name, year, compound)
+        median = self._session_median(gp_name, year, compound, lap_number)
         delta_vs_median = (lap_time_pred - median) if median is not None else float("nan")
 
         trend = "faster" if delta_vs_prev < 0 else "slower"
@@ -959,12 +960,19 @@ class PaceAgent:
 
         Returns:
             PaceOutput with all fields populated.
+
+        Raises:
+            ValueError: The driver snapshot belongs to a later lap.
         """
         d = lap_state["driver"]
         meta = lap_state["session_meta"]
         wx = lap_state.get("weather", {})
 
         lap_number = lap_state["lap_number"]
+        driver_lap = d.get("lap_number")
+        if driver_lap is not None and driver_lap > lap_number:
+            raise ValueError("driver state is ahead of the requested lap")
+
         total_laps = meta["total_laps"]
         laps_remaining = max(0, total_laps - lap_number)
 
@@ -1020,7 +1028,8 @@ class PaceAgent:
             # so sends Prev_TyreLife to the model as NaN rather than as a
             # fabricated age.
             tyre_life=_unknown_if_missing(d.get("tyre_life")),
-            compound=d.get("compound") or "MEDIUM",
+            # An absent driver has no compound to compare with the field.
+            compound=d.get("compound") or ("MEDIUM" if d else ""),
             # Plain .get, no `or` fallback: `d.get('position') or 1` collapsed a
             # missing telemetry reading AND the #428 sentinel (a stored `0`)
             # into P1, the race leader, straight into the live N06 XGBoost
