@@ -52,6 +52,7 @@ def decision_frame(monkeypatch, laps, driver, lap, year=2025):
     )
 
 
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_weather_overlay_is_capped_and_survives_parquet_roundtrip(monkeypatch, weather_race):
     featured, _, root = weather_race
     laps = augment_featured_laps(featured, 2025, data_root=root)
@@ -75,6 +76,7 @@ def test_weather_overlay_is_capped_and_survives_parquet_roundtrip(monkeypatch, w
     pd.testing.assert_frame_equal(laps[columns], featured[columns].reset_index(drop=True))
 
 
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_missing_source_or_unreliable_cutoff_clears_all_prefilled_weather(
     monkeypatch, weather_race
 ):

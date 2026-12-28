@@ -81,6 +81,7 @@ def test_stint_repair_matches_observed_prefix_after_later_seek(stint_race, monke
 
 @pytest.mark.parametrize("profile", ["rich", "fast", "no-llm"])
 @pytest.mark.parametrize("cutoff", [1, 5])
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_stint_availability_before_profile_dispatch(stint_race, monkeypatch, profile, cutoff):
     from src.strategy.inference import engine, no_llm
 
@@ -105,6 +106,7 @@ def test_stint_availability_before_profile_dispatch(stint_race, monkeypatch, pro
     assert engine.run_lap(state, laps, lap_state, profile=profile) is sentinel
 
 
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_empty_stint_prefix_keeps_known_session_metadata(stint_race, monkeypatch):
     from src.agents.race_state_builder import UNKNOWN_TYRE_LIFE
     from src.strategy.inference import engine, no_llm

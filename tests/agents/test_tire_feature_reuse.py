@@ -14,6 +14,7 @@ RACE = DATA / "raw" / "2025" / "Lusail"
 FEATURED = DATA / "processed" / "laps_featured_2025.parquet"
 
 
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_native_weather_ends_at_our_finish_even_if_a_rival_finishes_later():
     from src.agents.tire_agent import _weather_through
 

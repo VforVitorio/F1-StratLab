@@ -91,6 +91,7 @@ def _situation_adapter(monkeypatch):
 
 @pytest.mark.parametrize("make_agent", [_tire_adapter, _pit_adapter, _situation_adapter])
 @pytest.mark.parametrize("method", ["run_direct_from_state", "run_from_state"])
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_state_adapters_receive_the_final_causal_frame(
     decision_inputs, monkeypatch, make_agent, method
 ):
@@ -129,6 +130,7 @@ def test_state_adapters_receive_the_final_causal_frame(
     assert {"decision_weather", "stint_correction_windows"} <= set(laps.attrs)
 
 
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_situation_tools_restore_stint_observations_at_the_requested_lap(
     decision_inputs, monkeypatch
 ):
@@ -189,6 +191,7 @@ def test_situation_tools_restore_stint_observations_at_the_requested_lap(
 
 
 @pytest.mark.parametrize("empty", [False, True])
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_situation_keeps_clock_basis_with_no_driver_row_at_the_cutoff(
     decision_inputs, monkeypatch, empty
 ):
