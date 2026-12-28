@@ -36,12 +36,16 @@ Stage status this phase:
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import asdict, dataclass
+from io import BytesIO
+from math import sqrt
 from typing import Any
 
 from src.f1_strat_manager.data_cache import get_data_root, get_models_root
 from src.f1_strat_manager.rcm_events import RCMEvent, classify_rcm_event
+from src.nlp.radio_quality import is_usable_radio_text
 from src.strategy.eval.report import build_header, write_report
 
 NLP_NAME = "nlp"
@@ -58,6 +62,9 @@ _NER_MAX_LEN = 128  # must match the N22 training config
 _DEAD_NER_F1 = 0.15  # entity types with frozen-eval B-F1 below this are flagged dead (NR-07)
 _RCM_CORPUS_GLOB = "race_radios/2025/*/rcm.parquet"  # persisted FastF1 RCM corpus
 _ALERT_INTENTS = ("PROBLEM", "WARNING")  # radio_agent.CFG.alert_intents (the alert channel)
+_N21_NAMES = ("INFORMATION", "PROBLEM", "ORDER", "WARNING", "QUESTION")
+_N21_CSV_SHA256 = "f5ff6b25acd8bee34be3a44c9f9c8f69ff7067ac765df6e5c3c3721eebaed354"
+_N21_STAGE = "historical_intent_alerts"
 
 
 @dataclass
@@ -208,26 +215,225 @@ def _load_intent_setfit_free() -> tuple[Any, Any, dict[int, str]] | None:
     return st, head, idx_to_name
 
 
-def _intent_predictions() -> tuple[list[str], list[str]] | None:
-    """``(y_true, preds)`` for the intent labeled set, computed once (setfit-free).
-
-    Shared by ``reproduce_intent`` and ``reproduce_alert_precision`` so the
-    568 MB encoder loads and encodes the 529 messages a single time per report.
-    Returns ``None`` when the model or CSV is absent.
-    """
+def _intent_run(
+    *, historical: bool = False
+) -> tuple[tuple[list[str], list[str]] | None, StageResult, list[StageResult]]:
+    """Share a single encoder pass across the full-set and historical diagnostics."""
+    import numpy as np
     import pandas as pd
 
-    loaded = _load_intent_setfit_free()
     labeled = get_data_root() / "processed" / "radio_nlp" / "intent_labeled_data.csv"
-    if loaded is None or not labeled.exists():
-        return None
+    if not labeled.is_file():
+        return None, verify_intent_column_order(), _n21_unavailable("intent CSV absent")
+    try:
+        content = labeled.read_bytes()
+        df = pd.read_csv(BytesIO(content))
+    except (OSError, ValueError):
+        return None, verify_intent_column_order(), _n21_unavailable("intent CSV unreadable")
+    if df.empty or not {"message", "intent"}.issubset(df) or df["intent"].isna().any():
+        return (
+            None,
+            verify_intent_column_order(),
+            _n21_unavailable("intent CSV missing fields or labels"),
+        )
 
+    loaded = _load_intent_setfit_free()
+    if loaded is None:
+        return None, verify_intent_column_order(), _n21_unavailable("intent model absent")
     st, head, idx_to_name = loaded
-    df = pd.read_csv(labeled)
+    cfg_path = get_models_root() / "nlp" / _INTENT_DIR / "model_config.json"
+    names = json.loads(cfg_path.read_text(encoding="utf-8"))["intent_names"]
+    order = _intent_column_order(head, idx_to_name, names)
+    if not df["intent"].isin(idx_to_name.values()).all():
+        return None, order, _n21_unavailable("unknown intent labels")
     texts = df["message"].astype(str).tolist()
     y_true = df["intent"].tolist()
-    preds = [idx_to_name[int(c)] for c in head.predict(st.encode(texts, show_progress_bar=False))]
-    return y_true, preds
+    encoded = st.encode(texts, show_progress_bar=False)
+    classes = head.predict(encoded)
+    if any(c not in idx_to_name for c in classes):
+        return None, order, _n21_unavailable("unknown predicted intent classes")
+    preds = [idx_to_name[c] for c in classes]
+    if not historical:
+        return (y_true, preds), order, []
+
+    digest = hashlib.sha256(content).hexdigest()
+    if digest != _N21_CSV_SHA256:
+        rows = _n21_unavailable("intent CSV SHA-256 differs from the pinned N21 corpus")
+    elif (
+        order.status != "reproduced"
+        or tuple(names) != _N21_NAMES
+        or head.classes_.dtype.kind not in "iu"
+        or head.classes_.tolist() != list(range(len(_N21_NAMES)))
+    ):
+        rows = _n21_unavailable("N21 numeric intent classes or probability order unverified")
+    else:
+        probs = head.predict_proba(encoded)
+        if (
+            probs.shape != (len(df), len(_N21_NAMES))
+            or not np.isfinite(probs).all()
+            or not ((0 <= probs) & (probs <= 1)).all()
+            or not np.array_equal(classes, head.classes_[probs.argmax(axis=1)])
+        ):
+            rows = _n21_unavailable(
+                "invalid intent probabilities or disagreement with predicted class"
+            )
+        else:
+            rows = _historical_alert_rows(df["message"], y_true, classes, probs.max(axis=1))
+    return (y_true, preds), order, rows
+
+
+def _intent_predictions() -> tuple[list[str], list[str]] | None:
+    """Return full-set gold and predicted intent names for standalone diagnostics."""
+    predictions, _, _ = _intent_run()
+    return predictions
+
+
+def _n21_unavailable(reason: str) -> list[StageResult]:
+    return [StageResult(_N21_STAGE, "provenance", None, None, "pending", reason)]
+
+
+def _n21_split(labels: Any) -> tuple[Any, Any, Any]:
+    """Reconstruct N21's ordered row indices using the original numeric classes."""
+    import numpy as np
+    from sklearn.model_selection import train_test_split
+
+    train, rest = train_test_split(
+        np.arange(len(labels)), test_size=0.30, stratify=labels, random_state=42
+    )
+    validation, test = train_test_split(
+        rest, test_size=0.50, stratify=labels[rest], random_state=42
+    )
+    return train, validation, test
+
+
+def _rate(successes: int, total: int) -> str:
+    """Format a rate and its descriptive 95% Wilson interval."""
+    if total == 0:
+        return "undefined (0/0)"
+    p = successes / total
+    z = 1.96
+    scale = 1 + z**2 / total
+    center = (p + z**2 / (2 * total)) / scale
+    margin = z * sqrt(p * (1 - p) / total + z**2 / (4 * total**2)) / scale
+    return f"{p:.4f} ({successes}/{total}, 95% Wilson {center - margin:.4f}–{center + margin:.4f})"
+
+
+def _alert_policy_row(
+    name: str, gold: Any, predicted: Any, eligible: Any, accepted: Any
+) -> StageResult:
+    alert = predicted & accepted
+    tp = int((gold & alert).sum())
+    fp = int((~gold & alert).sum())
+    fn = int((gold & ~alert).sum())
+    tn = int((~gold & ~alert).sum())
+    rejected = int((~accepted).sum())
+    f1_denominator = 2 * tp + fp + fn
+    f1 = round(2 * tp / f1_denominator, 4) if f1_denominator else None
+    detail = (
+        f"TP={tp}, FP={fp}, FN={fn}, TN={tn}; precision {_rate(tp, tp + fp)}; "
+        f"recall {_rate(tp, tp + fn)}; coverage {_rate(len(gold) - rejected, len(gold))}; "
+        f"rejected={rejected}, FN by eligibility={int((gold & ~eligible).sum())}, "
+        f"confidence={int((gold & eligible & ~accepted).sum())}, "
+        f"classification={int((gold & accepted & ~predicted).sum())}"
+    )
+    return StageResult(_N21_STAGE, name, f1, None, "reproduced", detail)
+
+
+def _sweep_alert_policies(
+    gold: Any, predicted: Any, eligible: Any, confidence: Any
+) -> tuple[list[StageResult], float | None]:
+    """Select on validation alone, preferring eligibility alone on a tie."""
+    baseline_tp = gold & predicted
+    best_fp = int((~gold & predicted & eligible).sum())
+    candidate = None
+    rows = []
+    for step in range(30, 96, 5):
+        cutoff = step / 100
+        accepted = eligible & (confidence >= cutoff)
+        rows.append(
+            _alert_policy_row(
+                f"validation_confidence_{cutoff:.2f}", gold, predicted, eligible, accepted
+            )
+        )
+        fp = int((~gold & predicted & accepted).sum())
+        if fp < best_fp and not (baseline_tp & ~accepted).any():
+            candidate, best_fp = cutoff, fp
+    return rows, candidate
+
+
+def _historical_alert_rows(
+    messages: Any, y_true: list[str], classes: Any, confidence: Any
+) -> list[StageResult]:
+    import numpy as np
+
+    numeric = {name: index for index, name in enumerate(_N21_NAMES)}
+    labels = np.array([numeric[name] for name in y_true])
+    train, validation, test = _n21_split(labels)
+    if (len(train), len(validation), len(test)) != (370, 79, 80):
+        return _n21_unavailable("unexpected N21 split sizes")
+
+    actionable = [numeric[name] for name in _ALERT_INTENTS]
+    gold = np.isin(labels, actionable)
+    predicted = np.isin(classes, actionable)
+    eligible = np.array([is_usable_radio_text(message) for message in messages])
+    baseline = np.ones(len(labels), dtype=bool)
+    sweep, candidate = _sweep_alert_policies(
+        gold[validation], predicted[validation], eligible[validation], confidence[validation]
+    )
+    selection = (
+        "no numeric cutoff improved on eligibility without losing baseline true positives"
+        if candidate is None
+        else f"validation selected {candidate:.2f} for exploratory comparison only"
+    )
+    rows = [
+        StageResult(
+            _N21_STAGE,
+            "provenance",
+            None,
+            None,
+            "reproduced",
+            f"N21 CSV SHA-256 {_N21_CSV_SHA256}; numeric classes 0–4 in N21 order; "
+            "stratified seed 42 on both splits (370 train, 79 validation, 80 test). "
+            "Policy values are binary F1. Coverage is the share passing all gates, across "
+            "all classes. Rejected positives count as FN. Test baseline already known. "
+            "Intervals describe sampling uncertainty under independent rows. Unknown clip "
+            "and event provenance, small denominators and prior test exposure limit inference "
+            "to these historical texts. No audio or 2025 accuracy claim.",
+        ),
+        StageResult(
+            _N21_STAGE,
+            "exploratory_cutoff",
+            candidate,
+            None,
+            "reproduced",
+            f"{selection}; no deployed cutoff. Intent only due to cross-task overlap "
+            "with sentiment training texts.",
+        ),
+    ]
+    for name, ids in (("validation", validation), ("historical_test", test)):
+        rows.extend(
+            [
+                _alert_policy_row(
+                    f"{name}_baseline", gold[ids], predicted[ids], baseline[ids], baseline[ids]
+                ),
+                _alert_policy_row(
+                    f"{name}_eligibility", gold[ids], predicted[ids], eligible[ids], eligible[ids]
+                ),
+            ]
+        )
+    rows.extend(sweep)
+    if candidate is not None:
+        accepted = eligible[test] & (confidence[test] >= candidate)
+        rows.append(
+            _alert_policy_row(
+                "historical_test_exploratory", gold[test], predicted[test], eligible[test], accepted
+            )
+        )
+    return rows
+
+
+def _intent_unavailable(stage: str, metric: str) -> list[StageResult]:
+    return [StageResult(stage, metric, None, None, "pending", "intent model or labels unavailable")]
 
 
 def reproduce_intent(predictions: tuple[list[str], list[str]] | None = None) -> list[StageResult]:
@@ -245,16 +451,7 @@ def reproduce_intent(predictions: tuple[list[str], list[str]] | None = None) -> 
 
     data = predictions if predictions is not None else _intent_predictions()
     if data is None:
-        return [
-            StageResult(
-                "intent",
-                "accuracy",
-                None,
-                None,
-                "pending",
-                "intent model or intent_labeled_data.csv absent",
-            )
-        ]
+        return _intent_unavailable("intent", "accuracy")
 
     y_true, preds = data
     accuracy = float(accuracy_score(y_true, preds))
@@ -302,16 +499,7 @@ def reproduce_alert_precision(
 
     data = predictions if predictions is not None else _intent_predictions()
     if data is None:
-        return [
-            StageResult(
-                "alert_precision",
-                "precision",
-                None,
-                None,
-                "pending",
-                "intent model or intent_labeled_data.csv absent",
-            )
-        ]
+        return _intent_unavailable("alert_precision", "precision")
 
     y_true, preds = data
     gold_alert = [1 if label in _ALERT_INTENTS else 0 for label in y_true]
@@ -350,11 +538,15 @@ def verify_intent_column_order() -> StageResult:
         )
 
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    intent_names = cfg["intent_names"]
     inverse = {v: k for k, v in cfg["intent_mapping"].items()}
-    classes = [int(c) for c in joblib.load(head_path).classes_]
+    return _intent_column_order(joblib.load(head_path), inverse, cfg["intent_names"])
 
-    if len(classes) != len(intent_names):
+
+def _intent_column_order(
+    head: Any, inverse: dict[int, str], intent_names: list[str]
+) -> StageResult:
+    classes = head.classes_.tolist()
+    if not intent_names or len(classes) != len(intent_names):
         return StageResult(
             "intent",
             "predict_proba_order",
@@ -675,13 +867,20 @@ def _gated_stages() -> list[StageResult]:
 
 def collect_results() -> list[StageResult]:
     """All NLP stage results: reproduced stages, the #303 hygiene verdicts, then gated stages."""
-    intent_predictions = _intent_predictions()
+    intent_predictions, intent_order, historical = _intent_run(historical=True)
+    if intent_predictions is None:
+        intent = _intent_unavailable("intent", "accuracy")
+        alerts = _intent_unavailable("alert_precision", "precision")
+    else:
+        intent = reproduce_intent(intent_predictions)
+        alerts = reproduce_alert_precision(intent_predictions)
     _dead, dead_row = dead_ner_classes()
     return [
         *reproduce_sentiment(),
-        *reproduce_intent(intent_predictions),
-        *reproduce_alert_precision(intent_predictions),
-        verify_intent_column_order(),
+        *intent,
+        *alerts,
+        intent_order,
+        *historical,
         *reproduce_ner(),
         *reproduce_rcm(),
         dead_row,
@@ -713,10 +912,12 @@ def build_nlp_report() -> dict[str, Any]:
         / "sentiment_classifier_v1"
         / "best_roberta_sentiment.ckpt",
         "intent_head": models / "nlp" / _INTENT_DIR / "model_head.pkl",
+        "intent_encoder": models / "nlp" / _INTENT_DIR / "model.safetensors",
         "ner_bert_bio": models / "nlp" / _NER_DIR / _NER_PROD_MODEL / "bert_bio_state_dict.pt",
     }
     header = build_header(
         dataset="radio + intent labeled CSVs, entity annotations, 2025 RCM corpus",
+        seed_policy="deterministic; N21 stratified splits use seed 42",
         artifacts=artifacts,
     )
     payload = {"results": [asdict(r) for r in results]}

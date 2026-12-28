@@ -148,6 +148,11 @@ also warms Whisper and the agents before lap 1. `--no-llm` skips the LLM path;
 `--no-real-radios` skips the real radio corpus and Whisper transcription, while
 `--radio-every` can still generate synthetic messages.
 
+The radio agent ignores empty transcripts and messages made up entirely of
+noise or silence markers. Short and repeated calls remain eligible. Official
+race-control messages follow separate rules. Whisper scores stay in the
+private cache. Older transcripts work without scores or a bulk refresh.
+
 `f1-strat` starts its worker after successful 2025 preflight. Later runs in
 the same wizard session can reuse cached models when the provider mode stays
 the same. A provider mode change starts a new worker after preflight.
