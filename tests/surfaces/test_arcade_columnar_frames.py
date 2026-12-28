@@ -1,20 +1,4 @@
-"""The columnar payload serves the frames the per-object payload served (#1118).
-
-`frames_by_driver` holds fourteen parallel arrays per driver instead of one
-`FrameData` per sample. Every consumer still indexes it as a sequence, so the
-defect this file exists to catch is a column that stops lining up with its
-neighbours: a field written into the wrong slot, a channel that keeps its old
-length after a slice, an array that survives a round trip in a different order.
-None of that raises. It serves a frame built from fourteen values that never
-belonged together, and the replay renders it without complaint.
-
-The suite's other guards cannot see it. The ~60 fixtures in the sibling files
-build a list and let `SessionData.__post_init__` convert it, so they exercise
-`from_frames` and the accessor as a pair and agree with each other whichever
-way both are wrong. What is asserted here is the ONE property that pins the
-pair to something outside itself: a frame read back at index `i` equals the
-frame that went in at index `i`, field by field.
-"""
+"""Indexing, slicing and pickling preserve the fields of each columnar replay frame."""
 
 from __future__ import annotations
 
@@ -91,6 +75,7 @@ def test_every_frame_survives_the_round_trip_through_the_columns(
     """The whole contract, on every index and every field."""
     columns = DriverFrames.from_frames(frames)
     assert len(columns) == len(frames)
+    assert list(columns) == frames
     for i, original in enumerate(frames):
         assert columns[i] == original, f"frame {i}"
 
@@ -123,10 +108,6 @@ def test_an_index_past_the_end_is_refused(frames: list[FrameData]) -> None:
     columns = DriverFrames.from_frames(frames)
     with pytest.raises(IndexError):
         columns[len(frames)]
-
-
-def test_iteration_yields_every_frame_once_in_order(frames: list[FrameData]) -> None:
-    assert list(DriverFrames.from_frames(frames)) == frames
 
 
 def test_an_empty_driver_is_empty_rather_than_broken() -> None:
@@ -223,15 +204,7 @@ def test_a_slice_stays_columnar_and_holds_the_right_frames(
     assert isinstance(tail, DriverFrames)
     assert len(tail) == len(frames) - 1
     assert list(tail) == frames[1:]
+    assert list(zip(columns, tail)) == list(zip(frames, frames[1:]))
     assert list(columns[10:20]) == frames[10:20]
     assert list(columns[-3:]) == frames[-3:]
     assert list(columns[:0]) == []
-
-
-def test_consecutive_pairs_walk_the_whole_race(frames: list[FrameData]) -> None:
-    """The exact shape the lap-number guard uses, asserted on its own."""
-    columns = DriverFrames.from_frames(frames)
-    pairs = list(zip(columns, columns[1:]))
-    assert len(pairs) == len(frames) - 1
-    assert pairs[0] == (frames[0], frames[1])
-    assert pairs[-1] == (frames[-2], frames[-1])

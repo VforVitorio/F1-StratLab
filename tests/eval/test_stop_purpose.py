@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from scripts.measure_stop_purpose import _manifest_entry
+from scripts.measure_stop_purpose import _manifest_entry, _rcm_by_session, _sample_stops
 from src.strategy.eval.stop_purpose import (
     PENALTY_SERVICE,
     STRATEGIC_TYRE_CHANGE,
@@ -86,7 +86,7 @@ def test_openf1_manifest_pins_payload_and_date_range() -> None:
 
     assert entry["endpoint"] == "/v1/race_control"
     assert entry["row_count"] == 2
-    assert len(entry["sha256"]) == 64
+    assert entry["sha256"] == "eef5f717f4a8c06ad1098dfebb48ea20149f3c1bd04bce318bcbede52a48e1b2"
     assert entry["date_min_utc"] == "2025-05-25T14:00:00+00:00"
     assert entry["date_max_utc"] == "2025-05-25T14:45:00+00:00"
 
@@ -398,40 +398,26 @@ def test_same_compound_without_age_reset_is_not_called_transit() -> None:
 @pytest.mark.data
 @pytest.mark.skipif(not HAS_2025_DATA, reason="data/raw/2025 absent")
 def test_real_2025_inventory_covers_all_pit_entries_once() -> None:
-    from src.strategy.eval.projection import _neutralised_laps, green_flag_stops
-
+    rcm_by_session, _ = _rcm_by_session()
     records = []
     for race_dir in sorted((ROOT / "data" / "raw" / "2025").iterdir()):
         if not race_dir.is_dir():
             continue
         laps = pd.read_parquet(race_dir / "laps.parquet")
         metadata = json.loads((race_dir / "metadata.json").read_text(encoding="utf-8"))
-        matching_rcm = pd.DataFrame()
-        for candidate in (ROOT / "data" / "processed" / "race_radios" / "2025").glob(
-            "*/rcm.parquet"
-        ):
-            probe = pd.read_parquet(candidate)
-            if not probe.empty and int(probe["session_key"].iloc[0]) == int(
-                metadata["session_key_openf1"]
-            ):
-                matching_rcm = probe
-                break
-        sample = {
-            (str(driver), int(lap))
-            for driver, laps_for_driver in green_flag_stops(laps, _neutralised_laps(laps)).items()
-            for lap in laps_for_driver
-        }
+        session_key = int(metadata["session_key_openf1"])
         records.extend(
             build_stop_purpose_records(
                 laps,
-                matching_rcm,
+                rcm_by_session.get(session_key, pd.DataFrame()),
                 year=2025,
                 race=str(metadata["gp_name"]),
-                session_key=int(metadata["session_key_openf1"]),
-                meeting_key=int(metadata["session_key_openf1"]),
-                sample_stops=sample,
+                session_key=session_key,
+                meeting_key=session_key,
+                sample_stops=_sample_stops(laps),
             )
         )
 
     assert len(records) == 841
+    assert len({record.event_id for record in records}) == 841
     assert sum(record.in_715_sample for record in records) == 573

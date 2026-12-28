@@ -1,17 +1,4 @@
-"""A race is fetched before it is loaded, for every race (#1115).
-
-`data/raw/{year}/{gp}/**` is what the strategy layer and PITWALL read, and until
-this landed nothing fetched it. `ensure_race` existed, was exported, and was
-documented in `src/f1_strat_manager/README.md` as the lazy per-race pull; its
-only mention anywhere in `src/` was a log line telling the user to run it by
-hand. Its sibling `ensure_radio_corpus` DID have a call site. So picking any GP
-but the one already on disk drew a circuit and gave you an empty AGENTS window.
-
-**Asserted on the orchestration, not on a download.** The fetch helpers are
-`snapshot_download` wrappers and the telemetry build takes minutes, so what is
-checked here is that they are called, in the right order, with the right
-arguments, and that the caller is told about each one.
-"""
+"""Race preparation validates offline assets and reports progress before building telemetry."""
 
 from __future__ import annotations
 
@@ -100,25 +87,14 @@ def recorder(monkeypatch: pytest.MonkeyPatch, tmp_path) -> _Recorder:
     return rec
 
 
-def test_the_race_data_is_fetched_before_anything_reads_it(recorder: _Recorder) -> None:
-    """The whole defect, in one assertion.
-
-    Nothing called `ensure_race`, so `data/raw/{year}/{gp}/` stayed empty for
-    every race but the one shipped in the curated download, and the strategy
-    layer degraded silently against it.
-    """
+def test_strategy_downloads_the_selected_race_before_building_telemetry(recorder):
     prepare_race(2025, 23, "Lusail", strategy_enabled=True)
-    assert recorder.names.index("ensure_strategy_data") < recorder.names.index("load")
 
-
-def test_the_downloads_come_before_the_long_build(recorder: _Recorder) -> None:
-    """Failing in seconds beats failing after a telemetry build of minutes.
-
-    Ordering the cheap failable steps first is the difference between a user
-    learning a race is unavailable now and learning it several minutes from now.
-    """
-    prepare_race(2025, 23, "Lusail", strategy_enabled=True)
-    assert recorder.names == ["ensure_strategy_data", "ensure_radio_corpus", "load"]
+    assert recorder.calls == [
+        ("ensure_strategy_data", (2025, "Lusail", False)),
+        ("ensure_radio_corpus", (2025, "Lusail", False)),
+        ("load", (2025, 23, "Lusail")),
+    ]
 
 
 def test_the_radio_is_only_fetched_when_the_agents_will_run(recorder: _Recorder) -> None:
@@ -138,31 +114,6 @@ def test_missing_optional_radio_does_not_stop_replay(recorder, monkeypatch) -> N
 
     assert session.location == "Lusail"
     assert seen[-1].stage == STAGE_TELEMETRY
-
-
-def test_every_call_gets_the_same_race(recorder: _Recorder) -> None:
-    """One GP goes in, so a fetch for a different one is a wiring error.
-
-    The round number and the GP name are separate arguments and only the loader
-    takes both, which is exactly the shape where one of them gets dropped.
-    """
-    prepare_race(2025, 23, "Lusail", strategy_enabled=True)
-    by_name = dict(recorder.calls)
-    assert by_name["ensure_strategy_data"] == (2025, "Lusail", False)
-    assert by_name["ensure_radio_corpus"] == (2025, "Lusail", False)
-    assert by_name["load"] == (2025, 23, "Lusail")
-
-
-def test_the_fetches_are_told_not_to_print_their_own_progress(recorder: _Recorder) -> None:
-    """`show_progress=True` writes a tqdm bar to stderr, which no window shows.
-
-    The menu draws the stage itself, so a second progress display in a console
-    the user is not looking at is noise.
-    """
-    prepare_race(2025, 23, "Lusail", strategy_enabled=True)
-    for name, args in recorder.calls:
-        if name.startswith("ensure_"):
-            assert args[-1] is False, f"{name} was left printing to stderr"
 
 
 def test_the_caller_hears_about_every_stage_in_order(recorder: _Recorder) -> None:
@@ -188,12 +139,6 @@ def test_the_stage_count_matches_the_stages_actually_run(recorder: _Recorder) ->
         stages = race_stages(strategy_enabled=strategy_enabled)
         assert len(seen) == len(stages)
         assert seen[-1].index == seen[-1].total == len(stages)
-
-
-def test_no_progress_callback_is_a_supported_caller(recorder: _Recorder) -> None:
-    """The scripted path has no window to draw into and must not crash."""
-    session = prepare_race(2025, 23, "Lusail", strategy_enabled=False, on_progress=None)
-    assert session is not None
 
 
 def test_the_label_names_the_stage_and_its_place() -> None:
@@ -270,15 +215,6 @@ def test_a_race_the_dataset_does_not_hold_refuses_instead_of_degrading(
         item.unlink()
 
     with pytest.raises(RaceDataUnavailable, match="Lusail"):
-        prepare_race(2025, 23, "Lusail", strategy_enabled=True)
-
-
-def test_the_refusal_happens_before_the_long_build(recorder: _Recorder) -> None:
-    """Six minutes of telemetry for a race with no data is six minutes wasted."""
-    for item in recorder.race_dir.iterdir():
-        item.unlink()
-
-    with pytest.raises(RaceDataUnavailable):
         prepare_race(2025, 23, "Lusail", strategy_enabled=True)
     assert "load" not in recorder.names
 

@@ -138,18 +138,7 @@ def test_every_round_the_menu_offers_resolves_to_a_real_folder(year: int) -> Non
         if race_folder(year, label) not in folders
     ]
     assert not unresolved, f"{year}: {len(unresolved)} rounds fetch nothing: {unresolved}"
-
-
-def test_all_seventy_rounds_resolve() -> None:
-    """The number, stated so a regression is a number and not a feeling."""
-    total = sum(len(get_gp_names(year)) for year in YEARS)
-    resolved = sum(
-        1
-        for year in YEARS
-        for label in get_gp_names(year).values()
-        if race_folder(year, label) in DATASET_FOLDERS[year]
-    )
-    assert (total, resolved) == (70, 70)
+    assert len(get_gp_names(year)) == {2023: 22, 2024: 24, 2025: 24}[year]
 
 
 def test_a_spaced_label_becomes_the_underscored_folder() -> None:

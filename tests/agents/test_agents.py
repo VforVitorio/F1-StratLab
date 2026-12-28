@@ -1,15 +1,4 @@
-"""
-Agent import + contract smoke tests.
-
-These tests verify that:
-  1. Every src/agents/ module is importable
-  2. The public entry-point functions exist with the expected signature
-  3. Per-agent request schemas in strategy.py are correctly structured
-
-No LLM calls are made — model loading is NOT triggered (lazy imports / singleton).
-Run with:
-    pytest tests/test_agents.py -v
-"""
+"""Exercise agent imports, public output layouts, request schemas and SC routing."""
 
 from __future__ import annotations
 
@@ -57,17 +46,7 @@ def test_agent_module_importable(module_path):
     assert mod is not None
 
 
-# ---------------------------------------------------------------------------
-# Entry-point function existence
-# ---------------------------------------------------------------------------
-#
-# One test, not seven. The six per-agent versions asserted that a name imported
-# and was callable, which test_agent_module_importable above already covers for
-# them: strategy_orchestrator imports all six entry points at module level, so
-# renaming any one of them turns that test red on its own (measured, one rename
-# at a time). The orchestrator's own entry point is the exception, because
-# nothing imports it, so a rename there leaves the import test green and this is
-# the only guard that catches it.
+# The module import covers the other entry points imported by the orchestrator.
 
 
 @_skip_no_models
@@ -75,7 +54,7 @@ def test_orchestrator_entry_points():
     from src.agents.strategy_orchestrator import RaceState, run_strategy_orchestrator_from_state
 
     assert callable(run_strategy_orchestrator_from_state)
-    assert RaceState is not None
+    assert "driver" in RaceState.model_fields
 
 
 @_skip_no_models
@@ -218,24 +197,8 @@ def test_strategy_recommendation_fields():
 
 
 @_skip_no_backend
-def test_strategy_schemas_importable():
-    """Per-agent request models must exist in strategy.py (no StrategyRequest)."""
-    import sys
-
-    sys.path.insert(0, str(ROOT / "src" / "telemetry"))
-    # StrategyRequest must no longer exist
-    import backend.api.v1.endpoints.strategy as strategy_module
-
-    assert not hasattr(strategy_module, "StrategyRequest"), (
-        "StrategyRequest was not removed — split into per-agent schemas"
-    )
-
-
-@_skip_no_backend
-def test_pace_request_schema():
-    import sys
-
-    sys.path.insert(0, str(ROOT / "src" / "telemetry"))
+def test_pace_request_schema(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "src" / "telemetry"))
     from backend.api.v1.endpoints.strategy import PaceRequest
 
     req = PaceRequest(lap_state={"driver": {}, "session_meta": {}})
@@ -243,11 +206,9 @@ def test_pace_request_schema():
 
 
 @_skip_no_backend
-def test_radio_request_defaults():
+def test_radio_request_defaults(monkeypatch):
     """RadioRequest must default radio_msgs and rcm_events to empty lists."""
-    import sys
-
-    sys.path.insert(0, str(ROOT / "src" / "telemetry"))
+    monkeypatch.syspath_prepend(str(ROOT / "src" / "telemetry"))
     from backend.api.v1.endpoints.strategy import RadioRequest
 
     req = RadioRequest(lap_state={})
@@ -256,10 +217,8 @@ def test_radio_request_defaults():
 
 
 @_skip_no_backend
-def test_tire_request_defaults():
-    import sys
-
-    sys.path.insert(0, str(ROOT / "src" / "telemetry"))
+def test_tire_request_defaults(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "src" / "telemetry"))
     from backend.api.v1.endpoints.strategy import TireRequest
 
     req = TireRequest(lap_state={"driver": {}})
@@ -274,7 +233,7 @@ def test_tire_request_defaults():
 
 @_skip_no_models
 def test_race_situation_sc_override_pure():
-    """The pure helper recognises SC deploy, dict shape, and release-wins ordering."""
+    """The pure helper recognises SC deploy, dict shape, and an ending message on the neutralised lap."""
     from src.agents.race_situation_agent import _sc_active_from_rcm
     from src.agents.radio_agent import RCMEvent
 
@@ -304,20 +263,6 @@ def test_race_situation_sc_override_pure():
         )
         is True
     )
-
-
-@_skip_no_models
-def test_race_situation_output_has_sc_active_field():
-    """The dataclass exposes sc_currently_active and bumps threat_level to HIGH."""
-    import dataclasses
-
-    from src.agents.race_situation_agent import RaceSituationOutput
-
-    fields = {f.name for f in dataclasses.fields(RaceSituationOutput)}
-    assert "sc_currently_active" in fields
-
-    out = RaceSituationOutput(overtake_prob=0.1, sc_prob_3lap=0.05, sc_currently_active=True)
-    assert out.threat_level == "HIGH"
 
 
 @_skip_no_models

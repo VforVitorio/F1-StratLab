@@ -1,21 +1,4 @@
-"""The replay and the tower must not show two ages for one tyre (#951).
-
-`repair_tyre_stints` was applied on the way into the models (`laps_augment`) and
-on the way into PITWALL's timing tower (`session_data`), and not on the way into
-the pyglet replay, which read `TyreLife` straight off FastF1. Both surfaces come
-up from one `f1-arcade --strategy`, so on a race whose stint data needs repairing
-the compound pill and the tower's TYRE column sat on screen together showing
-different numbers, with nothing to say which to believe.
-
-Two of a trio had the fix and the third did not. Nothing caught it because each
-surface was self-consistent: the disagreement only exists across them, which is
-also why the assertion here compares the two paths rather than checking either
-one against a constant.
-
-Measured on the four 2025 races on this machine: Lusail, Monaco and Las Vegas
-come back untouched, and Melbourne moves 162 laps across 5 drivers, taking
-unknown ages from 5 to 167. That is the #988 safety-car pit-lane transit shape.
-"""
+"""FastF1 replay stint repair parity with the shared tyre-stint repair."""
 
 from __future__ import annotations
 
@@ -24,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from fastf1.core import Laps
 
 from src.arcade.data import _repair_session_stints
 from src.f1_strat_manager.tyre_stint_repair import repair_tyre_stints
@@ -118,22 +102,15 @@ def race(name: str) -> pd.DataFrame:
 
 
 @pytest.mark.parametrize("name", ["Melbourne", "Lusail", "Monaco", "Las_Vegas"])
-@pytest.mark.parametrize("column", REPAIRED_COLUMNS)
-def test_the_replay_and_the_tower_agree(name: str, column: str) -> None:
-    """The two real paths, on the same source frame, column by column.
-
-    Parametrised per column so a failure names which one drifted rather than
-    reporting that "the frames differ".
-    """
+def test_the_replay_and_the_tower_agree(name: str) -> None:
     raw = race(name)
     tower, _ = repair_tyre_stints(raw.copy())
-
     session = FakeSession(raw.copy())
-    _repair_session_stints(session)
-    replay = session.laps
 
-    both_absent = replay[column].isna() & tower[column].isna()
-    assert (both_absent | (replay[column] == tower[column])).all()
+    _repair_session_stints(session)
+
+    columns = list(REPAIRED_COLUMNS)
+    pd.testing.assert_frame_equal(session.laps[columns], tower[columns])
 
 
 def test_the_repair_actually_fires_on_the_race_that_needs_it() -> None:
@@ -196,44 +173,16 @@ def misplaced_boundary_race() -> pd.DataFrame:
     )
 
 
-@pytest.mark.parametrize("column", REPAIRED_COLUMNS)
-def test_all_three_repaired_columns_reach_the_replay(column: str) -> None:
-    """The write-back is complete, on a frame where all three actually move.
-
-    Measured on this fixture: TyreLife moves 10 rows, Stint 2 and Compound 2.
-    Dropping either of the last two from the loop is invisible on every real
-    race here and fails immediately on this one.
-    """
+def test_all_three_repaired_columns_reach_the_replay():
     raw = misplaced_boundary_race()
     tower, report = repair_tyre_stints(raw.copy())
-    assert report.boundaries_corrected == 1, "the fixture stopped exercising the boundary path"
+    assert report.boundaries_corrected == 1
 
-    session = FakeSession(raw.copy())
+    laps = Laps(raw.copy())
+    session = FakeSession(laps)
     _repair_session_stints(session)
-    replay = session.laps
 
-    moved = (raw[column] != tower[column]) & ~(raw[column].isna() & tower[column].isna())
-    assert int(moved.sum()) > 0, f"{column} does not move on this fixture, so it proves nothing"
-    both_absent = replay[column].isna() & tower[column].isna()
-    assert (both_absent | (replay[column] == tower[column])).all()
-
-
-def test_the_laps_object_survives_the_repair() -> None:
-    """The replay needs FastF1's `Laps` methods after this runs.
-
-    Replacing `session.laps` with the repair's plain DataFrame would strip
-    `pick_drivers`, which the per-driver extraction calls, and `pick_fastest`,
-    which the reference lap needs. Writing columns back preserves the object,
-    and this is what fails if someone simplifies the loop into an assignment.
-    """
-
-    class Marked(pd.DataFrame):
-        """Stands in for the `Laps` subclass: a type that must not be replaced."""
-
-        @property
-        def _constructor(self):
-            return Marked
-
-    session = FakeSession(Marked(race("Melbourne")))
-    _repair_session_stints(session)
-    assert isinstance(session.laps, Marked)
+    assert session.laps is laps  # FastF1 extraction still needs the original Laps object.
+    columns = list(REPAIRED_COLUMNS)
+    assert raw[columns].ne(tower[columns]).any().all(), "each channel must change in the fixture"
+    pd.testing.assert_frame_equal(session.laps[columns], tower[columns])

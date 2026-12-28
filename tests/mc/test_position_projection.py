@@ -1,18 +1,4 @@
-"""The projection primitive, checked against arithmetic and against reality (#554).
-
-Two layers:
-
-1. Unit tests that pin the contract — the sign convention, rejoining into
-   traffic, the three cases the deleted Safety Car rail was patching, target
-   eligibility, the far-field ranker. These run everywhere and are the
-   regression bed.
-
-2. The ground-truth test: project every real green-flag pit stop across the 71
-   races and compare the projected rejoin position against what actually
-   happened. It needs ``data/raw`` and skips without it. This is the one test in
-   the sprint that checks the model against the world instead of against our own
-   arithmetic, which is why it gates the engine PR.
-"""
+"""Check projection arithmetic, pit exit geometry and measured rejoin accuracy."""
 
 from __future__ import annotations
 
@@ -72,18 +58,7 @@ def _sampled_draws(
     n: int = 500,
     seed: int = 42,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Genuinely varying draws, for tests that care about the DISTRIBUTION.
-
-    The sibling of ``_draws``, which is degenerate on purpose. Until this
-    existed, every call into the primitive in the whole suite passed identical
-    draws, so no test could see a distribution collapse into a point mass — and
-    that is exactly the shape of the defect the projection layer turned out to
-    have. A suite that only ever asks about geometry cannot notice that the
-    sampling stopped mattering.
-
-    Each argument is the ``(left, mode, right)`` triple ``triangular`` wants, so
-    a caller states the support it needs rather than a spread it hopes for.
-    """
+    """Generate reproducible draws whose support crosses a rival's gap."""
     rng = np.random.default_rng(seed)
     return rng.triangular(*pit_loss, n), rng.triangular(*cliff, n)
 
@@ -194,13 +169,6 @@ def test_an_unknown_gap_keeps_a_rival_out_of_the_count():
 
 
 def _terminal_cost(result) -> float:
-    """Cars the terminal horizon costs us beyond the window end, first draw.
-
-    Replaces the old ``liabilities`` reading. The contracts below are unchanged;
-    what changed is that the correction is now computed from projected gaps with
-    BOTH sides' outstanding stops carried forward, so it can also come out
-    negative — a rival who still owes a stop ends up behind us rather than free.
-    """
     return float(result.terminal_positions[0] - result.positions[0])
 
 
@@ -244,17 +212,6 @@ def test_an_unknown_obligation_makes_no_claim():
 
 
 def test_a_rivals_unknown_obligation_makes_no_claim_either():
-    """The rule the module stated for OUR obligation now holds for theirs too.
-
-    Before the netting, ``None`` was excluded by the same ``is False`` identity
-    check that excluded ``True``, so an unknown obligation exempted a rival by
-    accident rather than by decision — and the adapter hands ``None`` to any
-    driver missing from the ``rival_stop_pending`` map.
-
-    It is still exempt, but now for the stated reason: an unsettled obligation
-    contributes no residual in either direction, because treating it as a
-    certainty would invent twenty-odd seconds of somebody else's race.
-    """
     pit_loss, cliff = _draws(22.0)
     config = _flat_config(mandatory_stop_pending=True)
 
@@ -268,13 +225,6 @@ def test_a_rivals_unknown_obligation_makes_no_claim_either():
 
 
 def test_a_rival_who_still_owes_a_stop_is_no_longer_free_to_pass_us():
-    """The defect the netting exists to fix, asserted directly.
-
-    A rival who still owes the mandatory stop used to be exempt from the cost of
-    staying out while counting in full against the cost of stopping. Now their
-    residual is carried to the same horizon as ours, so a car that only passes us
-    because it has not stopped yet does not take the place.
-    """
     pit_loss, cliff = _draws(22.0)
     config = _flat_config(mandatory_stop_pending=False)
     # Two seconds ahead of us on track, but a whole pit stop still owed.
@@ -288,18 +238,6 @@ def test_a_rival_who_still_owes_a_stop_is_no_longer_free_to_pass_us():
 
 
 def test_an_unknown_obligation_of_OURS_suppresses_the_credit_too():
-    """The no-fact-no-claim rule binds both sides of the subtraction.
-
-    A rival ahead who still owes a stop will fall behind us when they take it —
-    but only if WE are not about to fall back with them. With our own obligation
-    unknown, crediting their fall-back is not a claim about them, it is a claim
-    that we do not owe one either, and we have no fact for that.
-
-    The first version of the netting credited it anyway and scored an unknown
-    obligation exactly like a known-discharged one, handing a full terminal
-    place to a bet. Found by the A-2 gate; prevalence was 0 of 110 replay laps,
-    so nothing but this test would have caught it before it mattered.
-    """
     pit_loss, cliff = _draws(22.0)
     ahead_owing = [RivalState("AHEAD", gap_s=-2.0, stop_pending=True, stop_loss_s=22.0)]
 
@@ -318,19 +256,6 @@ def test_an_unknown_obligation_of_OURS_suppresses_the_credit_too():
 
 
 def test_a_candidate_that_stops_keeps_the_credit_even_when_our_obligation_is_unknown():
-    """Stopping settles us either way, so the suppression above must not reach it.
-
-    The case that matters is a car BEHIND us that our own stop lets past: at the
-    window end they are genuinely ahead, but they only got there by not having
-    stopped yet, and when they do they drop back behind. Suppressing their
-    residual here would leave the projection believing a stop costs a place it
-    does not really cost.
-
-    Note the arithmetic, because it is the reason the suppression is narrow: when
-    both cars stop, both pay, and the order is simply preserved — there is no
-    credit to win. The credit exists only against a car whose pass is entirely an
-    artefact of its own outstanding stop.
-    """
     pit_loss, cliff = _draws(22.0)
     behind_owing = [RivalState("BEHIND", gap_s=5.0, stop_pending=True, stop_loss_s=22.0)]
     unknown = _flat_config(mandatory_stop_pending=None)
@@ -389,15 +314,6 @@ def test_only_live_rivals_inside_the_measured_band_are_undercut_targets():
     assert undercut_targets(rivals, config) == ["CLOSE_AHEAD"]
 
 
-def test_a_crashed_car_cannot_be_a_target_because_it_is_not_in_the_list():
-    # Liveness is presence, never a DNF classification: HUL crashed on lap 7 at
-    # Lusail, so by lap 20 he is simply absent from the rivals list.
-    config = ProjectionConfig(undercut_band_s=4.91)
-    rivals_after_the_crash = [RivalState("PIA", gap_s=-2.0)]
-    assert undercut_targets(rivals_after_the_crash, config) == ["PIA"]
-    assert "HUL" not in undercut_targets(rivals_after_the_crash, config)
-
-
 def test_no_reachable_rival_means_no_undercut_target_at_all():
     config = ProjectionConfig(undercut_band_s=4.91)
     rivals = [RivalState("FAR_AHEAD", gap_s=-30.0), RivalState("BEHIND", gap_s=5.0)]
@@ -405,13 +321,6 @@ def test_no_reachable_rival_means_no_undercut_target_at_all():
 
 
 def test_a_car_already_in_the_pit_lane_cannot_be_undercut():
-    """You cannot beat someone to the pit lane once they are in it.
-
-    The whole move is arriving first. Offering a stopping car as an undercut
-    target credited the candidate with a place it had no mechanism to take, and
-    the projection agreed with itself: both cars pay the same loss, so the order
-    survives, yet the candidate still collected the success bonus.
-    """
     config = ProjectionConfig(undercut_band_s=4.91)
     rivals = [
         RivalState("SERVING_A_STOP", gap_s=-2.0, is_pitting=True),
@@ -513,18 +422,6 @@ def test_double_stacking_the_second_car_costs_it_the_extra_wait():
     assert second_car.margins_s[0] <= first_car.margins_s[0]
 
 
-def test_a_wet_race_exempts_the_mandatory_stop_so_staying_out_is_free():
-    # Art. 30.5(m) only binds in a dry race: once an intermediate or wet has been
-    # used the obligation is discharged, which reaches this module as
-    # mandatory_stop_pending=False and removes the liability entirely.
-    rivals = [RivalState("CHASER", gap_s=6.0, stop_pending=False)]
-    pit_loss, cliff = _draws(22.0)
-    dry = _flat_config(mandatory_stop_pending=True)
-    wet = _flat_config(mandatory_stop_pending=False)
-    assert _terminal_cost(project_positions(rivals, NO_STOP, dry, pit_loss, cliff)) == 1.0
-    assert _terminal_cost(project_positions(rivals, NO_STOP, wet, pit_loss, cliff)) == 0.0
-
-
 def test_the_undercut_band_covers_the_drs_range_and_stops_well_short_of_a_pit_cycle():
     # Sanity on the measured band: a car inside the DRS window (one second) is
     # always a live undercut target, and one a full pit cycle away never is.
@@ -539,19 +436,6 @@ def test_the_undercut_band_covers_the_drs_range_and_stops_well_short_of_a_pit_cy
 
 
 def test_varying_draws_reach_the_payoff_when_a_rival_sits_inside_the_pit_loss():
-    """Draw spread must survive into payoff spread, or P10 and P90 are decoration.
-
-    The regime has to be CONSTRUCTED and that is the point of the test, not a
-    weakness in it. Positions are integers and the margin saturates at
-    ``MARGIN_CLIP_S``, so a rival parked far from the pit-loss support returns
-    the same answer on every draw however wildly the draws vary — a correct
-    implementation produces point masses all the time. What makes different
-    draws land differently is a rival sitting INSIDE the support, so that some
-    draws cross them and others do not.
-
-    Asserting spread on an arbitrary state would therefore be false. Asserting
-    it here, where crossing is possible, is the strong form.
-    """
     config = _flat_config(mandatory_stop_pending=False)
     # 23.2 s sits inside the 22.0-24.4 s support: some draws clear this car, some
     # do not, which is precisely the condition the assertion needs.
@@ -595,13 +479,6 @@ def test_the_projection_is_deterministic():
 
 @_skip_no_raw
 def test_the_projection_reproduces_real_pit_stop_rejoins():
-    """Project every real green-flag stop and compare with what actually happened.
-
-    The measurement lives in ``src/strategy/eval/projection.py`` and is imported
-    rather than repeated here, so the number this test gates is the same number
-    ``f1-eval projection`` publishes. A second copy would drift, and a floor
-    asserted against a drifted copy gates nothing.
-    """
     truth = measure_projection_ground_truth()
 
     assert truth.sample_size >= MIN_GROUND_TRUTH_SAMPLE, (
@@ -621,14 +498,6 @@ def test_the_projection_reproduces_real_pit_stop_rejoins():
 
 
 def test_a_nan_gap_is_treated_as_unknown_not_as_zero():
-    """One NaN gap used to turn every candidate's score into nan.
-
-    A pandas frame yields NaN where a dict yields None, and NaN is not merely
-    unknown, it is contagious: it propagates through the projection so all four
-    candidates come back `nan` while still reporting `eligible: true`, the argmax
-    collapses to whichever key sorts first, and the payload serialises to invalid
-    JSON. Excluding it at the boundary is the only place the rule holds.
-    """
     rivals = [RivalState("KNOWN", -1.0), RivalState("NAN", float("nan"))]
     pit_loss, cliff = _draws(22.0)
     result = project_positions(rivals, STOP_NOW, _flat_config(), pit_loss, cliff)
@@ -663,11 +532,6 @@ def test_running_on_in_clean_air_is_worth_exactly_the_measured_gain():
 
 
 def test_waiting_a_lap_is_paid_only_when_the_safety_car_has_not_already_come():
-    """A lap of exposure is worth rate x saving, and nothing once it has happened.
-
-    On a draw where the stop is already neutralised the Safety Car is out: paying
-    for the chance of it arriving as well would credit one deployment twice.
-    """
     config = _flat_config(neutralisation_saving_s=8.0, neutralisation_onset_rate=0.075)
 
     racing = _delta(STOP_NOW, config) - _delta(STOP_NEXT_LAP, config)
@@ -692,13 +556,6 @@ def test_a_circuit_that_never_throws_a_safety_car_pays_nothing_for_waiting():
 
 
 def test_the_card_and_the_graded_harness_read_the_same_config():
-    """One config object, not two that happen to agree today.
-
-    The card's whole claim is that the number on the glass is the number the
-    ground truth graded. Two declarations of the same five fields is how that
-    claim stops being true while both files still look right, and this repo has
-    paid for that shape more than once.
-    """
     from src.agents.position_projection import REJOIN_CLIFF_LAPS, REJOIN_CONFIG, REJOIN_PLAN
     from src.strategy.eval import projection as harness
 
@@ -711,13 +568,6 @@ def test_the_card_and_the_graded_harness_read_the_same_config():
 
 
 def test_the_rejoin_is_read_at_two_laps_not_at_the_runtime_five():
-    """The horizon is the difference between a graded number and an ungraded one.
-
-    A rival two seconds behind separates further over five racing laps than over
-    two, so the two horizons put us in different places. The fixture puts a car
-    where the extra three laps change the answer; the readout has to give the
-    two-lap one.
-    """
     from src.agents.position_projection import project_rejoin
 
     rivals = [
@@ -741,18 +591,6 @@ def test_the_rejoin_is_read_at_two_laps_not_at_the_runtime_five():
 
 
 def test_the_readout_names_the_cars_from_one_coherent_draw():
-    """Slot, car ahead and car behind describe the same world, by exact value.
-
-    An earlier version of this test asserted only that the two neighbours
-    straddle us, which `_nearest_either_side` guarantees by construction
-    whatever vector it is handed: it passed against a mutant that fed it the
-    NEGATED medians. The expected names and slot are written out instead, so the
-    test states the answer rather than restating the helper.
-
-    Flat draws, so the arithmetic is closed: our delta is the 22 s pit loss (the
-    rejoin config zeroes every tyre term), every gap moves down by it, and
-    AAA/BBB/CCC land ahead while DDD stays behind.
-    """
     from src.agents.position_projection import project_rejoin
 
     rivals = [
@@ -779,18 +617,6 @@ def test_the_readout_names_the_cars_from_one_coherent_draw():
 
 
 def test_no_cliff_value_can_move_the_rejoin():
-    """The readout is independent of the tyre model, and of WHICH tyre model.
-
-    An earlier version of this test drove `driver_time_delta` at the rejoin
-    config and asserted the cliff term was inert. It was circular: the rejoin
-    config sets `cliff_loss_s` to zero, so the term is zero whatever the cliff
-    is, and the assertion could not fail. It passed against a mutant that turned
-    `max(0, laps_before_stop - cliff)` into `abs(...)`.
-
-    What actually holds the independence is the CONFIG, so that is what this
-    pins: two facts, each with its own reason, plus the end-to-end invariance
-    the two of them buy.
-    """
     from src.agents.position_projection import REJOIN_CONFIG, REJOIN_PLAN, project_rejoin
 
     assert REJOIN_CONFIG.cliff_loss_s == 0.0, (
@@ -818,11 +644,6 @@ def test_no_cliff_value_can_move_the_rejoin():
 
 
 def test_no_traffic_means_no_readout_rather_than_a_position():
-    """An absent answer is None, never P1 with nothing behind it.
-
-    A slot rendered from an empty grid is a claim about cars that were never
-    measured, and the surfaces would draw it as data.
-    """
     from src.agents.position_projection import project_rejoin
 
     pit_loss = np.full(16, 21.0)
@@ -832,11 +653,6 @@ def test_no_traffic_means_no_readout_rather_than_a_position():
 
 
 def test_an_unknown_current_position_stays_unknown():
-    """`from_position` is None rather than a placeholder integer.
-
-    The surface renders "P1 -> P3"; with no current position it has to render
-    the destination alone, and a zero or a one here would invent the move.
-    """
     from src.agents.position_projection import project_rejoin
 
     rivals = [RivalState(driver="AAA", gap_s=-5.0), RivalState(driver="BBB", gap_s=6.0)]

@@ -1,26 +1,4 @@
-"""An absent tyre age must not arrive at N15 as a real one (#832, #1008).
-
-`_tyre_life_in` used to return 1 for a missing `TyreLife`, arguing that a car
-with no recorded age has just been given a set. The argument sounds reasonable
-and picks the one value it must not: a tyre on the first lap of a stint reads 1,
-so the sentinel and the measurement were the same number and nothing downstream
-could tell an unknown from a fresh set. `race_state_builder` had already ruled
-that out in writing:
-
-    # TyreLife == 0 occurs ZERO times in 2023/2024/2025 (season minimums
-    # 2.0/2.0/1.0), so 0 is a non-colliding sentinel. The old arcade/backend
-    # default of 1 collides with real fresh-tyre laps.
-    UNKNOWN_TYRE_LIFE = 0
-
-One member of the pair had the rule and its twin did not, which is this repo's
-most frequent defect. It fires on 451 rows, 1.98% of the 2025 featured parquet,
-and it feeds the model that predicts how long a stop takes.
-
-The second half of the fix is the warning text. `min(value, ceiling)` only clips
-the top, so "the value is clipped to 50" was false for anything below the floor.
-Nothing could reach below the floor before, which is why it never showed; the
-unknown now can, so the message reports what is actually served.
-"""
+"""Preserve missing tyre age through N15 and N06 and report the value served."""
 
 from __future__ import annotations
 
@@ -49,18 +27,9 @@ ABSENT = {
 
 @pytest.mark.parametrize("shape", sorted(ABSENT))
 def test_an_absent_age_is_the_non_colliding_unknown(shape: str) -> None:
-    assert read(ABSENT[shape]) == UNKNOWN_TYRE_LIFE
-
-
-@pytest.mark.parametrize("shape", sorted(ABSENT))
-def test_an_absent_age_is_not_a_fresh_set(shape: str) -> None:
-    """The defect, stated as the assertion that catches it.
-
-    Separate from the test above because they fail for different reasons: that
-    one breaks if the constant drifts, this one breaks if the unknown ever again
-    becomes a number the data can also hold.
-    """
-    assert read(ABSENT[shape]) != read(pd.Series({"TyreLife": 1.0}))
+    served = read(ABSENT[shape])
+    assert served == UNKNOWN_TYRE_LIFE
+    assert served != 1
 
 
 def test_a_real_fresh_set_is_untouched() -> None:
@@ -70,7 +39,7 @@ def test_a_real_fresh_set_is_untouched() -> None:
 
 @pytest.mark.parametrize(
     ("stored", "served"),
-    [(2.0, 2), (17.0, 17), (49.0, 49), (50.0, 50), (63.0, 50), (200.0, 50)],
+    [(2.0, 2), (17.0, 17), (49.0, 49), (50.0, 50), (51.0, 50), (63.0, 50), (200.0, 50)],
 )
 def test_a_present_age_is_passed_through_and_clipped_at_the_ceiling(
     stored: float, served: int
@@ -78,65 +47,30 @@ def test_a_present_age_is_passed_through_and_clipped_at_the_ceiling(
     assert read(pd.Series({"TyreLife": stored})) == served
 
 
-def test_the_unknown_is_below_the_trained_floor(caplog: pytest.LogCaptureFixture) -> None:
-    """Which is what makes the absence audible instead of silent.
-
-    The envelope's floor is 1 because a tyre on its first lap reads 1, never 0.
-    Serving 0 therefore violates it by construction, and the violation is the
-    signal: N15's answer on that row is an extrapolation, not a fit.
-    """
-    with caplog.at_level(logging.WARNING):
-        read(pd.Series({"TyreLife": np.nan}))
-    assert "outside its trained range" in caplog.text
-
-
 def test_the_warning_reports_what_is_served_not_the_ceiling(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """`min` clips the top only, so naming the ceiling below the floor was a lie.
-
-    Both directions are asserted in one test because the bug is the pair: a
-    message that happens to be right above the ceiling and wrong below it reads
-    as correct in every log anyone had ever seen.
-    """
+    """Check the warning above the ceiling and below the trained floor."""
     with caplog.at_level(logging.WARNING):
         read(pd.Series({"TyreLife": float(_MAX_TRAINED_TYRE_LIFE + 13)}))
+    assert "outside its trained range" in caplog.text
     assert f"served {_MAX_TRAINED_TYRE_LIFE}" in caplog.text
 
     caplog.clear()
     with caplog.at_level(logging.WARNING):
         read(pd.Series({"TyreLife": np.nan}))
+    assert "outside its trained range" in caplog.text
+    assert "TyreLife missing" in caplog.text
     assert f"served {UNKNOWN_TYRE_LIFE}" in caplog.text
     assert f"served {_MAX_TRAINED_TYRE_LIFE}" not in caplog.text
 
 
-def test_the_absence_is_logged_at_all(caplog: pytest.LogCaptureFixture) -> None:
-    """A silent substitution is how the old value survived for two years."""
-    with caplog.at_level(logging.WARNING):
-        read(pd.Series({"TyreLife": np.nan}))
-    assert "TyreLife missing" in caplog.text
-
-
 def test_the_constant_is_shared_rather_than_retyped() -> None:
-    """The two cannot drift apart again if there is only one of them.
-
-    A local literal is what let the canonical builder and this consumer disagree
-    while both looked deliberate.
-    """
+    """The two cannot drift apart again if there is only one of them."""
     import src.agents.pit_strategy_agent as module
 
     assert module.UNKNOWN_TYRE_LIFE is UNKNOWN_TYRE_LIFE
 
-
-# ---------------------------------------------------------------------------
-# The twin. N15 was one of a pair and N06 kept the fabrication, in a form that
-# also destroyed the sentinel: `d.get("tyre_life") or 1` is 1 for a stored 0,
-# and 0 is exactly what `race_state_builder` publishes for an age it does not
-# have. So the unknown chosen in one module was rewritten as a fresh set one
-# hop later, by a line sitting three above the comment explaining why the same
-# `or` had already been removed for `position` (#628). Found by an adversarial
-# gate over the N15 fix.
-# ---------------------------------------------------------------------------
 
 PACE_SOURCE = Path(__file__).resolve().parents[2] / "src" / "agents" / "pace_agent.py"
 
@@ -164,13 +98,7 @@ def test_an_unknown_produces_no_previous_age() -> None:
 
 
 def test_run_from_state_does_not_or_the_tyre_age() -> None:
-    """The shape of the bug, not just its current value.
-
-    `or` is false for 0, so any `... or <default>` around a tyre age silently
-    rewrites the unknown. Asserting the VALUE alone would pass again the moment
-    someone reintroduces the idiom with a different default, which is how this
-    line survived the `position` fix in the same function.
-    """
+    """Reject a truthiness fallback that overwrites the published zero sentinel."""
     tree = ast.parse(PACE_SOURCE.read_text(encoding="utf-8"))
     offenders = []
     for node in ast.walk(tree):

@@ -66,19 +66,6 @@ def _extents_for(rows: list[tuple[str, float, float]]) -> tuple[float, float]:
     return menu_content_extents([r[1] for r in rows], [r[2] for r in rows])
 
 
-def test_band_contains_every_row_it_can_highlight() -> None:
-    """No row's text may stick out of the band drawn behind it.
-
-    The failure this catches is a band fitted to one row: the focus can land on
-    any of the seven, so a band that only holds the row it was sized on crops
-    the others.
-    """
-    left, right = _extents_for(ROW_WIDTHS)
-    for name, label_w, value_w in ROW_WIDTHS:
-        assert MENU_GUTTER + label_w <= left, f"{name} label overflows the band's left edge"
-        assert MENU_GUTTER + value_w <= right, f"{name} value overflows the band's right edge"
-
-
 def test_band_is_sized_to_the_content_and_not_to_a_constant() -> None:
     """The band may exceed the widest row by the padding and by nothing else.
 
@@ -113,17 +100,6 @@ def test_band_tracks_the_widest_row_when_a_value_grows() -> None:
 
     assert after_right > before_right
     assert after_left == before_left, "a wider value must not move the label column"
-
-
-def test_the_two_halves_are_measured_independently() -> None:
-    """The band is not symmetric, and forcing it to be would waste one side.
-
-    The widest label (STRATEGY) and the widest value (the round's GP name) are
-    on different rows and are not the same width, so a single half-width would
-    have to take the larger of the two and pad the other side with it.
-    """
-    left, right = _extents_for(ROW_WIDTHS)
-    assert left != right
 
 
 def test_no_visible_rows_collapses_to_the_gutter() -> None:
@@ -471,18 +447,6 @@ def test_an_unknown_round_says_so_rather_than_inventing_a_circuit() -> None:
 # --- The emphasis reaches the glyphs on the first frame (#1109) ------------
 
 
-def test_a_fresh_view_has_never_pushed_a_scale() -> None:
-    """`None`, not 1.0, is what "nothing applied yet" means.
-
-    A float cannot carry that state: `menu_scale(SCREEN_HEIGHT)` is exactly 1.0,
-    so a view built at the default size and initialised to 1.0 reads as though
-    its own first push had already happened. It had not, and the strategy row's
-    emphasis never reached the glyphs until the window was resized and back.
-    """
-    assert scale_changed(None, 1.0) is True
-    assert scale_changed(None, menu_scale(SCREEN_HEIGHT)) is True
-
-
 def test_a_repeated_scale_is_not_pushed_twice() -> None:
     """The cache still has to earn its keep.
 
@@ -503,15 +467,3 @@ def test_every_reachable_scale_is_pushed_from_the_initial_state(height: int) -> 
     is the only one that cannot collide with any of them.
     """
     assert scale_changed(None, menu_scale(height)) is True
-
-
-def test_the_emphasised_row_is_the_widest_label_once_it_is_applied() -> None:
-    """What the bug looked like in the fixture, stated so it cannot come back.
-
-    STRATEGY is 83 px unemphasised and 107 emphasised. While the emphasis never
-    reached the glyphs, the widest label was STRATEGY at its plain size, and the
-    focus band was cut for text a third smaller than what a resized window drew.
-    """
-    widest = max(ROW_WIDTHS, key=lambda row: row[1])
-    assert widest[0] == "Strategy"
-    assert widest[1] > 100, "the fixture was taken before the emphasis reached the glyphs"

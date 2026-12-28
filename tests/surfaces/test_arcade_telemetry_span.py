@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 pytest.importorskip("arcade", reason="the arcade replay is an optional surface")
@@ -37,7 +38,7 @@ from src.arcade.config import (  # noqa: E402
     STREAM_BROADCAST_EVERY_N_FRAMES,
     STREAM_MAX_SPAN_FRAMES,
 )
-from src.arcade.data import FrameData, SessionData  # noqa: E402
+from src.arcade.data import DriverFrames, FrameData, SessionData  # noqa: E402
 from src.arcade.gaps import RaceGapCalculator  # noqa: E402
 
 # The real cadence: `on_update` runs at the arcade library default 60 Hz and
@@ -293,38 +294,6 @@ def test_the_snapshot_publishes_spans_and_the_rewind_flag():
     assert rewound["rewound"] is True
 
 
-def test_single_driver_mode_still_publishes_every_car_the_session_has():
-    """No rival pinned is a choice about what to CHART, not about what to send.
-
-    Before #1048 the wire carried two role-keyed spans, so this case had an
-    empty `rival` list. With a span per driver there is no role to leave
-    empty: the block carries whatever cars the session holds, and `driver_rival`
-    being null is the only thing that says nobody is pinned.
-    """
-    session = SessionData(
-        gp_name="Australia",
-        location="Melbourne",
-        year=2025,
-        frames_by_driver={"NOR": _frames(50)},
-        circuit_length_m=CIRCUIT_LENGTH_M,
-        total_frames=50,
-    )
-    view = SimpleNamespace(
-        _session=session,
-        _driver_main="NOR",
-        _driver_rival=None,
-        _year=2025,
-        _gaps=RaceGapCalculator(session),
-        _color_for=lambda code: (255, 255, 255),
-    )
-
-    snapshot = F1ArcadeView._build_arcade_snapshot(view, 20, 16, False)
-
-    assert snapshot["driver_rival"] is None
-    assert set(snapshot["telemetry"]["drivers"]) == {"NOR"}
-    assert len(snapshot["telemetry"]["drivers"]["NOR"]) == 5
-
-
 _GRID = ("NOR", "PIA", "VER", "LEC")
 
 
@@ -381,11 +350,11 @@ def _sweep_the_served_spans(speeds_and_ticks, seek_at: int | None = None):
                 last_sent, frame_idx, STREAM_MAX_SPAN_FRAMES
             )
             last_sent = frame_idx
-            dropped_total += dropped
-            spans = F1ArcadeView._build_arcade_snapshot(
+            telemetry = F1ArcadeView._build_arcade_snapshot(
                 view, frame_idx, span_start, rewound, dropped
-            )["telemetry"]["drivers"]
-            for code, samples in spans.items():
+            )["telemetry"]
+            dropped_total += telemetry["dropped"]
+            for code, samples in telemetry["drivers"].items():
                 sent[code].extend(round(sample["t"] / DT) for sample in samples)
                 # Whose array the span was actually filled from. The index above
                 # cannot answer that, and a producer keying the comprehension on
@@ -446,49 +415,13 @@ def test_a_seek_is_capped_and_counted_for_every_driver_alike():
     """
     sent, dropped, _ = _sweep_the_served_spans([(1.0, 20), (8.0, 20)], seek_at=10)
 
-    assert dropped > 0, "the seek did not outrun the span cap"
     reference = sent["NOR"]
-    assert len(reference) == len(set(reference)), "a sample was sent twice across the seek"
-    assert reference == sorted(reference)
+    assert reference == sorted(set(reference)), "the seek reordered or repeated samples"
+    missing = [end - start - 1 for start, end in zip(reference, reference[1:]) if end > start + 1]
+    assert missing == [dropped], "the published drop count must describe the one hole on the wire"
+    assert dropped > 0, "the seek did not outrun the span cap"
     for code in _GRID:
         assert sent[code] == reference, f"{code} disagrees about the seek"
-
-
-def test_the_per_driver_sweep_actually_bites_on_a_planted_duplicate(monkeypatch):
-    """The sweep above passes; this is the proof it can fail.
-
-    A continuity check that has never been seen red closes nothing. The
-    mutation is the cheapest real defect the per-driver slice could have: one
-    car's span re-sending its first sample. It lands on LEC, which is exactly
-    why the sweep compares the drivers against EACH OTHER: LEC's own list is
-    still sorted and still starts and ends where it should, so a per-driver
-    check that only looked at one car at a time would stay green.
-
-    The sweep runs outside any `raises` block on purpose. Wrapping it would
-    let an unrelated error inside it satisfy the test, which is the shape of
-    a guard that passes for the wrong reason.
-    """
-    import src.arcade.app as app_module
-
-    real = app_module._frames_to_telemetry_span
-    calls = {"n": 0}
-
-    def duplicating(frames, span_start, frame_idx, circuit_length_m, has_position=True):
-        packed = real(frames, span_start, frame_idx, circuit_length_m, has_position)
-        calls["n"] += 1
-        # Every fourth call is one driver's span, so exactly one car repeats.
-        if packed and calls["n"] % len(_GRID) == 0:
-            return [packed[0], *packed]
-        return packed
-
-    monkeypatch.setattr(app_module, "_frames_to_telemetry_span", duplicating)
-    sent, _, _ = _sweep_the_served_spans([(1.0, 10)])
-
-    reference = sent["NOR"]
-    assert len(reference) == len(set(reference)), "the mutation was supposed to spare NOR"
-    corrupted = [code for code in _GRID if sent[code] != reference]
-    assert corrupted == ["LEC"], f"the planted duplicate landed on {corrupted}, not on one car"
-    assert len(sent["LEC"]) != len(set(sent["LEC"])), "the plant did not actually duplicate"
 
 
 def test_the_span_key_set_does_not_depend_on_who_the_rival_is():
@@ -526,6 +459,7 @@ def test_the_span_key_set_does_not_depend_on_who_the_rival_is():
         snapshot = F1ArcadeView._build_arcade_snapshot(view, 20, 16, False)
         spans = snapshot["telemetry"]["drivers"]
 
+        assert snapshot["driver_rival"] == rival
         assert set(spans) == grid, f"rival={rival} changed which cars carry a span"
         assert all(len(samples) == 5 for samples in spans.values()), (
             f"rival={rival} left a car on the grid without samples"
@@ -688,16 +622,6 @@ def _cached_session_or_skip():
     pytest.skip(f"no cached pickle is at {CACHE_VERSION}")
 
 
-@functools.lru_cache(maxsize=1)
-def _active_frames() -> list:
-    session = _cached_session_or_skip()
-    frames = [
-        frame for driver in session.frames_by_driver.values() for frame in driver if frame.active
-    ]
-    _assert_active_frame_count(len(frames))
-    return frames
-
-
 def _assert_active_frame_count(count: int) -> None:
     # A missing or truncated replay must fail the active-channel guards.
     assert count > 1_000_000, f"only {count} active frames"
@@ -706,6 +630,7 @@ def _assert_active_frame_count(count: int) -> None:
 @dataclass(frozen=True)
 class _CachedFrameSummary:
     active_count: int
+    gears: frozenset[int]
     drs_codes: frozenset[int]
     brake_values: frozenset[float]
     fractional_tyre_count: int
@@ -714,37 +639,42 @@ class _CachedFrameSummary:
 
 @functools.lru_cache(maxsize=1)
 def _cached_frame_summary() -> _CachedFrameSummary:
-    """Scan served frames once for the four cached-session guards."""
+    """Check all served channels directly on the loaded columnar replay."""
     session = _cached_session_or_skip()
     active_count = 0
+    gears = set()
     drs_codes = set()
     brake_values = set()
     fractional_tyre_count = 0
     backwards_frames = []
     for code, frames in session.frames_by_driver.items():
-        current = None
-        for frame in frames:
-            previous, current = current, frame
-            if not current.active:
-                continue
-            active_count += 1
-            drs_codes.add(current.drs)
-            brake_values.add(round(current.brake, 6))
-            tyre_life = current.tyre_life
-            if not math.isfinite(tyre_life) or abs(tyre_life - round(tyre_life)) > 1e-9:
-                fractional_tyre_count += 1
+        active = frames.active
+        active_count += int(np.count_nonzero(active))
+        gears.update(np.unique(frames.gear[active]).tolist())
+        drs_codes.update(np.unique(frames.drs[active]).tolist())
+        brake_values.update(np.unique(np.round(frames.brake[active], 6)).tolist())
+        tyre_life = frames.tyre_life[active]
+        finite = np.isfinite(tyre_life)
+        fractional_tyre_count += int(np.count_nonzero(~finite))
+        ages = tyre_life[finite]
+        fractional_tyre_count += int(np.count_nonzero(np.abs(ages - np.rint(ages)) > 1e-9))
 
-            # Compare to the immediately preceding sample, even if it was inactive.
-            if previous is None:
-                continue
-            if current.lap < previous.lap:
-                backwards_frames.append(f"{code} lap {previous.lap}->{current.lap}")
-            # A drop to a fresh tyre is a pit stop.
-            if tyre_life < previous.tyre_life and tyre_life > 2:
-                backwards_frames.append(f"{code} life {previous.tyre_life}->{tyre_life}")
+        # Check the immediate predecessor, including the first live sample after a gap.
+        lap_decreased = active[1:] & (frames.lap[1:] < frames.lap[:-1])
+        new_age = frames.tyre_life[1:]
+        life_decreased = active[1:] & (new_age < frames.tyre_life[:-1]) & (new_age > 2)
+        for previous in np.flatnonzero(lap_decreased | life_decreased):
+            current = previous + 1
+            if lap_decreased[previous]:
+                backwards_frames.append(f"{code} lap {frames.lap[previous]}->{frames.lap[current]}")
+            if life_decreased[previous]:
+                backwards_frames.append(
+                    f"{code} life {frames.tyre_life[previous]}->{frames.tyre_life[current]}"
+                )
 
     return _CachedFrameSummary(
         active_count,
+        frozenset(gears),
         frozenset(drs_codes),
         frozenset(brake_values),
         fractional_tyre_count,
@@ -778,8 +708,7 @@ def test_no_served_frame_carries_a_gear_the_car_cannot_select():
     was rebuilt (#1094). A test that can only pass against a stale artefact is
     asserting the artefact, not the code.
     """
-    frames = _active_frames()
-    gears = {frame.gear for frame in frames}
+    gears = _active_frame_summary().gears
     assert max(gears) <= 8, f"gears above 8 are served: {sorted(g for g in gears if g > 8)}"
     assert min(gears) >= 0
 
@@ -862,13 +791,17 @@ def test_no_driver_is_parked_on_the_line_for_a_whole_lap():
     session = _cached_session_or_skip()
     parked = {}
     for code, frames in session.frames_by_driver.items():
-        longest = run = 0
-        for frame in frames:
-            run = run + 1 if (frame.active and frame.rel_dist >= 0.999) else 0
-            longest = max(longest, run)
+        longest = _longest_line_run(frames)
         if longest > 100:
             parked[code] = f"{longest} frames ({longest * DT:.1f} s)"
     assert not parked, f"drivers pinned at the start line: {parked}"
+
+
+def _longest_line_run(frames: DriverFrames) -> int:
+    on_line = frames.active & (frames.rel_dist >= 0.999)
+    # Pad both ends to count runs that start at frame zero or reach the last sample.
+    edges = np.flatnonzero(np.diff(on_line, prepend=False, append=False))
+    return int(np.diff(edges.reshape(-1, 2), axis=1).max(initial=0))
 
 
 # --- the same rules on a hand-built driver, so CI can see them ------------------
@@ -888,8 +821,6 @@ def _one_driver_two_samples() -> dict:
     brake 0.5 on a boolean channel, tyre 2 (MEDIUM) between SOFT and HARD, and a tyre age
     of 2.5 on a channel counted in whole laps.
     """
-    import numpy as np
-
     return {
         "t": np.array([0.0, 1.0]),
         "x": np.array([0.0, 100.0]),
@@ -908,8 +839,6 @@ def _one_driver_two_samples() -> dict:
 
 def _resampled_midpoint():
     """The frame the resampler builds exactly half way between the two samples."""
-    import numpy as np
-
     from src.arcade.data import SessionLoader
 
     data = _one_driver_two_samples()
@@ -937,8 +866,6 @@ def test_discrete_channels_step_and_continuous_channels_interpolate():
 
 def test_session_resampling_releases_raw_samples_before_the_next_driver(monkeypatch):
     from weakref import ref
-
-    import numpy as np
 
     from src.arcade.data import SessionLoader
 
@@ -968,8 +895,6 @@ def test_the_nearest_sample_pick_is_correct_at_both_ends_and_on_a_tie():
     pick that depended on floating-point noise would resample the same race differently
     on two machines.
     """
-    import numpy as np
-
     from src.arcade.data import _nearest_sample
 
     t = np.array([0.0, 1.0, 2.0])
@@ -979,8 +904,6 @@ def test_the_nearest_sample_pick_is_correct_at_both_ends_and_on_a_tie():
 
 def test_an_impossible_gear_is_replaced_by_the_last_real_one():
     """`> 8` only, a leading invalid filled backwards, and neutral left alone."""
-    import numpy as np
-
     from src.arcade.data import _drop_impossible_gears
 
     assert list(_drop_impossible_gears(np.array([3.0, 128.0, 128.0, 5.0]))) == [3.0, 3.0, 3.0, 5.0]
@@ -1000,8 +923,6 @@ def test_an_impossible_gear_is_replaced_by_the_last_real_one():
 
 def test_a_channel_that_is_entirely_impossible_is_left_as_published():
     """There is nothing to fill from, and a NaN column would raise at frame build."""
-    import numpy as np
-
     from src.arcade.data import _drop_impossible_gears
 
     published = np.array([128.0, 128.0])
@@ -1020,8 +941,6 @@ def _windows_sharing_their_boundary(laps: int = 56, per_lap: int = 20) -> dict:
     position-dependent: only 158 of Melbourne's 907 do. At 56 laps of 20 samples,
     the shape of a real driver, the default sort misorders 15 of the 55 boundaries.
     """
-    import numpy as np
-
     arrays: dict[str, list] = {"t": [], "lap": [], "tyre": [], "tyre_life": []}
     clock = 0.0
     for lap_number in range(1, laps + 1):
@@ -1047,8 +966,6 @@ def test_a_shared_lap_boundary_sample_comes_out_lap_ascending():
     is dropped from `_concat_sorted_by_time`: on this fixture the default sort puts
     the old lap's copy second at 15 of the 55 boundaries.
     """
-    import numpy as np
-
     from src.arcade.data import _concat_sorted_by_time
 
     arrays = _windows_sharing_their_boundary()

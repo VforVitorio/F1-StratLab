@@ -151,67 +151,35 @@ def test_capture_routes_polls_each_window_without_using_the_other_sequence(monke
     assert captured["correlation"]["agents_seq"] == 1
 
 
+def _replace_value(document, path, value):
+    """Replace one existing field, including list items in screenshot evidence."""
+    target = document
+    for part in path[:-1]:
+        target = target[part]
+    target[path[-1]] = value
+
+
 def test_trace_checks_rejects_null_or_mismatched_channels():
-    corrupt = []
+    cases = [
+        (("wire", "seq"), None, "wire_seq_valid"),
+        (("tick", "arcade", "lap"), 8, "wire_and_host_decision_match"),
+        (("agents", "header", "lap"), "L 8/57", "agents_header_matches_wire"),
+        (("tick", "arcade", "location"), "Monza", "host_identity_matches_wire"),
+        (("agents", "orchestrator", "action"), "PIT NOW", "agents_action_matches_wire"),
+        (("wire", "strategy", "start", "no_llm"), False, "no_llm_confirmed_on_wire_and_host"),
+        (("data_bulk", "driver", "laps_revealed"), 0, "data_bulk_matches_wire"),
+        (("data_live_lap", "driver"), None, "data_live_matches_wire"),
+        (("data_bulk", "driver", "laps"), [], "data_bulk_matches_wire"),
+        (("data_live_lap", "driver"), {"lap": 7}, "data_live_matches_wire"),
+        (("agents", "plan_timeline", "current_lap"), 6, "agents_plan_matches_wire"),
+    ]
+    for path, value, expected_check in cases:
+        args, wire, routes = _coherent_trace()
+        _replace_value({"wire": wire, **routes}, path, value)
 
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(wire)
-    case["seq"] = None
-    corrupt.append((args, case, routes))
-
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(routes)
-    case["tick"]["arcade"]["lap"] = 8
-    corrupt.append((args, wire, case))
-
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(routes)
-    case["agents"]["header"]["lap"] = "L 8/57"
-    corrupt.append((args, wire, case))
-
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(routes)
-    case["tick"]["arcade"]["location"] = "Monza"
-    corrupt.append((args, wire, case))
-
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(routes)
-    case["agents"]["orchestrator"]["action"] = "PIT NOW"
-    corrupt.append((args, wire, case))
-
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(wire)
-    case["strategy"]["start"]["no_llm"] = False
-    corrupt.append((args, case, routes))
-
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(routes)
-    case["data_bulk"]["driver"]["laps_revealed"] = 0
-    corrupt.append((args, wire, case))
-
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(routes)
-    case["data_live_lap"]["driver"] = None
-    corrupt.append((args, wire, case))
-
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(routes)
-    case["data_bulk"]["driver"]["laps"] = []
-    corrupt.append((args, wire, case))
-
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(routes)
-    case["data_live_lap"]["driver"] = {"lap": 7}
-    corrupt.append((args, wire, case))
-
-    args, wire, routes = _coherent_trace()
-    case = deepcopy(routes)
-    case["agents"]["plan_timeline"]["current_lap"] = 6
-    corrupt.append((args, wire, case))
-
-    for args, wire, routes in corrupt:
         checks = _evaluate_trace_checks(args, wire, routes)
-        assert not all(checks.values()), checks
+
+        assert checks[expected_check] is False, (path, value, checks)
 
 
 def _sample_reports():
@@ -387,75 +355,49 @@ def test_screenshot_resolution_uses_the_audit_copy_for_stale_windows_paths():
 
 
 def test_trace_report_verifier_rejects_stale_or_missing_evidence():
-    cases = []
-
-    api, browser = _sample_reports()
-    browser["host_values"]["tick"]["seq"] = None
-    cases.append((api, browser, {"data": 10, "agents": 10}))
-
-    api, browser = _sample_reports()
-    browser["host_values"]["bulk"]["race"]["location"] = "Monza"
-    cases.append((api, browser, {"data": 10, "agents": 10}))
-
-    api, browser = _sample_reports()
-    browser["host_values"]["bulk"]["drivers"]["NOR"]["laps"][0]["lap"] = 1
-    cases.append((api, browser, {"data": 10, "agents": 10}))
-
-    api, browser = _sample_reports()
-    last = browser["host_values"]["bulk"]["drivers"]["NOR"]["laps"][0]
-    last["compound"] = "HARD"
-    last["tyre_life"] = 99
-    cases.append((api, browser, {"data": 10, "agents": 10}))
-
-    api, browser = _sample_reports()
-    browser["host_values"]["tick"]["arcade"]["year"] = 2024
-    cases.append((api, browser, {"data": 10, "agents": 10}))
-
-    api, browser = _sample_reports()
-    browser["host_values"]["agents"]["header"]["driver"] = "PIA"
-    cases.append((api, browser, {"data": 10, "agents": 10}))
-
-    api, browser = _sample_reports()
-    browser["host_values"]["agents"]["header"]["lap"] = "L 1/57"
-    cases.append((api, browser, {"data": 10, "agents": 10}))
-
-    api, browser = _sample_reports()
-    browser["host_values"]["agents"]["header"]["connection"] = "Disconnected"
-    cases.append((api, browser, {"data": 10, "agents": 10}))
-
-    api, browser = _sample_reports()
-    browser["rendered"]["agents"]["planTimeline"] = "Lap 6 of 57"
-    cases.append((api, browser, {"data": 10, "agents": 10}))
-
-    for field, value in (("position", "99"), ("number", "99"), ("driver", "PIA")):
+    data_check = "data_routes_match_wire_and_display"
+    agents_check = "host_and_agents_values_match_wire"
+    cases = [
+        (("host_values", "tick", "seq"), None, "sampled_sequences_valid"),
+        (("host_values", "bulk", "race", "location"), "Monza", data_check),
+        (("host_values", "bulk", "drivers", "NOR", "laps", 0, "lap"), 1, data_check),
+        (("host_values", "bulk", "drivers", "NOR", "laps", 0, "compound"), "HARD", data_check),
+        (("host_values", "bulk", "drivers", "NOR", "laps", 0, "tyre_life"), 99, data_check),
+        (("host_values", "tick", "arcade", "year"), 2024, "scenario_and_no_llm_match"),
+        (("host_values", "agents", "header", "driver"), "PIA", agents_check),
+        (("host_values", "agents", "header", "lap"), "L 1/57", agents_check),
+        (("host_values", "agents", "header", "connection"), "Disconnected", agents_check),
+        (("rendered", "agents", "planTimeline"), "Lap 6 of 57", "agents_plan_matches_target_lap"),
+        (("rendered", "data", "row", "position"), "99", data_check),
+        (("rendered", "data", "row", "number"), "99", data_check),
+        (("rendered", "data", "row", "driver"), "PIA", data_check),
+        (("rendered", "data", "row", "sectors"), [], data_check),
+        (("rendered", "data", "row", "last"), "1:27.000", data_check),
+        (("host_values", "live_lap", "drivers", "NOR", "lap"), 1, data_check),
+        (("errors",), ["TypeError: render failed"], "browser_has_no_errors"),
+    ]
+    for path, value, expected_check in cases:
         api, browser = _sample_reports()
-        browser["rendered"]["data"]["row"][field] = value
-        cases.append((api, browser, {"data": 10, "agents": 10}))
+        _replace_value(browser, path, value)
 
-    api, browser = _sample_reports()
-    browser["rendered"]["data"]["row"]["sectors"] = []
-    cases.append((api, browser, {"data": 10, "agents": 10}))
+        checks = evaluate_trace_reports(api, browser, {"data": 10, "agents": 10})
 
+        assert checks[expected_check] is False, (path, value, checks)
+
+
+def test_trace_report_rejects_a_wrong_sector_even_when_the_browser_display_agrees():
     api, browser = _sample_reports()
     browser["host_values"]["live_lap"]["drivers"]["NOR"]["s1"] = 99.999
     browser["rendered"]["data"]["row"]["sectors"][0] = "99.999 234"
-    cases.append((api, browser, {"data": 10, "agents": 10}))
 
+    checks = evaluate_trace_reports(api, browser, {"data": 10, "agents": 10})
+
+    assert checks["data_routes_match_wire_and_display"] is False
+
+
+def test_trace_report_requires_nonempty_screenshots():
     api, browser = _sample_reports()
-    browser["rendered"]["data"]["row"]["last"] = "1:27.000"
-    cases.append((api, browser, {"data": 10, "agents": 10}))
 
-    api, browser = _sample_reports()
-    browser["host_values"]["live_lap"]["drivers"]["NOR"]["lap"] = 1
-    cases.append((api, browser, {"data": 10, "agents": 10}))
+    checks = evaluate_trace_reports(api, browser, {"data": 0, "agents": 10})
 
-    api, browser = _sample_reports()
-    browser["errors"] = ["TypeError: render failed"]
-    cases.append((api, browser, {"data": 10, "agents": 10}))
-
-    api, browser = _sample_reports()
-    cases.append((api, browser, {"data": 0, "agents": 10}))
-
-    for api_report, browser_report, screenshot_sizes in cases:
-        checks = evaluate_trace_reports(api_report, browser_report, screenshot_sizes)
-        assert not all(checks.values()), checks
+    assert checks["screenshots_exist_and_are_nonempty"] is False

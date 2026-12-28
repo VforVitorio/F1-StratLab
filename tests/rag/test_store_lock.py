@@ -1,6 +1,6 @@
-"""The half of #827's guard that needs no dataset, so CI actually runs it.
+"""Exercise how the local Qdrant lock is recognized without loading the dataset.
 
-These four tests import `src.rag.store_lock`, which pulls in nothing heavier
+These tests import `src.rag.store_lock`, which pulls in nothing heavier
 than portalocker. That is the whole reason the module exists: the same
 assertions used to live behind `strategy_orchestrator`, whose import reads four
 artefacts from the Hugging Face dataset, so on CI they SKIPPED and on the
@@ -22,19 +22,6 @@ from pathlib import Path
 import pytest
 
 from src.rag.store_lock import QDRANT_LOCK_SIGNATURE, is_store_locked
-
-# Verbatim from qdrant_client/local/qdrant_local.py, the RuntimeError raised on
-# a second open of the same directory. Reproduced here so a reworded message
-# fails the source pin below rather than silently passing these.
-_REAL_QDRANT_LOCK_MESSAGE = (
-    "Storage folder data/rag/qdrant_local is already accessed by another instance "
-    "of Qdrant client. If you require concurrent access, use Qdrant server instead."
-)
-
-
-def test_the_real_qdrant_lock_error_is_recognised():
-    """The whole defect: the first guard did not recognise this exception at all."""
-    assert is_store_locked(RuntimeError(_REAL_QDRANT_LOCK_MESSAGE)) is True
 
 
 def test_an_unrelated_runtime_error_is_not_mistaken_for_a_lock():
@@ -65,9 +52,7 @@ def test_the_signature_matches_the_installed_qdrant_source():
 def test_a_real_two_client_collision_is_recognised(tmp_path):
     """The check no amount of monkeypatching can substitute for.
 
-    Opens the store twice for real and asserts the guard recognises whatever
-    comes back. Skips only if a second open somehow succeeds, which would mean
-    qdrant stopped holding an exclusive lock and #827 no longer exists.
+    The second open must fail, and the guard must recognize the reported error.
     """
     from qdrant_client import QdrantClient
 
