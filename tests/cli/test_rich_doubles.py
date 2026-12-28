@@ -8,7 +8,6 @@ import os
 import socket
 import subprocess
 import sys
-from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,27 +15,30 @@ import pytest
 from rich_doubles import ARTICLE, PASSAGE, REGULATION, RichEvidence, install_rich_doubles
 
 ROOT = Path(__file__).resolve().parents[2]
+CHECKS = ("engine", "malformed")
 
 
-@pytest.mark.parametrize("check", ["engine", "malformed"])
-def test_rich_provider_doubles(tmp_path: Path, check: str) -> None:
-    """Run the guarded engine and malformed call checks in fresh processes."""
+def test_rich_provider_doubles(tmp_path: Path) -> None:
+    """Run the guarded engine and malformed call checks in a single clean process."""
+    env = {
+        **os.environ,
+        "F1_STRAT_DATA_ROOT": str(tmp_path),
+        "F1_STRAT_OFFLINE": "1",
+        "F1_STRAT_NO_FIRST_RUN": "1",
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "PYTHON_DOTENV_DISABLED": "1",
+        "PYTHONHASHSEED": "42",
+        "F1_STRAT_PARALLEL_AGENTS": "1",
+        "F1_LLM_PROVIDER": "openai",
+        "OPENAI_BASE_URL": "",
+        "OPENAI_API_BASE": "",
+    }
+    env.pop("OPENAI_API_KEY", None)
     child = subprocess.run(
-        [sys.executable, "-B", str(Path(__file__).resolve()), check],
+        [sys.executable, "-B", str(Path(__file__).resolve())],
         cwd=ROOT,
-        env={
-            **os.environ,
-            "F1_STRAT_DATA_ROOT": str(tmp_path),
-            "F1_STRAT_OFFLINE": "1",
-            "F1_STRAT_NO_FIRST_RUN": "1",
-            "HF_HUB_OFFLINE": "1",
-            "TRANSFORMERS_OFFLINE": "1",
-            "PYTHONHASHSEED": "42",
-            "F1_STRAT_PARALLEL_AGENTS": "1",
-            "F1_LLM_PROVIDER": "openai",
-            "OPENAI_BASE_URL": "",
-            "OPENAI_API_BASE": "",
-        },
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -45,7 +47,8 @@ def test_rich_provider_doubles(tmp_path: Path, check: str) -> None:
         check=False,
     )
     assert child.returncode == 0, f"{child.stdout}\n{child.stderr}"
-    assert "rich doubles passed" in child.stdout
+    markers = [line for line in child.stdout.splitlines() if line.startswith("rich doubles:")]
+    assert markers == [f"rich doubles: {check} passed" for check in CHECKS]
 
 
 def _config_without_weights(cls: type | None = None, **kwargs: object):
@@ -234,31 +237,41 @@ def _check_malformed_calls() -> None:
         assert evidence.counts == ({(6, "N29"): 1} if seeded_lap else {})
         assert len(evidence.unexpected_calls) == 1
         assert evidence.unexpected_calls[0].startswith(f"{role} {error.__name__}:")
+        assert not evidence.client_attempts
+        assert not evidence.network_attempts
 
 
-def _child() -> None:
-    sys.path.insert(0, str(ROOT))
-    assert "src.strategy.inference.engine" not in sys.modules
-    with ExitStack() as session:
-        with patch.object(dataclasses, "dataclass", _config_without_weights):
-            first = session.enter_context(install_rich_doubles())
-        if sys.argv[1:] == ["malformed"]:
-            _check_malformed_calls()
-            print("rich doubles passed")
-            return
-        first_recommendations = _exercise_engine()
-    _check_evidence(first)
-
+def _check_engine_replay() -> None:
     from src.agents import strategy_orchestrator as orchestrator
     from src.strategy.inference import engine
 
+    with install_rich_doubles() as first:
+        first_recommendations = _exercise_engine()
+    _check_evidence(first)
     assert engine._get_orchestrator_llm is orchestrator._get_orchestrator_llm
     with install_rich_doubles() as second:
         assert _exercise_engine() == first_recommendations
     _check_evidence(second)
     assert second.calls == first.calls
+    assert engine._get_orchestrator_llm is orchestrator._get_orchestrator_llm
     _check_guards()
-    print("rich doubles passed")
+
+
+def _child(checks: tuple[str, ...] = CHECKS) -> None:
+    sys.path.insert(0, str(ROOT))
+    assert "src.strategy.inference.engine" not in sys.modules
+    # Apply the configuration shim only to cold imports, under the client and
+    # network guards. Each replay and each malformed call gets fresh doubles.
+    with (
+        patch.object(dataclasses, "dataclass", _config_without_weights),
+        install_rich_doubles(),
+    ):
+        assert "src.strategy.inference.engine" in sys.modules
+
+    run_check = {"engine": _check_engine_replay, "malformed": _check_malformed_calls}
+    for check in checks:
+        run_check[check]()
+        print(f"rich doubles: {check} passed")
 
 
 if __name__ == "__main__":
