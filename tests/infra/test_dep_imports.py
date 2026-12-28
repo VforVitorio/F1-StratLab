@@ -344,7 +344,6 @@ _TIER2_IMPORTS = [
     "tqdm",
     "rich",
     "bs4",
-    "pypdf",  # FIA regulation PDF reader (scripts/build_rag_index.py)
     "onnxruntime",
     "optuna",
 ]

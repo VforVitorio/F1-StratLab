@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 ALWAYS_ON = ("N25", "N26", "N27", "N29")
+MODES = ("normal", "duplicate", "profile-mismatch")
 
 
 class _CallCountMismatch(AssertionError):
@@ -34,21 +35,23 @@ def test_engine_agent_call_counts() -> None:
         "HF_HUB_OFFLINE": "1",
         "TRANSFORMERS_OFFLINE": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHON_DOTENV_DISABLED": "1",
     }
-    for mode in ("normal", "duplicate", "profile-mismatch"):
-        child = subprocess.run(
-            [sys.executable, "-B", str(Path(__file__).resolve()), mode],
-            cwd=ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
-            check=False,
-        )
-        assert child.returncode == 0, f"{mode}:\n{child.stdout}\n{child.stderr}"
-        assert f"call-count guard: {mode} passed" in child.stdout
+    env.pop("OPENAI_API_KEY", None)
+    child = subprocess.run(
+        [sys.executable, "-B", str(Path(__file__).resolve())],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        check=False,
+    )
+    assert child.returncode == 0, f"{child.stdout}\n{child.stderr}"
+    markers = [line for line in child.stdout.splitlines() if line.startswith("call-count guard:")]
+    assert markers == [f"call-count guard: {mode} passed" for mode in MODES]
 
 
 def _exercise(engine, orchestrator, no_llm, profile, retain, duplicate=False, misroute=None):
@@ -392,7 +395,41 @@ def _exercise(engine, orchestrator, no_llm, profile, retain, duplicate=False, mi
     return recommendations
 
 
-def _child(mode: str) -> None:
+def _check_normal(engine, orchestrator, no_llm):
+    for profile in ("rich", "no-llm"):
+        retained = _exercise(engine, orchestrator, no_llm, profile, True)
+        discarded = _exercise(engine, orchestrator, no_llm, profile, False)
+        assert retained == discarded, profile
+
+
+def _check_duplicate(engine, orchestrator, no_llm):
+    try:
+        _exercise(engine, orchestrator, no_llm, "rich", True, duplicate=True)
+    except _CallCountMismatch as failure:
+        conditional = {(20, "N28"): 1, (20, "N30"): 1}
+        assert failure.expected == Counter({(20, agent): 1 for agent in ALWAYS_ON} | conditional)
+        assert failure.actual == Counter({(20, agent): 2 for agent in ALWAYS_ON} | conditional)
+    else:
+        raise AssertionError("duplicate always-on dispatch escaped the guard")
+
+
+def _check_profile_mismatch(engine, orchestrator, no_llm):
+    expected = Counter({(20, "no-llm", agent): 1 for agent in ("N26", "N27", "N29")})
+    expected[20, "shared", "N25"] = 1
+    for target, agent in (("tire", "N26"), ("situation", "N27"), ("radio", "N29")):
+        try:
+            _exercise(engine, orchestrator, no_llm, "no-llm", True, misroute=target)
+        except _CallCountMismatch as failure:
+            misrouted = expected.copy()
+            del misrouted[20, "no-llm", agent]
+            misrouted[20, "rich", agent] = 1
+            assert failure.expected == expected, target
+            assert failure.actual == misrouted, target
+        else:
+            raise AssertionError(f"no-llm {target} entrypoint misroute escaped the guard")
+
+
+def _child(modes: tuple[str, ...] = MODES) -> None:
     """Keep the two import-time configuration exceptions out of the pytest process."""
     sys.path.insert(0, str(ROOT))
 
@@ -436,51 +473,16 @@ def _child(mode: str) -> None:
             from src.strategy.inference import engine, no_llm
 
         assert intercepted == targets
-        if mode == "duplicate":
-            try:
-                _exercise(engine, orchestrator, no_llm, "rich", True, duplicate=True)
-            except _CallCountMismatch as failure:
-                assert failure.expected == Counter(
-                    {(20, agent): 1 for agent in (*ALWAYS_ON, "N28", "N30")}
-                )
-                assert failure.actual == Counter(
-                    {
-                        **{(20, agent): 2 for agent in ALWAYS_ON},
-                        (20, "N28"): 1,
-                        (20, "N30"): 1,
-                    }
-                )
-            else:
-                raise AssertionError("duplicate always-on dispatch escaped the guard")
-        elif mode == "profile-mismatch":
-            agent_for = {"tire": "N26", "situation": "N27", "radio": "N29"}
-            for target, agent in agent_for.items():
-                try:
-                    _exercise(
-                        engine,
-                        orchestrator,
-                        no_llm,
-                        "no-llm",
-                        True,
-                        misroute=target,
-                    )
-                except _CallCountMismatch as failure:
-                    assert failure.actual != failure.expected
-                    assert any(
-                        route == "rich" and called_agent == agent
-                        for _, route, called_agent in failure.actual
-                    )
-                else:
-                    raise AssertionError(f"no-llm {target} entrypoint misroute escaped the guard")
-        else:
-            assert mode == "normal"
-            for profile in ("rich", "no-llm"):
-                retained = _exercise(engine, orchestrator, no_llm, profile, True)
-                discarded = _exercise(engine, orchestrator, no_llm, profile, False)
-                assert retained == discarded
+        checks = {
+            "normal": _check_normal,
+            "duplicate": _check_duplicate,
+            "profile-mismatch": _check_profile_mismatch,
+        }
+        for mode in modes:
+            checks[mode](engine, orchestrator, no_llm)
+            print(f"call-count guard: {mode} passed")
     assert not missing_data.exists()
-    print(f"call-count guard: {mode} passed")
 
 
 if __name__ == "__main__":
-    _child(sys.argv[1])
+    _child()

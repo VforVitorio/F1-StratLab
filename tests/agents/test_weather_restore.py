@@ -191,34 +191,23 @@ def test_the_restore_reproduces_N04s_own_2025_output_exactly():
         assert mismatched == 0, f"{column}: {mismatched} of {len(joined)} laps disagree with N04"
 
 
-@needs_artefacts
-def test_a_partial_weather_set_is_declined_rather_than_merged_into_suffix_columns():
-    """A frame carrying SOME of the four must not be half-restored.
-
-    With an `all(...)` guard the per-race slice carries all four names and the left-merge
-    collides with the ones already present: `TrackTemp` is replaced by a
-    `TrackTemp_x`/`TrackTemp_y` pair that every consumer selecting the plain name then
-    fails to find. Declining is the safe answer, and it is what the `any(...)` guard does.
-    """
+def test_a_partial_weather_set_is_declined_rather_than_merged_into_suffix_columns(tmp_path):
+    """Restore all four columns only when the featured frame has none of them."""
     from src.f1_strat_manager.laps_augment import augment_featured_laps
 
-    # DROPPING three of the four, not assigning one. This test used to build its partial
-    # frame with `.assign(AirTemp=20.0)` on an artefact that carried none of them, which
-    # made it partial by accident of the era: once the regenerated artefact natively carries
-    # all four, that same line produces a COMPLETE frame and the assertion below fails
-    # against a file that is more correct than before. Constructing the partial state from
-    # whatever the artefact happens to hold keeps the test about the guard rather than
-    # about the vintage of the data underneath it.
-    partial = pd.read_parquet(_PER_YEAR_2025)
-    for column in ("TrackTemp", "Humidity", "Rainfall"):
-        if column in partial.columns:
-            partial = partial.drop(columns=[column])
-    if "AirTemp" not in partial.columns:
-        partial = partial.assign(AirTemp=20.0)
-    partial["AirTemp"] = 20.0  # one of four present, three missing
+    race = tmp_path / "raw" / "2025" / "Lusail"
+    race.mkdir(parents=True)
+    _laps([60]).assign(TrackStatus="1").to_parquet(race / "laps.parquet")
+    _weather([(60, 25.0, 35.0, 54.0, True)]).to_parquet(race / "weather.parquet")
+    featured = pd.DataFrame({"GP_Name": ["Lusail"], "Driver": ["NOR"], "LapNumber": [1.0]})
 
-    result = augment_featured_laps(partial, 2025)
+    restored = augment_featured_laps(featured, 2025, data_root=tmp_path)
+    assert restored["Time_s"].tolist() == [60.0]
+    assert restored[list(WEATHER_COLUMNS)].iloc[0].tolist() == [25.0, 35.0, 54.0, 1]
 
-    assert not [c for c in result.columns if c.endswith(("_x", "_y"))]
-    assert "TrackTemp" not in result.columns, "declined, not half-merged"
-    assert (result["AirTemp"] == 20.0).all(), "the column it did carry is untouched"
+    partial = featured.assign(AirTemp=20.0)
+    result = augment_featured_laps(partial, 2025, data_root=tmp_path)
+    assert result["Time_s"].tolist() == [60.0]
+    assert not [column for column in result if column.endswith(("_x", "_y"))]
+    assert set(WEATHER_COLUMNS) & set(result) == {"AirTemp"}
+    pd.testing.assert_frame_equal(result[list(partial)], partial)
