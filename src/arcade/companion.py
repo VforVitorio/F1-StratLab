@@ -82,9 +82,26 @@ def start_companion(mode: View3D, port: int) -> subprocess.Popen:
     ]
     if mode is View3D.SL26:
         args.append("--sl26")
+    # Circuit needs desktop paths, not the strategy provider's credentials.
+    desktop_paths = (
+        "SYSTEMROOT",
+        "WINDIR",
+        "PATH",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "HOME",
+    )
+    env = {name: os.environ[name] for name in desktop_paths if name in os.environ}
+    env["F1_ARCADE_ROOT"] = str(Path(__file__).resolve().parents[2])
     return subprocess.Popen(
         args,
         cwd=root,
-        env=dict(os.environ, F1_ARCADE_ROOT=str(Path(__file__).resolve().parents[2])),
+        env=env,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )

@@ -6,7 +6,7 @@ The 2025 Lusail control is a local replay with 500 common draws per decision and
 
 ## Goals / Non-Goals
 
-Keep the same public routes, messages, package requirements and stochastic budgets. Record expected numerical differences explicitly. Exclude retraining, paid inference, the historical CLI script, the separate 3D work and a release.
+Keep the same public routes, messages, package requirements and stochastic budgets. Record expected numerical differences explicitly. Exclude retraining, paid inference, the historical CLI script, the separate viewer repository and a release.
 
 ## Decisions
 
@@ -15,6 +15,8 @@ Keep the same public routes, messages, package requirements and stochastic budge
 3. Derive timing on a consistent basis for each field comparison. Preserve the existing failure path for unreadable data. Protect cached snapshots from writes and coordinate loads per season. An invalidation must supersede in-flight stale results. A cancelled client must not corrupt state shared with other requests.
 4. Synchronize on the actual chart and accessible output. Test the fastest-lap result or domain exception without depending on incidental library warnings.
 5. Profile live allocations before changing replay memory. Require exact replay parity on three circuits. Compare the mounted JSON route bytewise with the same status, headers, schema and escaping. Keep the existing route if the gain is unreliable. Use verified local session rosters where available, with FastF1 fallback for unknown data and no substitution of race starters for practice or qualifying.
+
+6. Pass the desktop viewer only the OS startup environment and the local checkout path. The viewer must still be a trusted installation running as the same user. The launcher cannot sandbox it.
 
 ## Risks / Trade-offs
 

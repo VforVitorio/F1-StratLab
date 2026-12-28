@@ -18,6 +18,18 @@ Earlier tyre and safety-car features SHALL depend only on observations available
 - **WHEN** a later stint boundary, weather reading, pace reference, pit label or stop becomes available
 - **THEN** the observation cannot revise earlier decision inputs, while later requests can use corrections that are already available and the historical viewer retains its retrospective data
 
+#### Scenario: An active incident on a quiet lap
+- **WHEN** a prior deployment remains in force and no new message arrives
+- **THEN** the current state and available history remain usable regardless of playback or transcription settings, without including later releases
+
+### Requirement: Viewer startup
+
+Arcade SHALL limit the environment inherited by its optional viewer.
+
+#### Scenario: Local strategy credentials are configured
+- **WHEN** Arcade starts a viewer on the existing stream
+- **THEN** the child receives desktop startup paths and the checkout location without inheriting application secrets or provider settings
+
 ### Requirement: Offline replay readiness
 
 Replay preparation SHALL distinguish an existing unchecked file from a verified replay and preserve usable files during failure.

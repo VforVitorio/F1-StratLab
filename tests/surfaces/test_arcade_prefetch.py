@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import huggingface_hub
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -78,7 +79,9 @@ class _FakePrepare:
             )
         if round_ in self.raising:
             raise self.raising[round_]
-        return object()
+        session = SessionData()
+        session.tyre_windows_verified = True
+        return session
 
     @property
     def rounds(self) -> list[int]:
@@ -190,7 +193,7 @@ def isolated_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.mark.parametrize(
     ("flags", "outcome"),
     [
-        ({"force": True}, Outcome.PREPARED),
+        ({"force": True}, Outcome.UNVERIFIED),
         ({"refresh": True}, Outcome.FAILED),
         ({"force": True, "refresh": True}, Outcome.FAILED),
     ],
@@ -203,7 +206,9 @@ def test_prefetch_validates_or_refreshes_the_selected_cache(
     outcome: Outcome,
 ) -> None:
     path = SessionLoader(cache_dir=isolated_replay)._cache_path(YEAR, 1)
-    source = SessionData(year=YEAR, location="Melbourne")
+    source = SessionData(
+        year=YEAR, location="Melbourne", compound_windows={"NOR": [(1.0, 2.0, "MEDIUM")]}
+    )
     vars(source).pop("round_number", None)
     original = pickle.dumps(source)
     path.write_bytes(original)
@@ -216,9 +221,50 @@ def test_prefetch_validates_or_refreshes_the_selected_cache(
     counts, output = _run(isolated_replay, [1], **flags)
 
     assert counts == Counter({outcome: 1})
-    expected_text = "verified replay" if outcome is Outcome.PREPARED else "FastF1 offline"
+    expected_text = "  unverified replay in " if outcome is Outcome.UNVERIFIED else "FastF1 offline"
     assert expected_text in output
-    assert exit_code(counts) == (0 if outcome is Outcome.PREPARED else 1)
+    assert exit_code(counts) == (1 if outcome is Outcome.FAILED else 0)
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("with_timing", [False, True], ids=["unverified", "verified"])
+def test_force_mixed_exit_depends_on_legacy_timing_evidence(
+    isolated_replay: Path, monkeypatch: pytest.MonkeyPatch, with_timing: bool
+) -> None:
+    loader = SessionLoader(cache_dir=isolated_replay)
+    path = loader._cache_path(YEAR, 1)
+    windows = {"NOR": [(1.0, 2.0, "MEDIUM")]}
+    legacy = SessionData(year=YEAR, location="Melbourne", compound_windows=windows)
+    vars(legacy).pop("round_number", None)
+    original = pickle.dumps(legacy)
+    path.write_bytes(original)
+    raw_dir = isolated_replay.parent / "assets" / "raw" / str(YEAR)
+    (raw_dir / "Shanghai").mkdir()
+    pq.write_table(pa.table({"Driver": ["NOR"]}), raw_dir / "Shanghai" / "laps.parquet")
+    if with_timing:
+        pd.DataFrame(
+            {
+                "Driver": ["NOR"],
+                "Compound": ["MEDIUM"],
+                "LapStartTime": pd.to_timedelta([1], unit="s"),
+                "Time": pd.to_timedelta([2], unit="s"),
+                "FastF1Generated": [False],
+            }
+        ).to_parquet(raw_dir / "Melbourne" / "laps.parquet")
+
+    def fail_source(year: int, round_: int, session: str) -> None:
+        assert (year, round_, session) == (YEAR, 2, "R")
+        raise ConnectionError("FastF1 offline")
+
+    monkeypatch.setattr(data.fastf1, "get_session", fail_source)
+    assert loader.load(YEAR, 1, "Melbourne").compound_windows == windows
+
+    counts, output = _run(isolated_replay, [1, 2], force=True)
+    expected = Outcome.PREPARED if with_timing else Outcome.UNVERIFIED
+    assert counts == Counter({expected: 1, Outcome.FAILED: 1})
+    assert f"  {expected.value} in " in output
+    assert "ConnectionError: FastF1 offline" in output
+    assert exit_code(counts) == (0 if with_timing else 1)
     assert path.read_bytes() == original
 
 
