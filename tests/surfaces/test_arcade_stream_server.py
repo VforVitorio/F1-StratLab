@@ -141,7 +141,8 @@ def test_broadcast_does_not_BUILD_the_payload_on_the_caller_s_thread():
         _stop_test_server(server)
 
 
-def test_a_factory_that_raises_costs_its_tick_and_not_the_sender_thread():
+@pytest.mark.parametrize("failure", ["factory", "encoding"])
+def test_a_failed_tick_is_dropped_without_stopping_the_sender(failure, monkeypatch):
     """A daemon that dies is silent, and takes every later tick with it.
 
     `_send_loop` is where the factory now runs, and it is the one body in this
@@ -151,7 +152,7 @@ def test_a_factory_that_raises_costs_its_tick_and_not_the_sender_thread():
     `_accept_loop` already pays for this lesson.
     """
     sent: list[bytes] = []
-    factory_raised = threading.Event()
+    failed_tick_processed = threading.Event()
     second_message_sent = threading.Event()
 
     class _RecordingClient:
@@ -160,21 +161,29 @@ def test_a_factory_that_raises_costs_its_tick_and_not_the_sender_thread():
             second_message_sent.set()
 
     server = _server_with(_RecordingClient())
+    encode = server._encode
+
+    def observe_encode(build):
+        result = encode(build)
+        failed_tick_processed.set()
+        return result
+
+    monkeypatch.setattr(server, "_encode", observe_encode)
     try:
 
-        def explode() -> dict:
-            factory_raised.set()
-            raise ValueError("a model output nobody guarded")
+        def broken_tick() -> dict:
+            if failure == "factory":
+                raise ValueError("a model output nobody guarded")
+            return {"seq": 1, "invalid": {1, 2}}
 
-        server.broadcast(explode)
-        assert factory_raised.wait(timeout=2.0), "the failing factory never ran"
-        assert sent == [], "the raising tick must not reach a socket"
+        server.broadcast(broken_tick)
+        assert failed_tick_processed.wait(timeout=2.0), "the failing tick never reached the encoder"
 
         server.broadcast(lambda: {"seq": 2})
         assert second_message_sent.wait(timeout=5.0), (
             "the sender thread died with the tick that raised"
         )
-        assert json.loads(sent[0])["seq"] == 2
+        assert [json.loads(message)["seq"] for message in sent] == [2]
     finally:
         _stop_test_server(server)
 
@@ -441,14 +450,14 @@ def test_a_subscriber_that_leaves_takes_its_thread_with_it():
     try:
         baseline = watchers()
         for _ in range(5):
-            peer = socket_module.create_connection(("127.0.0.1", server.port), timeout=5)
-            _wait_for_clients(server, 1)
-            peer.close()
-            time.sleep(0.3)
-        deadline = time.time() + 5
-        while watchers() > baseline and time.time() < deadline:
-            time.sleep(0.1)
-        assert watchers() == baseline, f"{watchers() - baseline} watcher threads leaked"
+            with socket_module.create_connection(("127.0.0.1", server.port), timeout=5):
+                _wait_for_clients(server, 1)
+                deadline = time.monotonic() + 2.0
+                while watchers() <= baseline and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert watchers() == baseline + 1, "subscriber never started its watcher"
+            _wait_for_thread_count("TelemetryStreamClient", baseline)
+            assert server.client_count() == 0
     finally:
         _stop_real_server(server)
 

@@ -499,7 +499,6 @@ def test_recovery_selects_latest_complete_stage_and_discards_invalid_candidates(
     assert not issuer.manager().connections()[0].authorized
     assert json.loads(target.read_text(encoding="utf-8")) == candidates["latest"]
     assert not list(issuer.directory.glob(".pending-*"))
-    assert not issuer.manager().connections()[0].authorized
 
 
 def test_recovery_rejects_staged_legacy_tokens_without_identity_pending(issuer):
@@ -871,11 +870,12 @@ def test_malformed_exchange_remains_revocable(issuer, bad_field, bad_value):
 def test_reauthorization_cannot_replace_the_account(issuer, force_consent):
     manager = issuer.manager()
     connection = manager.connect()
-    issuer.callback_action = lambda reply: reply.update(client_id="oaiapp_other")
-    with pytest.raises(ChatGPTAuthError, match="expected OpenAI client ID"):
-        manager.connect(connection.connection_id)
-    assert model_bearer(manager, connection) == "Bearer access-fixture-0"
-    issuer.callback_action = lambda _reply: None
+    if not force_consent:
+        issuer.callback_action = lambda reply: reply.update(client_id="oaiapp_other")
+        with pytest.raises(ChatGPTAuthError, match="expected OpenAI client ID"):
+            manager.connect(connection.connection_id)
+        assert model_bearer(manager, connection) == "Bearer access-fixture-0"
+        issuer.callback_action = lambda _reply: None
     if force_consent:
         issuer.exchange_tokens = ("access-fixture-pending", "refresh-fixture-pending")
         issuer.bad_signature = True

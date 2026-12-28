@@ -1,13 +1,4 @@
-"""`laps_since_pit` is its own quantity, not the tyre's age (#800).
-
-Inference passed `TyreLife` for N06's `LapsSincePitStop`. They are different things:
-`TyreLife` is the age of the tyre SET and counts laps it ran before this race, so the
-two coincide only when the set was fitted at the last stop. Measured against the trained
-column they agreed on 100% of NOR's laps at Lusail and **20%** at Melbourne.
-
-The rule is N01's, reproduced rather than approximated: `lap - max(pit laps strictly
-before lap)`, falling back to `lap` while the driver has not stopped.
-"""
+"""Check prior-stop counting and parity with the N06 training feature."""
 
 from __future__ import annotations
 
@@ -23,29 +14,32 @@ _HAS_DATA = (ROOT / "data" / "processed" / "laps_featured_2025.parquet").exists(
 )
 
 
-def _manager(pit_laps: list[int], total: int = 10):
+def _manager(pit_laps: list[int], *, rival_pit_laps: tuple[int, ...] = ()):
     """A RaceStateManager over a hand-built race where our driver pits on given laps."""
     from src.simulation.race_state_manager import RaceStateManager
 
-    rows = []
-    for lap in range(1, total + 1):
-        rows.append(
-            {
-                "Driver": "NOR",
-                "DriverNumber": "4",
-                "LapNumber": lap,
-                "LapTime_s": 90.0,
-                "LapTime": pd.Timedelta(seconds=90),
-                "Time": pd.Timedelta(seconds=90 * lap),
-                "TrackStatus": "1",
-                "Position": 1,
-                "Compound": "MEDIUM",
-                "TyreLife": lap,
-                "Stint": 1,
-                "PitInTime": pd.Timedelta(seconds=1) if lap in pit_laps else pd.NaT,
-                "Team": "McLaren",
-            }
-        )
+    drivers = [("NOR", "4", "McLaren", pit_laps)]
+    if rival_pit_laps:
+        drivers.append(("VER", "1", "Red Bull", rival_pit_laps))
+    rows = [
+        {
+            "Driver": driver,
+            "DriverNumber": number,
+            "LapNumber": lap,
+            "LapTime_s": 90.0,
+            "LapTime": pd.Timedelta(seconds=90),
+            "Time": pd.Timedelta(seconds=90 * lap),
+            "TrackStatus": "1",
+            "Position": position,
+            "Compound": "MEDIUM",
+            "TyreLife": lap,
+            "Stint": 1,
+            "PitInTime": pd.Timedelta(seconds=1) if lap in stops else pd.NaT,
+            "Team": team,
+        }
+        for position, (driver, number, team, stops) in enumerate(drivers, start=1)
+        for lap in range(1, 11)
+    ]
     return RaceStateManager(pd.DataFrame(rows), "NOR", "McLaren")
 
 
@@ -77,31 +71,7 @@ def test_only_the_most_recent_stop_counts():
 
 def test_a_rivals_stop_does_not_reset_our_counter():
     """The single-driver boundary: this is our car's pit history, nobody else's."""
-    from src.simulation.race_state_manager import RaceStateManager
-
-    rows = []
-    for lap in range(1, 9):
-        for drv in ("NOR", "VER"):
-            rows.append(
-                {
-                    "Driver": drv,
-                    "DriverNumber": "4" if drv == "NOR" else "1",
-                    "LapNumber": lap,
-                    "LapTime_s": 90.0,
-                    "LapTime": pd.Timedelta(seconds=90),
-                    "Time": pd.Timedelta(seconds=90 * lap),
-                    "TrackStatus": "1",
-                    "Position": 1 if drv == "NOR" else 2,
-                    "Compound": "MEDIUM",
-                    "TyreLife": lap,
-                    "Stint": 1,
-                    # Only VER stops.
-                    "PitInTime": pd.Timedelta(seconds=1) if (drv == "VER" and lap == 3) else pd.NaT,
-                    "Team": "McLaren" if drv == "NOR" else "Red Bull",
-                }
-            )
-    rsm = RaceStateManager(pd.DataFrame(rows), "NOR", "McLaren")
-
+    rsm = _manager(pit_laps=[], rival_pit_laps=(3,))
     assert rsm.laps_since_pit(6) == 6, "VER's stop must not reset NOR's counter"
 
 
@@ -111,13 +81,6 @@ def test_a_rivals_stop_does_not_reset_our_counter():
 @pytest.mark.data
 @pytest.mark.skipif(not _HAS_DATA, reason="featured parquet or raw races absent")
 def test_the_emitted_value_matches_the_trained_column_and_tyre_life_does_not():
-    """Both halves matter, and the second is why this change exists.
-
-    Asserting only that the new value is right would pass just as happily if the old
-    one had been right too, and would say nothing about whether the change was needed.
-    Melbourne is the case that makes it concrete: `TyreLife` matched on 20% of laps
-    there, so two thirds of the race fed N06 a number from a different quantity.
-    """
     from src.f1_strat_manager.data_cache import get_data_root
     from src.simulation.replay_engine import RaceReplayEngine
 
@@ -139,15 +102,17 @@ def test_the_emitted_value_matches_the_trained_column_and_tyre_life_does_not():
             for state in engine.replay()
         }
         ours = featured[(featured.GP_Name == race) & (featured.Driver == "NOR")]
-        for _, row in ours.iterrows():
+        race_comparisons = 0
+        for row in ours.itertuples(index=False):
             pair = emitted.get(int(row.LapNumber))
             if pair is None:
                 continue
-            total += 1
+            race_comparisons += 1
             matched_new += pair[0] == row.LapsSincePitStop
             matched_old += pair[1] == row.LapsSincePitStop
 
-    assert total > 0, "no laps compared: this would hold vacuously"
+        assert race_comparisons > 0, f"{race}: no comparable laps"
+        total += race_comparisons
     assert matched_new == total, (
         f"laps_since_pit matches the trained column on {matched_new}/{total} laps; "
         f"the whole point is that it reproduces N01's rule exactly"

@@ -7,20 +7,39 @@ step, provider selection, pipeline wrapper and decision serialization.
 from __future__ import annotations
 
 import os
-from types import SimpleNamespace
+import sys
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pandas as pd
 import pytest
-
-from tests.conftest import skip_no_tire_models as _skip_no_models
 
 pytest.importorskip("arcade", reason="the arcade replay is an optional surface")
 
 from src.arcade.strategy import SimConnector, SimulateRequestDTO, StrategyState  # noqa: E402
 from src.f1_strat_manager.provider import ProviderError  # noqa: E402
 
-pytestmark = _skip_no_models
+
+@pytest.fixture
+def pipeline_module(monkeypatch):
+    """Load the real Arcade delegate with only the expensive engine import stubbed."""
+    engine = ModuleType("src.strategy.inference.engine")
+
+    def unexpected_inference(*args, **kwargs):
+        pytest.fail("The test must supply its local inference double")
+
+    engine.run_lap = unexpected_inference
+    name = "src.arcade.strategy_pipeline"
+    source = Path(__file__).resolve().parents[2] / "src/arcade/strategy_pipeline.py"
+    spec = spec_from_file_location(name, source)
+    module = module_from_spec(spec)
+    with monkeypatch.context() as imports:
+        imports.setitem(sys.modules, engine.__name__, engine)
+        spec.loader.exec_module(module)
+    monkeypatch.setitem(sys.modules, name, module)
+    return module
 
 
 def _connector(no_llm: bool) -> SimConnector:
@@ -69,7 +88,9 @@ def _fake_run_lap(captured: dict[str, Any]):
 
 
 @pytest.mark.parametrize("no_llm, expected_profile", [(True, "no-llm"), (False, "rich")])
-def test_the_request_reaches_run_lap_as_the_matching_profile(monkeypatch, no_llm, expected_profile):
+def test_the_request_reaches_run_lap_as_the_matching_profile(
+    monkeypatch, caplog, pipeline_module, no_llm, expected_profile
+):
     """`no_llm=True/False` on the request must reach `run_lap` as `profile="no-llm"`/`"rich"`.
 
     Drives the real `_step_once` end to end. `race_state_for_lap` is stubbed
@@ -79,20 +100,28 @@ def test_the_request_reaches_run_lap_as_the_matching_profile(monkeypatch, no_llm
     hop between the two — `_step_once`, `run_strategy_pipeline`,
     `_build_decision` — is the real production code.
     """
-    import src.arcade.strategy_pipeline as pipeline_module
-
     captured: dict[str, Any] = {}
     monkeypatch.setattr(pipeline_module, "run_lap", _fake_run_lap(captured))
     monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
+    monkeypatch.setenv("F1_STRAT_PROFILE", "rich")
 
     connector = _connector(no_llm)
     monkeypatch.setattr(
         "src.arcade.strategy_context.race_state_for_lap", lambda *_args: _fake_race_state()
     )
 
-    connector._step_once(
-        pd.DataFrame(), {"lap_number": 1, "driver": {"lap_time_s": 90.0}}, ([], [])
+    with caplog.at_level("DEBUG", logger=pipeline_module.__name__):
+        connector._step_once(
+            pd.DataFrame(), {"lap_number": 1, "driver": {"lap_time_s": 90.0}}, ([], [])
+        )
+
+    decision = connector._state.snapshot_dict()["latest"]
+    assert (decision["lap_number"], decision["action"], decision["lap_time_s"]) == (
+        1,
+        "STAY_OUT",
+        90.0,
     )
+    assert "lap 1 pipeline stages: total=0.000s" in caplog.messages
 
     assert captured.get("profile") == expected_profile, (
         f"no_llm={no_llm} on the request reached run_lap as "
@@ -103,41 +132,43 @@ def test_the_request_reaches_run_lap_as_the_matching_profile(monkeypatch, no_llm
     assert os.getenv("F1_LLM_PROVIDER") == "lmstudio"
 
 
-def test_run_strategy_pipeline_uses_configured_provider_for_rich_profile(monkeypatch):
-    from src.arcade.strategy_pipeline import run_strategy_pipeline
+def test_run_strategy_pipeline_uses_configured_provider_for_rich_profile(
+    monkeypatch, pipeline_module
+):
+    monkeypatch.setenv("F1_STRAT_PROFILE", "rich")
 
     captured: dict[str, Any] = {}
-    monkeypatch.setattr("src.arcade.strategy_pipeline.run_lap", _fake_run_lap(captured))
+    monkeypatch.setattr(pipeline_module, "run_lap", _fake_run_lap(captured))
     monkeypatch.setenv("F1_LLM_PROVIDER", "lmstudio")
 
-    run_strategy_pipeline(_fake_race_state(), pd.DataFrame(), {"lap_number": 1})
+    pipeline_module.run_strategy_pipeline(_fake_race_state(), pd.DataFrame(), {"lap_number": 1})
 
     assert captured["profile"] == "rich"
     assert captured["provider"] == "lmstudio"
 
 
-def test_programmatic_pipeline_missing_provider_fails_before_inference(monkeypatch):
-    from src.arcade.strategy_pipeline import run_strategy_pipeline
+def test_programmatic_pipeline_missing_provider_fails_before_inference(
+    monkeypatch, pipeline_module
+):
 
     captured: dict[str, Any] = {}
-    monkeypatch.setattr("src.arcade.strategy_pipeline.run_lap", _fake_run_lap(captured))
+    monkeypatch.setattr(pipeline_module, "run_lap", _fake_run_lap(captured))
     monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
 
     with pytest.raises(ProviderError, match="F1_LLM_PROVIDER"):
-        run_strategy_pipeline(_fake_race_state(), pd.DataFrame())
+        pipeline_module.run_strategy_pipeline(_fake_race_state(), pd.DataFrame())
     assert captured == {}
 
 
-def test_pipeline_restores_provider_on_inference_failure(monkeypatch):
-    from src.arcade.strategy_pipeline import run_strategy_pipeline
+def test_pipeline_restores_provider_on_inference_failure(monkeypatch, pipeline_module):
 
     def fail(*args, **kwargs):
         assert os.getenv("F1_LLM_PROVIDER") == "openai"
         raise RuntimeError("inference failed")
 
-    monkeypatch.setattr("src.arcade.strategy_pipeline.run_lap", fail)
+    monkeypatch.setattr(pipeline_module, "run_lap", fail)
     monkeypatch.delenv("F1_LLM_PROVIDER", raising=False)
 
     with pytest.raises(RuntimeError, match="inference failed"):
-        run_strategy_pipeline(_fake_race_state(), pd.DataFrame(), provider="openai")
+        pipeline_module.run_strategy_pipeline(_fake_race_state(), pd.DataFrame(), provider="openai")
     assert "F1_LLM_PROVIDER" not in os.environ

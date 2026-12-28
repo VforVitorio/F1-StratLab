@@ -26,7 +26,7 @@ WEBAPP_TOKENS = REPO_ROOT / "src" / "telemetry" / "webapp" / "src" / "styles" / 
 PITWALL_TOKENS = REPO_ROOT / "src" / "pitwall" / "ui" / "src" / "styles" / "tokens.css"
 
 # The submodule is not checked out in every working tree; CI checks it out.
-pytestmark = pytest.mark.skipif(
+requires_webapp = pytest.mark.skipif(
     not WEBAPP_TOKENS.is_file(),
     reason="src/telemetry submodule not checked out - nothing to compare against",
 )
@@ -65,6 +65,7 @@ def _without_comments(css: str) -> str:
 # --- The pair PITWALL introduces: must be identical, always -----------------
 
 
+@requires_webapp
 def test_the_pitwall_copy_is_byte_identical_to_the_webapp_source():
     """The one hard guarantee. Re-copy the file; do not hand-edit it.
 
@@ -76,6 +77,7 @@ def test_the_pitwall_copy_is_byte_identical_to_the_webapp_source():
     )
 
 
+@requires_webapp
 def test_the_canonical_source_actually_defines_the_tokens_the_ui_uses():
     """A guard that asserted about an empty set would pass on a moved file."""
     tokens = _dark_tokens(WEBAPP_TOKENS.read_text(encoding="utf-8"))
@@ -127,6 +129,7 @@ KNOWN_PYTHON_DRIFT = {
 }
 
 
+@requires_webapp
 def test_the_python_palettes_known_drift_has_not_moved():
     """Every one of these differs from the canonical palette, on purpose for now.
 
@@ -252,28 +255,8 @@ BOOT_SLOTS = {
 ECHART_MODULE = REPO_ROOT / "src" / "pitwall" / "ui" / "src" / "lib" / "chart.ts"
 ECHART_SITES = (("TEXT_SECONDARY", 1), ("BORDER_COLOR", 1), ("TEXT_TERTIARY", 1))
 
-# Copy number six: band 4's SIX lanes. Each channel draws in a DIFFERENT palette
-# colour, so this is a slot map for the same reason `BOOT_SLOTS` is - swapping brake
-# from DANGER to WARNING keeps every hex inside the palette and is still the wrong
-# lane in the wrong colour.
-#
-# The names moved with the panel: the 2x2's four `<metric>_main` constants became one
-# lane table in `TraceStack`, whose colours are the four palette names it uses plus
-# the two the new lanes add - ACCENT for gear (its own channel, a staircase) and INFO
-# reused for DRS (a bit, in the thinnest lane).
-# No RIVAL slot any more (#1070). Band 4's rival used to draw in a fixed
-# palette.WARNING on all six lanes, inherited from the Qt panel, and it now takes
-# the pinned driver's own colour off `driver_colors`. There is no constant left
-# to pin, and the property that replaced it - the served colour equals the pinned
-# car's - is not a palette question at all: it is asserted through the built
-# bundle in `smoke-data.mjs`, because a palette-membership check can never fail
-# on it.
-TRACE_SLOTS = {
-    "INFO": "INFO",
-    "SUCCESS": "SUCCESS",
-    "DANGER": "DANGER",
-    "ACCENT": "ACCENT",
-}
+# TraceStack declares the colours. smoke-data.mjs checks which lane uses each colour.
+TRACE_SLOTS = ("INFO", "SUCCESS", "DANGER", "ACCENT")
 
 
 def test_the_boot_state_colours_are_in_the_right_slots():
@@ -340,35 +323,14 @@ def test_the_chart_axis_palette_has_not_drifted_either():
     )
 
 
-def test_the_trace_colours_are_in_the_right_slots():
-    """Copy number six: band 4's six lanes, one palette name each.
-
-    A DIFFERENT colour per channel - INFO for speed and the delta baseline, SUCCESS
-    for throttle, DANGER for brake, ACCENT for gear. A membership test cannot see
-    brake and throttle swapping places; both hexes stay in the palette and the
-    window is simply wrong.
-
-    The rival is NOT in this map. It was WARNING on every lane until
-    #1070 replaced that constant with the pinned driver's own colour.
-
-    Read from `TraceStack`, which is where the lane table lives now. The file this
-    used to read (`OwnCarTraces`) kept four `<metric>_main` constants for the 2x2;
-    the stack holds one named constant per palette colour and the lane table points
-    at them, so the slot map is by NAME rather than by metric.
-    """
+def test_trace_stack_colour_constants_match_the_arcade_palette():
     from src.arcade import palette
 
     source = TRACE_STACK.read_text("utf-8")
-    found = dict(re.findall(r"^const (\w+) = \"(#[0-9a-fA-F]{6})\";", source, re.M))
+    found = dict(re.findall(r'^const (\w+) = "(#[0-9a-fA-F]{6})";', source, re.M))
+    expected = {name: _rgb_to_hex(getattr(palette, name)) for name in TRACE_SLOTS}
 
-    assert set(TRACE_SLOTS) <= set(found), (
-        f"a lane colour slot disappeared: {sorted(set(TRACE_SLOTS) - set(found))}"
-    )
-    for slot, name in TRACE_SLOTS.items():
-        assert found[slot] == _rgb_to_hex(getattr(palette, name)), (
-            f"{slot} is {found[slot]}, but it copies palette.{name} "
-            f"({_rgb_to_hex(getattr(palette, name))})"
-        )
+    assert {name: found.get(name) for name in TRACE_SLOTS} == expected
 
 
 def test_the_data_stylesheets_raw_hexes_are_guarded_too():
@@ -557,31 +519,19 @@ def test_no_pitwall_source_file_carries_an_unregistered_hex():
     # `test_the_pitwall_copy_is_byte_identical_to_the_webapp_source` - which is
     # a stronger claim than membership of `palette.py`.
     skip = {UI_SRC / "styles" / "tokens.css"}
-    # **Six hex digits, and NOTHING after them.** The first version of this
-    # line ended in a word boundary and the escape did not survive being
-    # written: the compiled pattern was `#[0-9a-fA-F]{6}` followed by a literal
-    # BACKSPACE, so it matched nothing, in any file, ever. The sweep visited 52
-    # files, found zero hexes and passed - a guard about the empty set, written
-    # to close the class of guards about the empty set. What caught it was
-    # planting a hex and watching this stay green.
     hex_literal = re.compile("#[0-9a-fA-F]{6}")
 
-    # **The pattern, before the files.** Its first version ended in an escape
-    # that did not survive being written, and it matched nothing anywhere -
-    # which looked exactly like a clean repo. One probe is the difference
-    # between a sweep and a green light.
-    assert hex_literal.findall("a #123abc b") == ["#123abc"], (
-        f"the hex pattern matches nothing: {hex_literal.pattern!r}"
-    )
-
     visited = 0
+    files_with_hex = 0
     offenders: list[str] = []
     for path in sorted(set(sources)):
         if path in skip:
             continue
         visited += 1
         source = _without_comments(path.read_text("utf-8"))
-        for found in hex_literal.findall(source):
+        matches = hex_literal.findall(source)
+        files_with_hex += bool(matches)
+        for found in matches:
             if found.lower() not in known:
                 offenders.append(f"{path.relative_to(REPO_ROOT)}: {found}")
 
@@ -589,6 +539,7 @@ def test_no_pitwall_source_file_carries_an_unregistered_hex():
     # directory, a wrong `parents[]` - passes silently, and this repo has
     # already shipped one census that found zero files and said so cheerfully.
     assert visited >= 55, f"the sweep only visited {visited} files; the roots are wrong"
+    assert files_with_hex > 0, "the sweep found no real hex literals in PITWALL"
     assert not offenders, (
         "a colour that palette.py does not define is written into PITWALL source: "
         + "; ".join(offenders)

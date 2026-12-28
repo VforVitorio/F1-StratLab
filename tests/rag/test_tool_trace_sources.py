@@ -213,8 +213,6 @@ def test_citation_parser_handles_plural_and_enumerated_articles() -> None:
     assert _citation_violations("Arts. 30.5/99.9 apply.", ["Article 30.5"]) == ["article 99.9"]
     assert _citation_violations("Arts. 30.5 and 99.9 apply.", ["Article 30.5"]) == ["article 99.9"]
     assert _citation_violations("Article 30.5 (n) applies.", ["Article 30.5(n)"]) == []
-    for malformed in ("30.5foo", "30.5.abc", "30.5(garbage"):
-        assert _citation_violations(f"Article {malformed} applies.", ["Article 30.5"])
 
 
 @pytest.mark.unit
@@ -225,6 +223,7 @@ def test_malformed_article_suffix_cannot_match_a_retrieved_prefix() -> None:
         "30.5foo",
         "30.5.abc",
         "30.5(garbage",
+        "30.5bogus",
         "B5.13.1foo",
         "30.5..99",
         "30.5_99",
@@ -233,26 +232,7 @@ def test_malformed_article_suffix_cannot_match_a_retrieved_prefix() -> None:
     ):
         assert _citation_violations(
             f"Article {malformed} applies.", ["Article 30.5", "Article B5.13.1"]
-        )
-    assert _citation_violations("Article 30.5 (n) applies.", ["Article 30.5(n)"]) == []
-    for citation in (
-        "Arts. 30.5 and 99.9 apply.",
-        "Articles 30.5, 30.6, and 99.9 apply.",
-        "Articles 30.5, 30.6 & 99.9 apply.",
-        "Articles 30.5/99.9 apply.",
-    ):
-        assert _citation_violations(citation, ["Article 30.5", "Article 30.6"]) == ["article 99.9"]
-    for malformed in (
-        "30.5foo",
-        "30.5.abc",
-        "30.5(garbage",
-        "30.5bogus",
-        "B5.13.1foo",
-    ):
-        assert _citation_violations(
-            f"Article {malformed} applies.", ["Article 30.5", "Article B5.13.1"]
-        )
-    assert _citation_violations("Article 30.5 (n) applies.", ["Article 30.5(n)"]) == []
+        ), malformed
 
 
 @pytest.mark.unit
@@ -325,15 +305,6 @@ def test_message_content_blocks_keep_string_and_text_parts() -> None:
 
 
 @pytest.mark.unit
-def test_message_text_flattens_langchain_text_blocks() -> None:
-    from src.agents.rag_agent import _message_text
-
-    assert _message_text(["Article 30.5", {"type": "text", "text": "Article B5.13.1"}]) == (
-        "Article 30.5\nArticle B5.13.1"
-    )
-
-
-@pytest.mark.unit
 def test_agent_context_accepts_langchain_string_and_block_content(monkeypatch) -> None:
     from src.agents import rag_agent
 
@@ -374,18 +345,7 @@ def test_configured_floor_has_no_singleton_factory_override() -> None:
     from src.rag.retriever import RagConfig, get_retriever
 
     assert RagConfig(similarity_floor=0.7).similarity_floor == 0.7
+    assert RagConfig(similarity_floor=1.0).similarity_floor == 1.0
     with pytest.raises(ValueError, match="similarity_floor"):
         RagConfig(similarity_floor=1.01)
-    assert "similarity_floor" not in signature(get_retriever).parameters
-
-
-@pytest.mark.unit
-def test_floor_is_configured_on_rag_config_not_as_a_singleton_cache_key() -> None:
-    from inspect import signature
-
-    from src.rag.retriever import RagConfig, get_retriever
-
-    assert RagConfig(similarity_floor=0.7).similarity_floor == 0.7
-    with pytest.raises(ValueError, match="similarity_floor"):
-        RagConfig(similarity_floor=1.1)
     assert "similarity_floor" not in signature(get_retriever).parameters

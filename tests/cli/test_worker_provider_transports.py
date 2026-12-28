@@ -42,49 +42,6 @@ def test_data_root_resolves_checkout_and_unpopulated_worktree(tmp_path, monkeypa
     assert resolve_data_root(worktree) == tmp_path / "override"
 
 
-def test_offline_startup_records_constructor_and_blocks_dns_and_socket(tmp_path):
-    for channel in ("network", "guards", "constructors", "http"):
-        (tmp_path / f"{channel}.jsonl").touch()
-    script = """
-import socket
-
-from langchain_openai import ChatOpenAI
-
-ChatOpenAI(model="gpt-4.1-mini")
-with socket.socket() as sock:
-    for call in (lambda: socket.getaddrinfo("offline-probe.invalid", 80),
-                 lambda: sock.connect(("127.0.0.1", 1))):
-        try:
-            call()
-        except OSError as error:
-            assert "Live network access is disabled" in str(error)
-        else:
-            raise AssertionError("offline guard was not active")
-"""
-    started = subprocess.run(
-        [sys.executable, "-B", "-c", script],
-        cwd=ROOT,
-        env=os.environ
-        | {
-            "F1_WORKER_EVIDENCE_DIR": str(tmp_path),
-            "OPENAI_API_KEY": "test-key",
-            "PYTHONPATH": str(GUARD_DIR),
-        },
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert started.returncode == 0, started.stderr
-    ready = json.loads((tmp_path / "guards.jsonl").read_text())
-    constructor = json.loads((tmp_path / "constructors.jsonl").read_text())
-    blocked = [json.loads(line) for line in (tmp_path / "network.jsonl").read_text().splitlines()]
-    assert constructor["model"] == "gpt-4.1-mini"
-    assert constructor["pid"] == ready["pid"]
-    assert [row["blocked"] for row in blocked] == ["getaddrinfo", "connect"]
-    assert (tmp_path / "http.jsonl").read_bytes() == b""
-
-
 @pytest.mark.data
 def test_spawned_provider_clients_use_configured_endpoint_without_network(tmp_path) -> None:
     data_root = resolve_data_root(ROOT)

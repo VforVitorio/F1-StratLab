@@ -1,11 +1,4 @@
-"""#790 — the tyre-stint repair must fix broken races and leave healthy ones untouched.
-
-The second half of that sentence is the load-bearing one. A rebuilt ``TyreLife`` that is
-subtly wrong is worse than the NaN it replaces, because a NaN is visible in every
-downstream check and a plausible integer is not. So the first test here is not that the
-repair works — it is that the repair does nothing at all to data that was already right,
-including the two shapes that LOOK like corruption and are not.
-"""
+"""Repair misplaced tyre boundaries and preserve valid stops and unknown ages."""
 
 from __future__ import annotations
 
@@ -91,12 +84,7 @@ MIAMI_SHAPE = _laps(
     ],
 )
 def test_correct_data_is_returned_untouched(frame, shape):
-    """The safeguard: no healthy shape may be 'repaired'.
-
-    The two penalty shapes are here because they are the ones that superficially look
-    broken — the stint does not advance across a pit entry — and acting on that single
-    signal would rewrite a right answer into a wrong one.
-    """
+    """The safeguard: no healthy shape may be 'repaired'."""
     repaired, report = repair_tyre_stints(frame)
     pd.testing.assert_frame_equal(repaired, frame)
     assert not report.changed_anything
@@ -122,38 +110,18 @@ def test_the_rebuilt_age_counts_from_the_out_lap_not_from_the_feed():
     # And the laps the feed mislabelled now continue that count instead of restarting.
     assert by_lap.loc[6.0, "TyreLife"] == 3.0
     assert by_lap.loc[7.0, "TyreLife"] == 4.0
+    assert by_lap.loc[4.0, "TyreLife"] < by_lap.loc[3.0, "TyreLife"]
+    assert by_lap.loc[4.0, "Compound"] == "HARD"
+    assert by_lap.loc[4.0, "Stint"] == 2.0
+    assert by_lap.loc[3.0, "Compound"] == "MEDIUM"
+    assert by_lap.loc[3.0, "Stint"] == 1.0
 
     assert report.boundaries_corrected == 1
     assert report.changed_anything
 
 
-def test_the_impossible_count_across_the_stop_is_gone():
-    """Before: 3 -> 4 across a pit stop. After: the age must drop, not rise."""
-    before = MIAMI_SHAPE.set_index("LapNumber")["TyreLife"]
-    assert before.loc[4.0] > before.loc[3.0]
-
-    after = repair_tyre_stints(MIAMI_SHAPE)[0].set_index("LapNumber")["TyreLife"]
-    assert after.loc[4.0] < after.loc[3.0]
-
-
-def test_the_corrected_laps_take_the_new_compound():
-    repaired = repair_tyre_stints(MIAMI_SHAPE)[0].set_index("LapNumber")
-    assert repaired.loc[4.0, "Compound"] == "HARD"
-    assert repaired.loc[4.0, "Stint"] == 2.0
-    # The laps genuinely on the old set are left alone.
-    assert repaired.loc[3.0, "Compound"] == "MEDIUM"
-    assert repaired.loc[3.0, "Stint"] == 1.0
-
-
 def test_a_missing_first_stint_stays_unknown_on_the_FIRING_path():
-    """The repair must never invent a starting tyre age, even while it repairs elsewhere.
-
-    A car may start a stint on a used set and the offset varies per driver, so a first
-    stint with no metadata stays NaN. The fixture is deliberately one where the repair
-    DOES fire (a misplaced boundary at the stop): an earlier version of this test used a
-    frame the function never touched at all, so it passed without ever reaching the code
-    it claimed to pin — the project's recorded wrong-reason-green scar.
-    """
+    """The repair must never invent a starting tyre age, even while it repairs elsewhere."""
     unknown_then_repairable = _laps(
         [
             (1, None, "nan", None, False),
@@ -179,13 +147,7 @@ def test_a_missing_first_stint_stays_unknown_on_the_FIRING_path():
 
 
 def test_a_stop_made_while_the_feed_is_dark_is_left_unknown_rather_than_guessed():
-    """The conservative edge: no real compound before the stop means no confirmed change.
-
-    A pit entry alone does not prove a tyre change (a served penalty is one too), and with
-    the pre-stop compound lost there is nothing left to confirm it with. So the fabricated
-    ages are nulled and nothing is rebuilt, rather than a stint being invented from a
-    stop that might have been a penalty. Miami 2025 BOR/STR/HAD have exactly this shape.
-    """
+    """The conservative edge: no real compound before the stop means no confirmed change."""
     dark_at_the_stop = _laps(
         [
             (1, None, "nan", None, False),
@@ -247,13 +209,7 @@ def test_fabricated_ages_are_nulled_even_without_a_pit_stop():
 
 
 def test_a_used_set_keeps_its_prior_usage():
-    """FreshTyre is read, not assumed: a used set does not restart at 1.
-
-    Measured across every healthy stint transition in 2024/2025, a fresh set starts at
-    exactly 1.0 (1156/1156) while used sets start between 2 and 16. Hardcoding 1 would
-    silently invent for stints 2+ the very offset the module refuses to invent for
-    stint 1.
-    """
+    """FreshTyre is read, not assumed: a used set does not restart at 1."""
     used_set = _laps(
         [
             (1, 1.0, "MEDIUM", 1.0, False),
@@ -289,12 +245,7 @@ def test_a_frame_without_the_required_columns_degrades_quietly():
 
 
 def test_a_boundary_with_no_published_age_rebuilds_nothing():
-    """No anchor means no rebuild — counting from 1 would invent a fresh set.
-
-    The boundary lap here carries a real compound but a NaN TyreLife, so there is nothing
-    to subtract the prior usage from. An earlier version returned 0.0 in that case and
-    filled the laps with fabricated fresh-set ages, contradicting the module's own rule.
-    """
+    """No anchor means no rebuild — counting from 1 would invent a fresh set."""
     no_anchor = _laps(
         [
             (1, 1.0, "MEDIUM", 1.0, False),
@@ -309,12 +260,7 @@ def test_a_boundary_with_no_published_age_rebuilds_nothing():
 
 
 def test_a_boundary_with_no_stint_id_does_not_half_apply():
-    """Either the whole correction lands, or none of it does.
-
-    Rewriting Compound and then bailing on a missing Stint would return a MUTATED frame
-    while reporting no change — and the caller uses that report to decide whether to
-    patch the featured frame, so raw and featured would end up disagreeing.
-    """
+    """Either the whole correction lands, or none of it does."""
     no_stint = _laps(
         [
             (1, 1.0, "MEDIUM", 1.0, False),
@@ -350,32 +296,18 @@ REPUBLISHED_ON_TRANSIT = _laps(
 
 
 def test_a_republished_age_is_nulled_rather_than_believed():
-    """The effect, not the mechanism: no lap of that run keeps a number.
-
-    Nulling only the reset lap would leave laps 4 to 7 reading 1, 1, 2, 3 on a set that
-    has done four, five, six and seven laps - short by three, and invisible.
-    """
+    """The effect, not the mechanism: no lap of that run keeps a number."""
     repaired, report = repair_tyre_stints(REPUBLISHED_ON_TRANSIT)
     ages = dict(zip(repaired["LapNumber"], repaired["TyreLife"]))
     assert ages[1.0] == 1.0 and ages[2.0] == 2.0, "the honest prefix survives"
     assert all(pd.isna(ages[lap]) for lap in (3.0, 4.0, 5.0, 6.0, 7.0))
     assert report.republished_ages_nulled == 5
     assert report.drivers_touched == ["NOR"]
-
-
-def test_the_new_set_after_the_stop_keeps_its_own_age():
-    """The run ends at the compound change, so the repair cannot swallow the next stint."""
-    repaired, _ = repair_tyre_stints(REPUBLISHED_ON_TRANSIT)
-    after = repaired[repaired["LapNumber"] >= 8.0]
-    assert list(after["TyreLife"]) == [1.0, 2.0]
+    assert [ages[8.0], ages[9.0]] == [1.0, 2.0]
 
 
 def test_a_data_loss_sentinel_is_not_read_as_the_same_set():
-    """`HARD -> 'None'` is the feed dying, and its age drop must not mark a run.
-
-    Without the `is_real_compound` pair this would null every lap from the moment the
-    compound column went blank, which is data loss repairing itself into more data loss.
-    """
+    """`HARD -> 'None'` is the feed dying, and its age drop must not mark a run."""
     dark = _laps(
         [
             (1, 1.0, "HARD", 5.0, False),
@@ -389,21 +321,7 @@ def test_a_data_loss_sentinel_is_not_read_as_the_same_set():
 
 
 def test_a_used_same_compound_refit_is_left_alone():
-    """The shape that MUST NOT fire, and the reason the rule reads the landing value.
-
-    A same-compound stop is the modal dry strategy of this regulation, and a plain "the
-    age dropped" test fires on every one of them: 435 across the shipped 2023-2025
-    featured laps, in 53 grands prix, all with `Stint` advancing. Nulling those would
-    take 9.7 to 15.2 % of a season's ages, and N15 reads a NaN age as a fresh set, so the
-    loss would come back as a number further from the truth than the feed's.
-
-    Requiring the age to land on exactly 1 removes all 435 of them. **That is all it shows.**
-    It does NOT show that a real refit never lands on 1: the featured frames drop the
-    out-lap, which is the lap a fresh set reads 1 on, so their first visible row reads 2 by
-    construction. On raw frames a fresh same-compound refit landing on 1 is ordinary, which
-    is what `_entered_the_pits_twice_running` exists for. This fixture is the featured-frame
-    shape: HARD 11 laps old replaced by a HARD that has done 2.
-    """
+    """Preserve the used-set refit shape from the featured data."""
     refit = _laps(
         [
             (1, 1.0, "HARD", 10.0, False),
@@ -418,14 +336,7 @@ def test_a_used_same_compound_refit_is_left_alone():
 
 
 def test_a_fresh_same_compound_refit_at_a_lone_stop_is_left_alone():
-    """The shape the landing-value test alone could NOT tell from the artefact.
-
-    A car that fits a FRESH set of the compound it is already running publishes exactly
-    what a republished age publishes: age 1, compound unchanged. The featured parquets
-    cannot say how often that happens, because they drop the out-lap and so hold almost
-    no age-1 rows at all. What separates it is the second condition: this car made ONE pit
-    entry, and a car making a stop is not in the pit lane on two consecutive laps.
-    """
+    """Exercise the consecutive-entry guard with an age reset to one."""
     refit = _laps(
         [
             (1, 1.0, "HARD", 10.0, False),
@@ -440,14 +351,7 @@ def test_a_fresh_same_compound_refit_at_a_lone_stop_is_left_alone():
 
 
 def test_the_residual_is_a_fresh_refit_made_beside_another_pit_entry():
-    """The cost of the rule, asserted rather than left to be discovered.
-
-    Both conditions have to coincide: a fresh set of the compound already on the car, AND
-    the car in the pit lane on two consecutive laps. That is what a driver who serves a
-    penalty and then pits for real on the next lap looks like, and its age would be nulled.
-    The base rate is not measured, because a curated install carries one raw race; it is
-    written down as a residual rather than quantified.
-    """
+    """Record the current result when a penalty and fresh same-compound refit are adjacent."""
     refit = _laps(
         [
             (1, 1.0, "HARD", 10.0, True),  # a penalty served
@@ -462,23 +366,22 @@ def test_the_residual_is_a_fresh_refit_made_beside_another_pit_entry():
     assert repaired["TyreLife"].iloc[2:].isna().all()
 
 
-def test_the_real_race_the_artefact_was_found_on_comes_back_repaired():
-    """Melbourne 2025, the only race a curated install carries. The effect, on real rows.
-
-    The synthetic fixtures above pin the rule; this pins what the rule does to the frame
-    that ships. Before #988 the repair reported `changed_anything is False` on this
-    race - 0 of 927 rows - while five cars carried an age short by up to four laps for
-    the whole of their opening stint.
-    """
+@pytest.fixture(scope="module")
+def melbourne_repair():
     from src.f1_strat_manager.data_cache import get_data_root
 
     frame_path = get_data_root() / "raw" / "2025" / "Melbourne" / "laps.parquet"
     if not frame_path.exists():
         pytest.skip("2025/Melbourne is not in this install's curated data set")
     laps = pd.read_parquet(frame_path)
-    assert len(laps) == 927, "the frame this measurement was taken on"
 
     repaired, report = repair_tyre_stints(laps)
+    return laps, repaired, report
+
+
+def test_the_real_race_the_artefact_was_found_on_comes_back_repaired(melbourne_repair):
+    laps, repaired, report = melbourne_repair
+    assert len(laps) == 927, "the frame this measurement was taken on"
     assert sorted(report.drivers_touched) == ["ALB", "BEA", "LAW", "OCO", "STR"]
     assert report.republished_ages_nulled == 162
 
@@ -503,29 +406,7 @@ def test_the_real_race_the_artefact_was_found_on_comes_back_repaired():
 
 
 def test_the_rule_fires_on_nothing_across_the_shipped_seasons():
-    """The population the repair actually runs over, not the one race it was found on.
-
-    `augment_featured_laps` calls this repair for EVERY grand prix in the featured frame,
-    so the number that matters is not what it does to Melbourne but what it does to the
-    other seventy races. An earlier version of the rule triggered on any age drop with the
-    compound unchanged, which is what a same-compound pit stop looks like: 435 of them
-    across 2023-2025, in 53 grands prix, and it would have nulled 9.7 to 15.2 % of every
-    season's ages.
-
-    This asserts the non-firing half on the shipped featured parquets. The count of drops
-    examined is pinned first: a scan that found nothing would otherwise pass while proving
-    nothing, which is the failure mode this repo has already shipped once.
-
-    **What it does NOT prove, stated so nobody reads more into it.** The featured parquet
-    drops the out-lap, so it holds almost no rows with `TyreLife == 1.0` at all: 14 in the
-    whole of 2025 against 52 in Melbourne's raw frame alone. A landing-value rule therefore
-    could not fire here whatever it did. The population this guard rules out is the one the
-    PLAIN drop rule would have hit, and that is worth pinning because that rule was written
-    and nearly shipped. The rule that actually ships is pinned against the RAW frame by
-    `test_the_real_race_the_artefact_was_found_on_comes_back_repaired` and
-    `test_no_genuine_stop_on_the_real_race_is_touched`, and this test SKIPS on CI, which
-    carries no data at all.
-    """
+    """Scan all age drops in the featured seasons for false repairs."""
     from src.f1_strat_manager.data_cache import get_data_root
     from src.f1_strat_manager.tyre_stint_repair import _age_restarted_on_an_unchanged_set
 
@@ -536,15 +417,15 @@ def test_the_rule_fires_on_nothing_across_the_shipped_seasons():
         path = root / "processed" / f"laps_featured_{year}.parquet"
         if not path.exists():
             continue
-        frame = pd.read_parquet(path)
+        frame = pd.read_parquet(
+            path, columns=["GP_Name", "Driver", "LapNumber", "TyreLife", "Compound"]
+        )
         for (gp, driver), group in frame.groupby(["GP_Name", "Driver"], sort=False):
             ordered = group.sort_values("LapNumber").reset_index(drop=True)
             ages = ordered["TyreLife"]
-            for position in range(1, len(ordered)):
-                previous, current = ages.iloc[position - 1], ages.iloc[position]
-                if pd.isna(previous) or pd.isna(current) or current >= previous:
-                    continue
-                examined += 1
+            age_drops = ordered.index[ages.lt(ages.shift()).fillna(False)]
+            examined += len(age_drops)
+            for position in age_drops:
                 if _age_restarted_on_an_unchanged_set(ordered, position):
                     restarted.append((str(gp), str(driver), int(ordered["LapNumber"][position])))
     if not examined:
@@ -553,26 +434,8 @@ def test_the_rule_fires_on_nothing_across_the_shipped_seasons():
     assert not restarted, f"the rule fires on real stops: {restarted[:10]}"
 
 
-def test_no_genuine_stop_on_the_real_race_is_touched():
-    """The other half of the real-frame check: the 24 stops that must survive.
-
-    `test_the_real_race_the_artefact_was_found_on_comes_back_repaired` asserts the five
-    runs are nulled. This asserts the complement on the same frame, which is the half a
-    too-wide rule would fail: Melbourne 2025 has 29 pit passages that end with an age of 1,
-    five of them the artefact and twenty-four genuine compound changes, and no genuine one
-    may lose its age.
-
-    Both counts are pinned before anything is compared, because a frame that yielded no
-    passages at all would make every assertion below vacuous.
-    """
-    from src.f1_strat_manager.data_cache import get_data_root
-
-    frame_path = get_data_root() / "raw" / "2025" / "Melbourne" / "laps.parquet"
-    if not frame_path.exists():
-        pytest.skip("2025/Melbourne is not in this install's curated data set")
-    laps = pd.read_parquet(frame_path)
-    repaired, _report = repair_tyre_stints(laps)
-
+def test_no_genuine_stop_on_the_real_race_is_touched(melbourne_repair):
+    laps, repaired, _ = melbourne_repair
     artefacts, genuine = [], []
     for driver, group in laps.groupby("Driver", sort=False):
         ordered = group.sort_values("LapNumber").reset_index(drop=True)
@@ -595,16 +458,7 @@ def test_no_genuine_stop_on_the_real_race_is_touched():
 
 
 def test_a_used_same_compound_refit_beside_another_entry_is_left_alone():
-    """The fixture that pins the LANDING condition, which the run condition cannot.
-
-    Both halves of the trigger need a shape that isolates them. This is the one for the
-    landing value: a real stop onto a USED set of the same compound, made on a lap adjacent
-    to another pit entry, so the run condition is satisfied and only the landing value keeps
-    the repair away. Dropping `current_age == 1.0` back to a plain drop test nulls this.
-
-    Without it the whole landing condition is pinned only by a data-gated test that skips on
-    CI, which carries no data at all.
-    """
+    """Exercise the landing-age guard with consecutive pit entries."""
     refit = _laps(
         [
             (1, 1.0, "HARD", 10.0, True),  # a served penalty
@@ -619,13 +473,7 @@ def test_a_used_same_compound_refit_beside_another_entry_is_left_alone():
 
 
 def test_an_age_already_reading_one_is_not_a_restart():
-    """`previous_age > 1.0` isolated, on a shape that really happens.
-
-    A car that pits on lap 1 and again on lap 2 reads age 1 on both, and the entries are
-    adjacent, so every other condition is satisfied. Las Vegas 2025 BOR is exactly that pair.
-    Nothing restarted: the age was already 1, and dropping the `previous_age > 1.0` term
-    would null a run on a car whose record is not contradictory at all.
-    """
+    """`previous_age > 1.0` isolated, on a shape that really happens."""
     twice = _laps(
         [
             (1, 1.0, "MEDIUM", 1.0, True),

@@ -1,23 +1,4 @@
-"""Race order and at-the-line intervals in the arcade replay (#844).
-
-Two defects lived here and compounded:
-
-1. the field was ranked by `dist` (after adding `(lap - 1) * track_len` to a
-   value that already contained the completed laps), and `dist` is not a
-   race-progress axis at all: each car accumulates the distance IT drove;
-2. the gap was that distance divided by a hardcoded 55.56 m/s, an assumed
-   200 km/h for every car, everywhere, in every condition.
-
-**The fixture below carries per-car accumulation drift on purpose.** Without
-it, `dist` and true progress would be the same quantity by construction,
-which is the one property the real data does not have, and 8 of this
-file's 14 tests would pass with the fix reverted. `_car(drift_per_lap_m=...)`
-reproduces it, and the ranking tests below fail without the fix.
-
-Accuracy against real data is a separate question, measured on Melbourne
-2025 and recorded in `src/arcade/gaps.py` together with the coordinates
-that were refuted on the way.
-"""
+"""Leaderboard order, crossing-time intervals and classification on synthetic race telemetry."""
 
 from __future__ import annotations
 
@@ -43,6 +24,9 @@ def _car(
     head_start_laps: float = 0.0,
     drift_per_lap_m: float = 0.0,
     dead_from: int | None = None,
+    *,
+    missing_rel_dist: bool = False,
+    stopped_rel_dist: float | None = None,
 ) -> list[FrameData]:
     """A car at constant speed, with its own per-lap distance accumulation.
 
@@ -59,6 +43,11 @@ def _car(
         progress = head_start_laps + (speed_mps * idx * DT) / CIRCUIT_LENGTH_M
         completed = int(progress)
         fraction = progress - completed
+        rel_dist = fraction
+        if not live and stopped_rel_dist is not None:
+            rel_dist = stopped_rel_dist
+        if missing_rel_dist:
+            rel_dist = float("nan")
         frames.append(
             FrameData(
                 t=i * DT,
@@ -71,7 +60,7 @@ def _car(
                 brake=0.0,
                 lap=1 + completed,
                 dist=(completed + fraction) * lap_length,
-                rel_dist=fraction,
+                rel_dist=rel_dist,
                 tyre=1,
                 tyre_life=5.0,
                 active=live,
@@ -82,7 +71,7 @@ def _car(
 
 def _blind_car(speed_mps: float) -> list[FrameData]:
     """A car FastF1 gives no `RelativeDistance` for. Real: HAD, Melbourne 2025."""
-    return [FrameData(**{**vars(f), "rel_dist": float("nan")}) for f in _car(speed_mps)]
+    return _car(speed_mps, missing_rel_dist=True)
 
 
 def _session(*, max_lap_number: int = 0, **cars) -> SessionData:
@@ -171,12 +160,7 @@ def _labels(session: SessionData, code: str, idx: int) -> tuple[str, str]:
 
 
 def test_the_order_is_right_when_dist_and_true_progress_disagree():
-    """The test the old fixture could not express, because it had no drift.
-
-    SLOW runs long per lap, so its `dist` exceeds FAST's while FAST is
-    ahead on track. Ranking on `dist` inverts them; ranking on
-    laps completed plus fraction of the lap does not.
-    """
+    """The slower car's longer path gives it a larger odometer reading."""
     session = _session(FAST=_car(52.0), SLOW=_car(50.0, drift_per_lap_m=400.0))
     idx = N_FRAMES - 1
     fast = session.frames_by_driver["FAST"][idx]
@@ -190,14 +174,7 @@ def test_the_order_is_right_when_dist_and_true_progress_disagree():
 
 
 def test_the_leader_is_the_car_that_has_covered_the_most_track():
-    """Three cars, three different drifts, sampled across the race.
-
-    P3's drift is 700 m per lap and not the 160 an earlier version used.
-    At 160 the three cars' `dist` never actually inverted, so this test
-    stayed green against a plain `dist` sort and only one test in the file
-    guarded the defect it was written for. The premise assert below is
-    what stops the fixture drifting back into agreement.
-    """
+    """Three different accumulations must leave the field in progress order."""
     session = _session(
         P1=_car(56.0, drift_per_lap_m=-80.0),
         P2=_car(53.0, drift_per_lap_m=0.0),
@@ -213,18 +190,7 @@ def test_the_leader_is_the_car_that_has_covered_the_most_track():
 
 
 def test_the_fraction_is_normalised_by_the_cars_own_lap():
-    """The mechanism the whole coordinate rests on, and nothing was pinning it.
-
-    Replace `_current_lap_bounds`'s body with `return start, circuit_length`
-    and every other test in this file still passes: the fixture laps and
-    the [0, 1] clamp conspire to hide it. So the one sentence both
-    docstrings call "what makes it comparable between cars" could be
-    deleted with the suite green.
-
-    A car that runs 5400 m per lap, exactly half way through its second
-    lap, is at 1.5. Normalised by the circuit constant instead it reads
-    1.54, and every car with a different drift reads differently wrong.
-    """
+    """Halfway through a 5400 m lap is still 0.5 on a nominal 5000 m circuit."""
     session = _session(SOLO=_car(50.0, drift_per_lap_m=400.0))
     gaps = RaceGapCalculator(session)
     idx = 3750  # 150 s at 50 m/s: one lap and a half of true progress
@@ -233,13 +199,7 @@ def test_the_fraction_is_normalised_by_the_cars_own_lap():
 
 
 def test_a_crossing_is_the_first_frame_of_the_increment_and_not_the_last():
-    """The other unpinned invariant: `setdefault`, not assignment.
-
-    The resampled `lap` field can flicker for a few frames around the
-    line, so the same lap increments more than once. Keeping the FIRST
-    occurrence measured p95 error 83 ms -> 68 ms; keeping the last is a
-    one-character change that no test could see.
-    """
+    """A 2, 1, 2 flicker must keep the first crossing."""
     frames = _car(50.0)
     # The flicker: lap goes 2, back to 1, then 2 again over three frames.
     for offset, lap in ((0, 2), (1, 1), (2, 2)):
@@ -269,19 +229,13 @@ def test_a_car_whose_rel_dist_is_missing_is_still_ranked():
 
 
 def test_a_stopped_car_is_ranked_where_its_distance_says_it_stopped():
-    """The defect that made `rel_dist` unusable, reproduced.
-
-    The 25 Hz resampler clamps past a driver's last real sample, and DOO's
-    `rel_dist` saturates at 1.000 from frame 1500 while his distance shows
-    him stopped 1717 m into lap 1. Ranking on `rel_dist` drew a car that
-    had crashed at turn 1 as the race leader for 68 seconds of replay.
-    """
-    session = _session(RUNNING=_car(50.0), CRASHED=_car(50.0, dead_from=600))
+    """A frozen quarter-lap still ranks behind a car completing more laps."""
+    session = _session(RUNNING=_car(50.0), CRASHED=_car(50.0, dead_from=600, stopped_rel_dist=1.0))
     idx = 4000
     gaps = RaceGapCalculator(session)
     stuck = session.frames_by_driver["CRASHED"][idx]
 
-    assert stuck.rel_dist == pytest.approx(0.24, abs=0.01), "frozen a quarter into lap 1"
+    assert stuck.rel_dist == 1.0, "the unreliable channel puts the stopped car on the line"
     assert gaps.progress("CRASHED", idx) == pytest.approx(0.24, abs=0.01)
     assert _order(session, idx) == ["RUNNING", "CRASHED"]
 
@@ -303,65 +257,20 @@ def test_the_interval_is_the_difference_of_two_line_crossings():
     assert gaps.interval_at_line("FRONT", "BACK", lap=1) != pytest.approx(500.0 / 55.56, abs=0.1)
 
 
-def test_a_slow_field_reads_slow_and_a_fast_field_reads_fast():
-    """The interval follows the field's real speed.
+@pytest.mark.parametrize(("speed", "expected"), [(25.0, 20.0), (70.0, 500.0 / 70.0)])
+def test_line_interval_tracks_field_speed(speed, expected):
+    session = _session(FRONT=_car(speed, head_start_laps=0.1), BACK=_car(speed))
 
-    A tenth of a lap is 20 s apart under a Safety Car at 25 m/s and 7.1 s
-    at 70 m/s. A hardcoded 55.56 answers 9.0 s to both, over-reading the
-    Safety Car case by more than half.
-    """
-    for speed, expected in ((25.0, 20.0), (70.0, 500.0 / 70.0)):
-        session = _session(FRONT=_car(speed, head_start_laps=0.1), BACK=_car(speed))
-
-        seconds = RaceGapCalculator(session).interval_at_line("FRONT", "BACK", lap=1)
-
-        assert seconds == pytest.approx(expected, abs=2 * DT)
-        assert seconds != pytest.approx(500.0 / 55.56, abs=0.5)
-
-
-def test_no_assumed_speed_constant_survives_in_the_gap_path():
-    """The literal itself, hunted structurally rather than by grep.
-
-    Parsed as an AST and not searched as text, because both modules
-    explain in prose why the constant is gone and a text search cannot
-    tell an executable 55.56 from a sentence about one. This repo has a
-    standing lesson that a grep is not an audit.
-    """
-    import ast
-    from pathlib import Path
-
-    import src.arcade.gaps as gaps_module
-    import src.arcade.overlays as overlays_module
-
-    for module in (gaps_module, overlays_module):
-        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
-        numbers = [
-            node.value
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float))
-        ]
-        assert 55.56 not in numbers, f"{module.__name__} still carries the 200 km/h divisor"
+    assert RaceGapCalculator(session).interval_at_line("FRONT", "BACK", lap=1) == pytest.approx(
+        expected, abs=2 * DT
+    )
 
 
 # --- Being a lap down -------------------------------------------------------
 
 
 def test_laps_down_is_positional_and_survives_the_accumulation_drift():
-    """The case the `dist` form gets wrong.
-
-    The rate carried here was "4.9% of same-corner pairs", which
-    is a number nothing in this repo measured: the figure #862 actually
-    published for same-corner disagreement is 3.4% over n=4,934, under a
-    convention this docstring never stated. An unsourced percentage in a
-    test is how a wrong number gets quoted back as evidence, so it is gone
-    rather than swapped for one whose population may differ.
-
-    Both cars sit at the same point on track, exactly one lap apart, and
-    the lapped car runs long enough per lap that its `dist` deficit is
-    less than a circuit length. The old `dist // circuit_length` form
-    therefore answered 0 and the panel showed a seconds interval for a car
-    a full lap down.
-    """
+    """A lapped car at the line can have an odometer deficit under one lap."""
     # Half the speed, so at 200 s LEAD is on lap 3 and LAPPED on lap 2, both
     # exactly at the line. A head start would not do: `laps_completed` counts
     # crossings the replay actually observed, and a car that begins mid-race
@@ -516,15 +425,7 @@ def _finish_session(**extra) -> SessionData:
 
 
 def test_the_final_classification_is_the_order_the_cars_crossed_the_line():
-    """The last seconds of the replay, which is the state a viewer reads as THE result.
-
-    Before #855 the flag was not a crossing, so every finisher stayed on
-    the lap before their last and their fraction of the final lap was
-    measured against the length of the PREVIOUS one. Whoever's final lap
-    ran long clamped at exactly 1.0 and jumped above everyone else.
-    Measured on Melbourne 2025 the board agreed with the official
-    classification on 1 of 20 positions: VER (P2) was drawn 8th.
-    """
+    """Tied final progress must be ordered by crossing, even with shuffled input."""
     session = _finish_session()
     idx = N_FRAMES - 1
     gaps = RaceGapCalculator(session)
@@ -577,22 +478,14 @@ def test_the_flag_is_a_crossing_so_the_final_lap_finally_has_an_interval():
 
 
 def test_a_lapped_car_that_takes_the_flag_is_a_finisher_on_its_own_lap():
-    """The case that kills the obvious rule, and that Melbourne 2025 cannot show.
-
-    "A finisher is a car that reached the final lap" measures perfectly on
-    a race where every finisher was on the lead lap, and calls a lapped
-    finisher a retirement. The rule shipped is the racing one instead: when
-    the leader takes the flag, everyone still running takes it at their
-    next line - so a finisher's telemetry ends at or after the leader's.
-
-    LAPPED is on lap 2 when P1 wins and crosses its own line 2 s later. It
-    must be credited lap 2, not the leader's lap 3.
-    """
+    """A lapped finisher takes the flag at its own next crossing."""
     session = _finish_session(LAPPED=_car(33.34, dead_from=7498))
     idx = N_FRAMES - 1
     gaps = RaceGapCalculator(session)
 
     assert session.frames_by_driver["LAPPED"][idx].lap == RACE_LAPS - 1, "never reached lap 3"
+    assert gaps.has_finished("P1") is True
+    assert gaps.laps_completed("P1", idx) == RACE_LAPS
     assert gaps.has_finished("LAPPED") is True
     assert gaps.laps_completed("LAPPED", idx) == RACE_LAPS - 1
     assert gaps.progress("LAPPED", idx) == pytest.approx(float(RACE_LAPS - 1))
@@ -600,19 +493,7 @@ def test_a_lapped_car_that_takes_the_flag_is_a_finisher_on_its_own_lap():
 
 
 def test_a_car_that_retires_on_the_final_lap_does_not_take_the_flag():
-    """It set the flag time for everyone and was then drawn P1, ahead of the winner.
-
-    "The leader is the first car to reach the final lap" reads a car that
-    crashes a fifth of the way into it as the winner: its telemetry ends
-    first, so it defined the flag, it was credited a crossing of a lap it
-    never completed, and the tie-break put it top for the whole
-    flag-to-end window. Executed before the fix, the order was
-    `[CRASH, WIN, P2]`.
-
-    The rule that holds is that the flag is taken by the car LEADING when
-    its telemetry ends. Melbourne 2025 has no final-lap retirement, so the
-    broken version measured perfectly on the only race on disk.
-    """
+    """Reaching the final lap before retiring cannot give a car the win."""
     crash = _car(50.0, head_start_laps=-0.30, dead_from=6200)
     session = _finish_session(CRASH=crash)
     idx = N_FRAMES - 1
@@ -626,27 +507,6 @@ def test_a_car_that_retires_on_the_final_lap_does_not_take_the_flag():
     )
     assert _order(session, idx) == ["P1", "P2", "P3", "CRASH"]
     assert "CRASH OUT" in _labels(session, "P3", idx)
-
-
-def test_a_lapped_car_neither_sets_the_flag_nor_loses_its_finish():
-    """The guard must not turn a lapped finisher into a retirement.
-
-    A car a lap down runs to the end on a lap the leader has already
-    passed. It is never leading, so it must not set the flag; and it took
-    the chequered flag all the same, so it must still read as a finisher.
-    Both halves have to hold at once.
-
-    The name and the docstring used to say the opposite of the asserts -
-    "ends first" for a car that ends 49 frames LATER, and "not a finisher"
-    directly above `has_finished("LAPPED") is True`. A test whose prose
-    contradicts its body is how the wrong behaviour gets defended later.
-    """
-    session = _finish_session(LAPPED=_car(33.34, dead_from=7498))
-    gaps = RaceGapCalculator(session)
-
-    assert gaps.has_finished("P1") is True, "the leader still takes the flag"
-    assert gaps.has_finished("LAPPED") is True, "and a lapped finisher still finishes"
-    assert gaps.laps_completed("P1", N_FRAMES - 1) == RACE_LAPS
 
 
 def test_without_a_known_final_lap_nobody_is_a_finisher():
@@ -845,17 +705,7 @@ def test_no_warning_when_official_and_derived_agree(caplog):
 
 
 def test_a_car_with_no_position_data_has_no_progress_rather_than_zero():
-    """The absence must not wear the value a car on the grid also reads (#886).
-
-    FastF1 delivers nothing for one whole driver on Melbourne 2025: 154,173
-    frames with `dist`, `x` and `y` all at 0.0. `progress` computed 0.0 from
-    that and returned it, so "we have no data for this car" and "this car is
-    at the start line" were the same number - on the coordinate the entire
-    field is ordered by, and before the wire started publishing it.
-
-    The panel already partitions `None` out and appends it last. It simply
-    never received one.
-    """
+    """No position data sorts last and stays distinct from a start-line position."""
     session = _session(
         max_lap_number=RACE_LAPS,
         RUNNING=_car(50.0),

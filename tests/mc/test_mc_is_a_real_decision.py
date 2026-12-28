@@ -1,35 +1,15 @@
-"""Invariants on the Monte Carlo decision layer.
-
-These check structure, not accuracy, so they need no ground truth: a decision layer
-whose argmax is constant across its inputs carries no information, and that is provable
-from the code alone.
-
-Before the OVERCUT fix, over 160 plausible race states:
-
-    OVERCUT  wins 92.5%   (its branch never subtracted pit_i)
-    UNDERCUT wins  6.9%
-    PIT_NOW  wins  0.6%   (never strictly; dominated by UNDERCUT)
-    STAY_OUT wins  0%
-
-One candidate was free, one dominated, one unreachable.
-
-Two paths are swept here. The LEGACY path (no rivals) scores in seconds and is what
-the strategy goldens pin; the PROJECTION path (rivals present) scores in projected
-track position and is what the redesign added. Both must be real decisions.
-"""
+"""Check candidate reachability and scoring invariants in both Monte Carlo paths."""
 
 from __future__ import annotations
 
 import itertools
 from collections import Counter
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from tests.conftest import HAS_TIRE_MODELS as _HAS_MODELS
 
-ROOT = Path(__file__).parent.parent.parent
 pytestmark = pytest.mark.skipif(
     not _HAS_MODELS,
     reason="data/models/ not present (CI runner without model weights)",
@@ -52,13 +32,6 @@ def _score(strategy: str, state: tuple):
 
 
 def _argmax(state: tuple) -> str:
-    """The winner, decided by the SHIPPED argmax rather than a second copy of it.
-
-    This used to be its own `max(scores, key=scores.get)`. That agreed with the
-    real one only because both happened to iterate STRATEGIES in the same order,
-    so a change to the shipped tie-break would have left this test still passing
-    while asserting the old behaviour. Importing it is the point (#645).
-    """
     from src.agents.strategy_orchestrator import best_mc_candidate
 
     return best_mc_candidate({s: {"score": _score(s, state)} for s in STRATEGIES})
@@ -70,12 +43,6 @@ def _argmax(state: tuple) -> str:
 
 
 def test_no_strategy_wins_almost_everything():
-    """A candidate that wins nearly always is arbitraging the scoring, not the race.
-
-    The threshold is deliberately loose. This is not a claim about what the right
-    distribution is: it is a smoke alarm for a candidate that has been handed an
-    advantage the others pay for.
-    """
     wins = Counter(_argmax(state) for state in _STATES)
     top, count = wins.most_common(1)[0]
     share = count / len(_STATES)
@@ -87,13 +54,6 @@ def test_no_strategy_wins_almost_everything():
 
 
 def test_staying_out_is_reachable():
-    """The reference must still be choosable.
-
-    `STAY_OUT` is the baseline and cannot score positive: that is its definition, not a
-    defect. But if nothing else can ever score *below* it, it is not a reference, it is
-    an option the model has been forbidden to take. Staying out is the right call often
-    enough in a real race that never choosing it is a bug on its own.
-    """
     assert any(_argmax(state) == "STAY_OUT" for state in _STATES), (
         "STAY_OUT is never the argmax across the whole state sweep: the model can never "
         "recommend staying out, whatever the race is doing"
@@ -101,12 +61,6 @@ def test_staying_out_is_reachable():
 
 
 def test_every_strategy_that_pits_pays_for_the_stop():
-    """The structural cause, asserted directly.
-
-    PIT_NOW, UNDERCUT and OVERCUT all put the car in the pit lane, so a slower stop must
-    make each of them worse. OVERCUT's branch never read `pit_i`, so it collected the
-    fresh-tyre gain and the full SC bonus for free: an arbitrage rather than a strategy.
-    """
     fast = (99, True, 2.2, False)
     slow = (99, True, 11.0, False)
     for strategy in ("PIT_NOW", "UNDERCUT", "OVERCUT"):
@@ -142,19 +96,6 @@ def _projection_scores(
     rival_stop_pending: dict | None = None,
     draws: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> dict:
-    """Score one projected race state, returning the four candidates' dicts.
-
-    ``gp_name`` is left unset for the main sweep so the invariants below hold on
-    the pooled measurements rather than on any one circuit's quirks. The
-    clean-air tests pass it, because that is the only term that is per circuit.
-
-    ``rival_stop_pending`` and ``draws`` both default to what the sweep has
-    always passed, so every existing state scores exactly as before. They exist
-    because the defaults are two blind spots: the sweep only ever ran the
-    all-settled obligation map, in which the pending-rival asymmetry cannot
-    occur at all, and only ever passed identical draws, in which a distribution
-    cannot be seen to collapse.
-    """
     from src.agents.strategy_orchestrator import _run_projection_mc
 
     gap_ahead, gap_behind, ahead_pitting, cliff, neutralised, owes_stop, stop_s = state
@@ -189,8 +130,9 @@ def _projection_scores(
 
 
 def _projection_argmax(scores: dict) -> str:
-    live = {name: cell["score"] for name, cell in scores.items() if cell["score"] is not None}
-    return max(live, key=live.get)
+    from src.agents.strategy_orchestrator import best_mc_candidate
+
+    return best_mc_candidate(scores)
 
 
 @pytest.fixture(scope="module")
@@ -206,13 +148,6 @@ def test_no_projected_candidate_wins_almost_everything(projection_sweep):
 
 
 def test_staying_out_and_pitting_are_both_reachable_on_the_projection(projection_sweep):
-    """Both must be choosable, and here they are choosable for opposite reasons.
-
-    Staying out wins when the cars behind still owe their own stop or sit beyond our
-    pit loss; pitting wins when the deferred stop would cost more later than the
-    places it costs now. That trade is the terminal liability doing its job, and it
-    is why neither needs a bonus constant to be reachable.
-    """
     wins = Counter(_projection_argmax(scores) for scores in projection_sweep)
     assert wins["STAY_OUT"] > 0, f"STAY_OUT never wins on the projection: {dict(wins)}"
     assert wins["PIT_NOW"] > 0, f"PIT_NOW never wins on the projection: {dict(wins)}"
@@ -237,11 +172,16 @@ def test_an_eligible_undercut_names_the_car_it_is_attacking(projection_sweep):
 
 
 def test_an_overcut_is_only_offered_when_a_car_ahead_is_in_the_pit_lane(projection_sweep):
-    for scores in projection_sweep:
-        if scores["OVERCUT"]["eligible"]:
-            assert scores["OVERCUT"]["target"] == "A"
+    for state, scores in zip(_PROJECTION_STATES, projection_sweep, strict=True):
+        _, _, ahead_pitting, *_ = state
+        overcut = scores["OVERCUT"]
+        assert overcut["eligible"] is ahead_pitting, state
+        if ahead_pitting:
+            assert overcut["target"] == "A"
+            assert overcut["score"] is not None
         else:
-            assert scores["OVERCUT"]["score"] is None
+            assert overcut["target"] is None
+            assert overcut["score"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -272,36 +212,27 @@ SAFETY_CARS_LIKELY = "Melbourne"
 
 
 def _live_racing_states() -> list[tuple]:
-    """Swept states where an overcut exists at all and the race is running.
-
-    A car ahead must be in the pit lane, and inside the band the clean-air gain
-    was measured at. Neutralised states are excluded because both terms are zero
-    there by construction: the field is queued, clear track buys no lap time, and
-    a Safety Car cannot arrive when it is already out.
-    """
     live = [s for s in _PROJECTION_STATES if s[2] and abs(s[0]) <= 2.0 and not s[4]]
     assert live, "the sweep must contain a car pitting from inside the dirty-air band"
     return live
 
 
-def _overcut_minus_plain_stop(gp_name: str) -> list[float]:
-    """Score difference between the overcut and the same stop taken now.
+@pytest.fixture(scope="module")
+def suzuka_scores():
+    return [_projection_scores(state, DIRTY_AIR_EXPENSIVE) for state in _live_racing_states()]
 
-    The head-to-head is the precise question. Comparing argmaxes over four
-    candidates answers a coarser one, because position is a whole number: a real
-    sub-position edge is invisible unless those seconds happen to cross a car.
-    """
-    scored = (_projection_scores(state, gp_name) for state in _live_racing_states())
+
+def _overcut_minus_plain_stop(scores: list[dict]) -> list[float]:
     return [
         s["OVERCUT"]["score"] - s["PIT_NOW"]["score"]
-        for s in scored
+        for s in scores
         if s["OVERCUT"]["score"] is not None
     ]
 
 
-def test_the_overcut_beats_a_plain_stop_where_dirty_air_is_expensive():
+def test_the_overcut_beats_a_plain_stop_where_dirty_air_is_expensive(suzuka_scores):
     """At Suzuka the lap in clean air outweighs the lap of fresh rubber it costs."""
-    margins = _overcut_minus_plain_stop(DIRTY_AIR_EXPENSIVE)
+    margins = _overcut_minus_plain_stop(suzuka_scores)
     assert max(margins) > 0, (
         f"the overcut never scores above a plain stop at {DIRTY_AIR_EXPENSIVE}, where "
         f"clean air measures more than a lap of fresh rubber is worth"
@@ -313,13 +244,9 @@ def test_the_overcut_beats_a_plain_stop_where_dirty_air_is_expensive():
 
 
 def test_the_overcut_beats_a_plain_stop_on_safety_car_odds_alone():
-    """Melbourne proves the waiting term exists independently of clean air.
-
-    Clean air is worth nothing there, so anything the overcut gains has to be the
-    option value of one more lap spent waiting for a neutralisation that makes
-    the stop cheap. Same call as Suzuka, entirely different reason.
-    """
-    margins = _overcut_minus_plain_stop(SAFETY_CARS_LIKELY)
+    margins = _overcut_minus_plain_stop(
+        [_projection_scores(state, SAFETY_CARS_LIKELY) for state in _live_racing_states()]
+    )
     assert max(margins) > 0, (
         f"the overcut never scores above a plain stop at {SAFETY_CARS_LIKELY}, whose "
         f"clean-air gain is nil but whose onset hazard is the highest measured: the "
@@ -328,13 +255,9 @@ def test_the_overcut_beats_a_plain_stop_on_safety_car_odds_alone():
 
 
 def test_the_overcut_loses_to_a_plain_stop_where_the_tow_is_worth_more():
-    """At Monza it must lose, and that is a result rather than a limitation.
-
-    Losing the car ahead there costs a slipstream worth more than the clear track
-    gives back, and the hazard is too low to make up the difference. A version
-    that credited either term uniformly would fail here, which is the point.
-    """
-    margins = _overcut_minus_plain_stop(TOW_MATTERS)
+    margins = _overcut_minus_plain_stop(
+        [_projection_scores(state, TOW_MATTERS) for state in _live_racing_states()]
+    )
     assert max(margins) <= 0, (
         f"the overcut scores above a plain stop at {TOW_MATTERS}, where the measured "
         f"clean-air gain is at or below zero: a term is being applied without its circuit"
@@ -345,12 +268,9 @@ def test_the_overcut_loses_to_a_plain_stop_where_the_tow_is_worth_more():
     )
 
 
-def test_the_overcut_is_reachable_as_the_final_answer():
+def test_the_overcut_is_reachable_as_the_final_answer(suzuka_scores):
     """Beating PIT_NOW is not enough — it has to be able to win outright."""
-    winners = [
-        _projection_argmax(_projection_scores(state, DIRTY_AIR_EXPENSIVE))
-        for state in _live_racing_states()
-    ]
+    winners = [_projection_argmax(scores) for scores in suzuka_scores]
     assert "OVERCUT" in winners, (
         f"OVERCUT is never the argmax at {DIRTY_AIR_EXPENSIVE}: it can out-score a plain "
         f"stop but never becomes the recommendation"
@@ -370,12 +290,6 @@ def test_a_slower_stop_is_worse_for_every_projected_candidate_that_pits():
 
 
 def test_the_race_finishing_behind_the_safety_car_favours_staying_out():
-    """Art. 55.17, emergent: with no racing laps left a stop cannot pay itself back.
-
-    No rail forces this. The measured racing-lap count under a neutralisation drops
-    the window to almost nothing, the fresh tyres have nowhere to earn their cost,
-    and the cars queued behind become places surrendered for free.
-    """
     from src.agents.strategy_orchestrator import _run_projection_mc
 
     rivals = [
@@ -406,11 +320,6 @@ def test_the_race_finishing_behind_the_safety_car_favours_staying_out():
 
 
 def test_the_legacy_path_is_taken_whenever_the_rivals_list_is_falsy():
-    """None and [] both mean "no per-rival data", and both must keep the old scoring.
-
-    Three lap_state builders default the list to ``[]``, so a None-only check would
-    have routed them into a projection with no cars in it.
-    """
     from src.agents.strategy_orchestrator import _run_mc_simulation
     from tests.mc.canned_outputs import canned_outputs as _canned_outputs
 
@@ -421,13 +330,6 @@ def test_the_legacy_path_is_taken_whenever_the_rivals_list_is_falsy():
 
 
 def test_an_undercut_earns_nothing_under_a_neutralisation():
-    """Art. 55.8 forbids overtaking under a Safety Car, so the move does not exist.
-
-    The field is queued and everyone reaches the pit lane on the same delta, so
-    arriving first buys nothing. The bonus used to be granted regardless of
-    regime, which awarded roughly half a position for a manoeuvre the
-    regulations prohibit.
-    """
     racing = _projection_scores((-1.2, 8.0, False, 20.0, False, True, 2.4))
     neutralised = _projection_scores((-1.2, 8.0, False, 20.0, True, True, 2.4))
 
@@ -438,14 +340,7 @@ def test_an_undercut_earns_nothing_under_a_neutralisation():
 
 
 def test_the_window_cannot_outlast_the_race():
-    """With one lap left behind the Safety Car a stop cannot pay itself back.
-
-    This is the Art. 55.17 endgame, and until the racing-lap count was bounded
-    by the laps that actually remain, the code could not express it: the count
-    was always the measured average, so a stop always appeared to have laps left
-    to earn its cost over. The docs described the mechanism; the code did not
-    have it.
-    """
+    """With one lap left, the measured neutralised window must be capped."""
     from src.agents.strategy_orchestrator import _run_projection_mc
 
     rivals = [
@@ -479,15 +374,7 @@ def test_the_window_cannot_outlast_the_race():
 
 
 def test_the_racing_lap_clamp_only_fires_near_the_flag():
-    """The bound belongs to the end of the race, not to every lap of it.
-
-    Asserted on the helper rather than through a score, because with one lap
-    left or thirty the stop loses the same two cars — the sub-second difference
-    in fresh-tyre laps does not move a whole position, so the score cannot show
-    the clamp working. Zero means unknown here, not "the race is over": several
-    callers cannot supply a lap count, and clamping an unknown to zero would
-    silence the window entirely.
-    """
+    """Zero remaining laps represents unknown race distance."""
     from src.agents.strategy_orchestrator import _bounded_by_race_end
 
     assert _bounded_by_race_end(5.0, 30) == 5.0
@@ -497,13 +384,6 @@ def test_the_racing_lap_clamp_only_fires_near_the_flag():
 
 
 def test_the_named_target_is_the_car_we_will_be_racing_not_the_first_in_the_list():
-    """#439 delivered: eligibility is ordered by post-pit-cycle proximity.
-
-    Two cars are inside the undercut band. The one further away on the timing
-    screen is the one still owing a stop, so once both cycles play out it is the
-    one we come out racing. Picking the first entry of an unordered list made
-    `target` a coincidence of iteration order.
-    """
     from src.agents.strategy_orchestrator import _run_projection_mc
 
     rivals = [
@@ -541,13 +421,6 @@ def test_the_named_target_is_the_car_we_will_be_racing_not_the_first_in_the_list
 
 
 def test_an_exact_tie_is_broken_by_the_stated_precedence_not_by_dict_order():
-    """The same tie must resolve the same way whichever key was inserted first.
-
-    Before #645 the winner came from `max`, which returns the first item it saw,
-    so the answer depended on the order `_run_mc_simulation` built its dict in.
-    It gave the right answer for the wrong reason, and this is the test that
-    would have caught someone reordering that list.
-    """
     from src.agents.strategy_orchestrator import best_mc_candidate
 
     stay_first = {"STAY_OUT": {"score": 0.0}, "PIT_NOW": {"score": 0.0}}
@@ -561,11 +434,6 @@ def test_an_exact_tie_is_broken_by_the_stated_precedence_not_by_dict_order():
 
 
 def test_the_margin_distinguishes_a_tie_from_a_clear_preference():
-    """A caller must be able to tell "barely won" from "won outright".
-
-    Both arrive as the same bare string from `best_mc_candidate`, and on a real
-    pit-stop lap that difference is the whole story.
-    """
     from src.agents.strategy_orchestrator import mc_decision_margin
 
     tie = {"STAY_OUT": {"score": 0.0}, "PIT_NOW": {"score": 0.0}}
@@ -576,11 +444,6 @@ def test_the_margin_distinguishes_a_tie_from_a_clear_preference():
 
 
 def test_the_margin_is_None_rather_than_zero_when_there_is_no_contest():
-    """One scoreable candidate is not a dead tie, and must not read as one.
-
-    Returning 0.0 here would be the sentinel-collision shape this repo keeps
-    paying for: a value the code can also legitimately find.
-    """
     from src.agents.strategy_orchestrator import mc_decision_margin
 
     assert mc_decision_margin({"STAY_OUT": {"score": 1.0}}) is None
@@ -615,22 +478,7 @@ def _sampled_projection_draws(n: int = _DRAWS, seed: int = 42):
     )
 
 
-# One state now serves both candidates, and that is a CONSEQUENCE of the
-# race-end netting rather than a convenience.
-#
-# Before it, the two drew variance from different places: STAY_OUT from a
-# settled rival near the q_f-discounted liability threshold (support
-# 20.72-22.65 s), PIT_NOW from a rival inside the total pit loss, traversal
-# 21.0 s plus the sampled stop (21.95-24.15 s). Centres ~1.4 s apart, so a
-# shared state existed only over an ~0.8 s window where the smaller spread
-# peaked around 0.08 — and there STAY_OUT passed through the margin channel
-# rather than the one its name claimed. Hence two states.
-#
-# Netting carries OUR outstanding stop into the terminal gaps, and our residual
-# varies with the same pit-loss draw PIT_NOW is exposed to. So both candidates
-# now cross in the same band, and a single rival inside the pit-loss support
-# exercises both honestly. Measured across six seeds at this state: STAY_OUT
-# 1.000-1.014, PIT_NOW 1.069-1.080 — each better than twice the threshold.
+# Pit losses cross the same rival for both candidates after terminal netting.
 _PIT_LOSS_CROSSING_STATE = (-3.0, 5.2, False, 6.0, False, True, 3.2)
 
 # A whole car crossing the threshold moves the payoff by a full position. The
@@ -646,20 +494,7 @@ def _spread(cell: dict) -> float:
 
 @pytest.mark.parametrize("candidate", ["STAY_OUT", "PIT_NOW"])
 def test_the_projection_spreads_when_a_rival_sits_inside_the_pit_loss_support(candidate):
-    """P90 must exceed P10 where a rival is genuinely crossable.
-
-    Deliberately NOT asserted on arbitrary states, and that scoping is the
-    substance of the test rather than a hedge: positions are integers and the
-    margin saturates at its clip, so a CORRECT implementation returns a point
-    mass whenever nothing sits inside the draw support. Proved next door in
-    ``test_position_projection.py`` — the same varying draws give 250 distinct
-    payoffs against a rival inside the support and exactly 1 against one 60 s
-    away.
-
-    So the fixture constructs the regime and inside it the assertion is
-    unconditional. Without it, a candidate whose distribution had collapsed
-    would be indistinguishable from a healthy one in every test this repo has.
-    """
+    """Require a whole-car effect so a capped margin alone cannot satisfy the spread."""
     cell = _projection_scores(_PIT_LOSS_CROSSING_STATE, draws=_sampled_projection_draws())[
         candidate
     ]
@@ -674,11 +509,6 @@ def test_the_projection_spreads_when_a_rival_sits_inside_the_pit_loss_support(ca
 
 
 def test_identical_draws_still_collapse_the_spread():
-    """The control: the suite's own default draws produce no spread at all.
-
-    Without this, the test above could pass for a reason unrelated to sampling
-    and nobody would know the default fixtures were blind.
-    """
     state = (-3.0, 2.5, False, 6.0, False, True, 3.2)
     scores = _projection_scores(state)
 
@@ -687,15 +517,6 @@ def test_identical_draws_still_collapse_the_spread():
 
 @pytest.mark.parametrize("pending", [True, False, None])
 def test_the_layer_scores_every_rival_obligation_state(pending):
-    """A rival's obligation may be owed, settled or unknown, and all three ship.
-
-    The sweep has only ever run the settled map, which is the one configuration
-    in which a pending rival cannot affect anything. Real races put most passing
-    cars in the other two states, so an entire regime went unexercised.
-
-    This asserts the layer stays coherent across all three rather than pinning a
-    number: the numbers are what the redesign is about to change deliberately.
-    """
     state = (-3.0, 2.5, False, 6.0, False, True, 3.2)
     scores = _projection_scores(
         state, rival_stop_pending={"A": pending, "B": pending, "C": pending}
@@ -707,12 +528,6 @@ def test_the_layer_scores_every_rival_obligation_state(pending):
 
 
 def test_a_pending_rival_obligation_changes_the_score_it_is_supposed_to_change():
-    """Settled and pending must not produce identical numbers.
-
-    If they did, the obligation channel would be decorative — and that is
-    exactly the class of defect this file failed to catch before, so the
-    assertion is worth making explicitly rather than assuming.
-    """
     state = (-3.0, 2.5, False, 6.0, False, True, 3.2)
     settled = _projection_scores(state, rival_stop_pending={"B": False, "C": False})
     pending = _projection_scores(state, rival_stop_pending={"B": True, "C": True})

@@ -1,14 +1,4 @@
-"""Every race directory resolves in every gp_name-keyed lookup.
-
-The fourth occurrence of one defect (#448, #450, #797, and the 2026-08-04 sweep in
-`documents/audits/implementation/pr3-gp-keyspace-sweep.md`): a GP is spelled four ways across this project
-and a lookup keyed by one of them is queried with another, so it misses and takes its
-fallback without a word. Each previous fix repaired the site that hurt and left the rest.
-
-This file is the enumeration that ends that: every race directory on disk, against every
-consumer, so a FIFTH mismatch in any season fails the suite instead of shipping. Testing
-Miami alone would pass the moment Miami is fixed and say nothing about the next race.
-"""
+"""Resolve all race spellings against the agent tables without merging distinct keys."""
 
 from __future__ import annotations
 
@@ -18,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from src.f1_strat_manager.gp_slugs import normalise_gp_key, resolve_gp_key
+from src.f1_strat_manager.gp_slugs import resolve_gp_key
 from tests.conftest import HAS_TIRE_MODELS as _HAS_MODELS
 
 ROOT = Path(__file__).parent.parent.parent
@@ -34,11 +24,7 @@ _DRY_COMPOUNDS = ("SOFT", "MEDIUM", "HARD")
 
 
 def _races() -> list[tuple[int, str, str]]:
-    """(year, folder, gp_name) for every race directory carrying a metadata.json.
-
-    `gp_name` is read the way `replay_engine._parse_meta` reads it, because that is the
-    string the agents are actually handed.
-    """
+    """(year, folder, gp_name) for every race directory carrying a metadata.json."""
     found: list[tuple[int, str, str]] = []
     for year_dir in sorted(p for p in _RAW.iterdir() if p.is_dir() and p.name.isdigit()):
         for race_dir in sorted(p for p in year_dir.iterdir() if p.is_dir()):
@@ -53,25 +39,19 @@ def _races() -> list[tuple[int, str, str]]:
 # --- the resolver itself, hermetic -------------------------------------------
 
 
-def test_neither_resolver_alone_covers_the_four_spellings():
-    """Why `resolve_gp_key` chains both instead of picking one.
-
-    Asserting the chain works is not enough: someone simplifying it back to a single
-    resolver needs the reason in front of them, and both halves of that reason are here.
-    """
-    from src.f1_strat_manager.gp_slugs import slug_from_event_name
-
-    assert slug_from_event_name("Miami Gardens") is None, "the slug resolver alone suffices"
-    assert normalise_gp_key("Qatar Grand Prix") != "Lusail", "the normaliser alone suffices"
-
-
 @pytest.mark.parametrize(
-    "spelling",
-    ["Miami", "Miami Gardens", "Miami_Gardens", "Miami Grand Prix"],
+    ("spelling", "stored"),
+    [
+        pytest.param("Miami", "Miami", id="Miami"),
+        pytest.param("Miami Gardens", "Miami", id="Miami Gardens"),
+        pytest.param("Miami_Gardens", "Miami", id="Miami_Gardens"),
+        pytest.param("Miami Grand Prix", "Miami", id="Miami Grand Prix"),
+        pytest.param("Qatar Grand Prix", "Lusail", id="Qatar Grand Prix"),
+    ],
 )
-def test_every_spelling_resolves_to_the_stored_key(spelling):
+def test_every_spelling_resolves_to_the_stored_key(spelling, stored):
     """All four forms find the one key a table actually holds."""
-    assert resolve_gp_key({"Miami": 1}, spelling) == "Miami"
+    assert resolve_gp_key({stored: 1}, spelling) == stored
 
 
 def test_an_unknown_name_passes_through_unchanged():
@@ -81,11 +61,7 @@ def test_an_unknown_name_passes_through_unchanged():
 
 
 def test_a_table_holding_two_spellings_keeps_both_reachable():
-    """The pooled clustering artefact carries Miami twice; re-keying would drop one.
-
-    This is why the fix resolves on the QUERY side. If someone converts it to a load-time
-    re-key, this assertion is what tells them a row went missing.
-    """
+    """The pooled clustering artefact carries Miami twice; re-keying would drop one."""
     both = {"Miami": 1, "Miami Gardens": 2}
     assert resolve_gp_key(both, "Miami Gardens") == "Miami Gardens"
     assert resolve_gp_key(both, "Miami") == "Miami"
@@ -97,11 +73,7 @@ def test_a_table_holding_two_spellings_keeps_both_reachable():
 @pytest.mark.data
 @pytest.mark.skipif(not _RAW.exists() or not _COMPOUNDS.exists(), reason="raw data absent")
 def test_every_race_resolves_in_the_compound_allocation():
-    """The JSON behind three agents: tire, pit and race-situation.
-
-    A miss is invisible from the return value (the fallback is itself a valid Cx), so this
-    asks the artefact whether the key resolved, not what the function returned.
-    """
+    """The JSON behind three agents: tire, pit and race-situation."""
     alloc = json.loads(_COMPOUNDS.read_text(encoding="utf-8"))
 
     unresolved = []
@@ -127,10 +99,7 @@ def test_every_race_resolves_in_the_compound_allocation():
     "artefact", ["circuit_clusters_k4.parquet", "circuit_clusters_k4_2025.parquet"]
 )
 def test_every_race_resolves_in_the_cluster_maps(artefact):
-    """Pooled for tire/race-situation, 2025 for pace. Both are queried by gp_name.
-
-    The 2025 map covers one season, so only that season's races are asserted against it.
-    """
+    """Pooled for tire/race-situation, 2025 for pace. Both are queried by gp_name."""
     path = _PROCESSED / "circuit_clustering" / artefact
     if not path.exists():
         pytest.skip(f"{artefact} absent")
@@ -176,12 +145,7 @@ def test_every_2025_race_resolves_in_the_pace_reference_frame():
     not _HAS_MODELS or not _COMPOUNDS.exists(), reason="importing the agents reads data/models/"
 )
 def test_the_three_compound_consumers_agree_across_every_race_and_compound():
-    """The functions themselves, not just their tables.
-
-    All three read the same JSON and each degrades differently on a miss: tire returns the
-    fallback Cx, pit an int that is 2 low on HARD, race-situation the RELATIVE name. Run
-    against the metadata spelling, they must equal what the slug spelling gives.
-    """
+    """The functions themselves, not just their tables."""
     from src.agents.pit_strategy_agent import _compound_to_id
     from src.agents.race_situation_agent import _abs_compound
     from src.agents.tire_agent import _compound_name_to_id

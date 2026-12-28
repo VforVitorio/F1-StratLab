@@ -1,19 +1,4 @@
-"""No-LLM profile tests for the shared engine — the executable #166 fix.
-
-These prove the deterministic ``run_lap(profile="no-llm")`` path:
-  * constructs ZERO LLM clients (a bomb on every agent module's ``ChatOpenAI``
-    ``__init__`` fires if any client is built) — so ``--no-llm`` can never crash on
-    the old 3-tuple, never pays retry backoff, and never silently becomes LLM mode;
-  * runs every lap without raising, over the whole 9-lap mini_race fixture;
-  * respects the Safety-Car RCM override (``sc_currently_active`` -> routing forces
-    N28/N30) while still never running the LLM-backed N28/N30 (``pit_out`` stays None);
-  * is deterministic.
-
-Data-tier (`_skip_no_models`): importing the engine pulls the agent modules, which
-read model configs at import. Runs locally + on the data tier; skips on bare CI.
-Hermetic apart from model weights — the ``ChatOpenAI`` bomb, not a live server, is
-what proves "zero clients", so no port 1234 / FakeOpenAI stub is needed here.
-"""
+"""Run the no-LLM profile on a mini race with provider construction blocked."""
 
 from __future__ import annotations
 
@@ -49,6 +34,9 @@ def no_llm_clients(monkeypatch):
     """Bomb ``ChatOpenAI`` in every agent module — the zero-clients guarantee."""
     import importlib
 
+    import langchain_openai
+
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", _LLMClientBomb)
     for module_path in _AGENT_MODULES:
         module = importlib.import_module(module_path)
         if hasattr(module, "ChatOpenAI"):
@@ -119,7 +107,7 @@ def test_no_llm_safety_car_lap_routes_n28_n30_without_running_them(no_llm_client
 
     rsm, df = rsm_and_df
     sc_rcm = [{"message": "SAFETY CAR DEPLOYED", "category": "SafetyCar", "flag": "", "lap": 8}]
-    rec, outs, _ = run_lap(
+    _, outs, _ = run_lap(
         _race_state(df, 8, rcm_events=sc_rcm), df, rsm.get_lap_state(8), profile="no-llm"
     )
     assert outs["situation_out"].sc_currently_active is True

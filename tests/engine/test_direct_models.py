@@ -3,11 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
-from itertools import islice
 from pathlib import Path
 from threading import Barrier
 
-import pandas as pd
 import pytest
 
 from tests.conftest import HAS_TIRE_MODELS
@@ -19,18 +17,6 @@ pytestmark = pytest.mark.skipif(
     not (HAS_TIRE_MODELS and (_RACE / "laps.parquet").exists() and _FEATURED.exists()),
     reason="requires local Lusail replay data and specialist model weights",
 )
-
-
-@pytest.fixture(scope="module")
-def replay_laps():
-    from src.f1_strat_manager.laps_augment import augment_featured_laps
-    from src.simulation.replay_engine import RaceReplayEngine
-    from src.strategy.inference.scoping import _scope_laps_to_gp
-
-    replay = RaceReplayEngine(_RACE, driver_code="NOR", team="McLaren", interval_seconds=0.0)
-    states = list(islice(replay.replay(), 18))
-    featured = augment_featured_laps(pd.read_parquet(_FEATURED), 2025)
-    return states, _scope_laps_to_gp(featured, states[11])
 
 
 @pytest.fixture(autouse=True)
@@ -49,13 +35,25 @@ def direct(monkeypatch):
     return direct_models
 
 
-def test_fast_scores_a_worn_tyre_and_only_in_domain_overtakes(direct, replay_laps):
+def test_fast_scores_a_worn_tyre_and_only_in_domain_overtakes(direct, replay_laps, monkeypatch):
+    from src.agents import tire_agent
+
+    sample = tire_agent._sample_mc_predictions
+    sampled = []
+
+    def record_draws(model, tensor, n_samples, seed, *, preserve_rng):
+        draws = sample(model, tensor, n_samples, seed, preserve_rng=preserve_rng)
+        sampled.append((len(draws), seed, preserve_rng))
+        return draws
+
+    monkeypatch.setattr(tire_agent, "_sample_mc_predictions", record_draws)
     states, laps = replay_laps
     state = states[11]
     tire = direct.run_tire(state, laps, profile="fast")
     situation = direct.run_situation(state, laps, profile="fast")
     out_of_range = direct.run_situation(states[17], laps, profile="fast")
 
+    assert sampled == [(50, 42, True)]
     assert tire.cumulative_deg_s is not None
     assert tire.laps_to_cliff_p10 < tire.laps_to_cliff_p90
     assert tire.reasoning == ""
