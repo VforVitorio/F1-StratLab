@@ -5,6 +5,7 @@ import json
 import socket
 import threading
 from contextlib import contextmanager
+from functools import partial
 
 import pytest
 
@@ -61,10 +62,12 @@ def running_host(bundle, *, allow_login=False):
             thread.join()
 
 
-def request(port, method, path, *, payload=None, headers=None):
+def request(port, method, path, *, payload=None, headers=None, dispatch=None):
     client = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         client.request(method, path, body=payload, headers=headers or {})
+        if dispatch is not None:
+            dispatch()
         response = client.getresponse()
         return response.status, response.headers, response.read()
     finally:
@@ -122,20 +125,31 @@ def test_preview_serves_the_bundle_and_has_no_account_or_inference_access(bundle
 
 
 def test_account_requests_validate_host_origin_headers_and_json_before_consent(bundle):
-    with running_host(bundle, allow_login=True) as port:
-        expected = account_headers(port)
-        assert request(port, "GET", "/chat", headers={"Host": "foreign.example"})[0] == 403
-        assert post(port, "consent", {"id": None}, {**expected, "Host": "localhost"})[0] == 403
-        assert post(port, "consent", {"id": None}, {**expected, "Origin": "null"})[0] == 403
-        assert post(port, "consent", {"id": None}, {**expected, "X-StratLab": "0"})[0] == 403
-        assert (
-            post(port, "consent", {"id": None}, {**expected, "Content-Type": "text/plain"})[0]
-            == 415
-        )
-        assert post(port, "consent", {"id": "../private"})[0] == 400
-        assert post(port, "consent", {"id": None, "token": "private"})[0] == 400
-        assert post(port, "consent", {"id": "a" * 1100})[0] == 400
-        status, headers, _ = request(port, "OPTIONS", "/local/chatgpt/consent", headers=expected)
+    with chatgpt_host._create_server(bundle, allow_login=True, port=0) as server:
+        # Queue each complete request before dispatch. The early POST guards can
+        # otherwise close the socket between HTTPConnection's two writes on Windows.
+        server.timeout = 5
+        send = partial(request, server.server_port, dispatch=server.handle_request)
+        expected = account_headers(server.server_port)
+        endpoint = "/local/chatgpt/consent"
+        assert send("GET", "/chat", headers={"Host": "foreign.example"})[0] == 403
+        for header, value, expected_status in (
+            ("Host", "localhost", 403),
+            ("Origin", "null", 403),
+            ("X-StratLab", "0", 403),
+            ("Content-Type", "text/plain", 415),
+        ):
+            status, _, body = send(
+                "POST",
+                endpoint,
+                payload=json.dumps({"id": None}),
+                headers={**expected, header: value},
+            )
+            assert status == expected_status, header
+            assert json.loads(body) == {"error": "Request rejected."}, header
+        for content in ({"id": "../private"}, {"id": None, "token": "private"}, {"id": "a" * 1100}):
+            assert send("POST", endpoint, payload=json.dumps(content), headers=expected)[0] == 400
+        status, headers, _ = send("OPTIONS", endpoint, headers=expected)
         assert status == 501 and "Access-Control-Allow-Origin" not in headers
 
 

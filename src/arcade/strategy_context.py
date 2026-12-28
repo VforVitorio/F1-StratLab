@@ -38,7 +38,7 @@ class ReplayContext:
 
         self._sc_tracker.ingest(lap_num, rcm_events)
         if self._sc_tracker.should_inject(lap_num):
-            rcm_events = list(rcm_events) + [self._sc_tracker.synthetic_event()]
+            rcm_events.append(self._sc_tracker.synthetic_event())
         return radio_msgs, rcm_events
 
 
@@ -47,6 +47,9 @@ def race_state_for_lap(lap_state: dict[str, Any], risk_tolerance: float, context
     from src.agents.race_state_builder import build_race_state
 
     radio_msgs, rcm_events = context
-    return build_race_state(
+    race_state = build_race_state(
         lap_state, risk_tolerance=risk_tolerance, radio_msgs=radio_msgs, rcm_events=rcm_events
     )
+    # Pydantic validates the public list and drops its private replay metadata.
+    race_state.rcm_events = rcm_events
+    return race_state

@@ -70,7 +70,7 @@ def _scope_laps_to_gp(
         not gp_name
         and race_state is not None
         and laps_df is not None
-        and "GP_Name" in laps_df.columns
+        and {"GP_Name", "Driver", "LapNumber"}.issubset(laps_df.columns)
     ):
         driver_rows = laps_df[laps_df["Driver"] == race_state.driver]
         lap_row = driver_rows[driver_rows["LapNumber"] == race_state.lap]
@@ -96,7 +96,9 @@ def _scope_laps_to_gp(
         logger.warning(
             "GP %r not found in the laps frame (%d rows, %d GPs); falling back to the "
             "unscoped season frame — agent lookups may resolve to the wrong race (#429/#448)",
-            gp_name, len(laps_df), laps_df["GP_Name"].nunique(),
+            gp_name,
+            len(laps_df),
+            laps_df["GP_Name"].nunique(),
         )
         return laps_df
     return scoped
@@ -132,7 +134,7 @@ def season_of(laps_df: pd.DataFrame) -> int:
     """
     global _season_fallback_warned
 
-    if "Year" in laps_df.columns:
+    if "Year" in laps_df.columns and not laps_df.empty:
         return int(laps_df["Year"].iloc[0])
 
     if not _season_fallback_warned:

@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from tests.conftest import skip_no_tire_models as _skip_no_models
@@ -74,6 +76,76 @@ def test_orchestrator_entry_points():
 
     assert callable(run_strategy_orchestrator_from_state)
     assert RaceState is not None
+
+
+@_skip_no_models
+@pytest.mark.parametrize(("lap", "stint"), [(1, 1), (32, 1), (33, 2)])
+def test_orchestrator_default_state_uses_stint_available_at_cutoff(monkeypatch, lap, stint):
+    from src.agents import strategy_orchestrator as orchestrator
+
+    laps = pd.DataFrame(
+        {
+            "Driver": ["LEC", "LEC", "LEC"],
+            "LapNumber": [31, 32, 33],
+            "GP_Name": ["Miami", "Miami", "Miami"],
+            "Stint": [1, 2, 2],
+            "TyreLife": [7, 9, 10],
+            "Compound": ["MEDIUM", "HARD", "HARD"],
+        }
+    )
+    other_gp = laps.iloc[[0]].assign(GP_Name="Lusail")
+    laps = pd.concat([other_gp, laps], ignore_index=True)
+    laps.attrs["stint_correction_windows"] = {
+        "year": 2025,
+        "races": {
+            "Miami": [
+                (
+                    33,
+                    {
+                        "Driver": ["LEC"],
+                        "LapNumber": [32],
+                        "GP_Name": ["Miami"],
+                        "Stint": [1],
+                        "TyreLife": [8],
+                        "Compound": ["MEDIUM"],
+                        "_repaired": [True],
+                    },
+                )
+            ]
+        },
+    }
+    original = laps.copy(deep=True)
+    race_state = SimpleNamespace(
+        driver="LEC",
+        lap=lap,
+        total_laps=57,
+        position=5,
+        compound="MEDIUM",
+        tyre_life=8,
+        air_temp=25,
+        track_temp=30,
+        rainfall=False,
+    )
+    expected_gp = "Lusail" if lap == 1 else "Miami"
+
+    class ObservedState(Exception):
+        pass
+
+    def observe(state, race_laps, lap_state):
+        assert state is race_state
+        assert race_laps["GP_Name"].unique().tolist() == [expected_gp]
+        assert lap_state["driver"]["stint"] == stint
+        assert lap_state["driver"]["team"] == "Unknown"
+        assert lap_state["session_meta"]["gp_name"] == expected_gp
+        assert lap_state["session_meta"]["total_laps"] == 57
+        assert lap_state["session_meta"]["year"] == 2025
+        raise ObservedState
+
+    monkeypatch.setattr(orchestrator, "_run_always_on_agents_from_state", observe)
+    with pytest.raises(ObservedState):
+        orchestrator.run_strategy_orchestrator_from_state(race_state, laps)
+    pd.testing.assert_frame_equal(laps, original)
+    assert laps.attrs == original.attrs
 
 
 # ---------------------------------------------------------------------------
