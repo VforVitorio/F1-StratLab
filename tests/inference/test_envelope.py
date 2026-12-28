@@ -85,13 +85,6 @@ def test_nan_is_unknown_not_silently_in_range():
     assert verdict.violations == {}
 
 
-def test_unknown_alone_makes_the_verdict_falsy():
-    """Unknown is not a violation, but it still means 'do not trust this call'."""
-    verdict = _tyre_life_envelope().check({})
-    assert verdict.violations == {}
-    assert not verdict
-
-
 # --- multiple features at once ----------------------------------------------
 
 

@@ -994,6 +994,9 @@ def _to_rcm_event(item) -> RCMEvent:
         lap=int(item.get("lap", 0) or 0),
         racing_number=item.get("racing_number") or item.get("RacingNumber"),
         scope=str(item.get("scope", "") or ""),
+        time=item.get("time"),
+        synthetic=bool(getattr(item, "synthetic", False)),
+        history=getattr(item, "history", ()),
     )
 
 

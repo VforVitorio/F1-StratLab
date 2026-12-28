@@ -236,6 +236,7 @@ def test_predict_pit_duration_tool_trusts_the_rcm_over_the_llm(pit_agent, monkey
     tool actually forwards, isolating the cross-check from the quantile models'
     sensitivity to that one feature (which is not itself under test here).
     """
+    pit_agent.laps_df = _one_row_laps_df("NOR", 30)
     pit_agent.session_meta = {
         "gp_name": "Budapest",
         "year": 2024,
@@ -316,8 +317,8 @@ def test_team_year_median_is_aggregated_from_real_pit_data(pit_agent):
     assert ferrari_2024 is not None, "Ferrari raced in 2024; raw pit data must cover it"
     assert ferrari_2024 != pytest.approx(cfg.team_year_median_fallback)
 
-    # The read-time helper must actually surface the aggregated value...
-    assert cfg.team_year_median_for("Ferrari", 2024) == pytest.approx(ferrari_2024)
+    # The following season can use the completed 2024 median.
+    assert cfg.team_year_median_for("Ferrari", 2025) == pytest.approx(ferrari_2024)
     # ...and still fall back cleanly for a combo with no raw data.
     assert cfg.team_year_median_for("NoSuchTeam", 1999) == pytest.approx(
         cfg.team_year_median_fallback

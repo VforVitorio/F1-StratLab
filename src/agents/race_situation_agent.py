@@ -29,6 +29,11 @@ import joblib
 import numpy as np
 import pandas as pd
 
+try:
+    from fastf1.exceptions import DataNotLoadedError
+except ImportError:  # Telemetry still supports FastF1 3.4.
+    from fastf1.core import DataNotLoadedError
+
 from src.f1_strat_manager.provider import resolve_launch_provider
 from src.agents._shared_defaults import (
     DEFAULT_AIR_TEMP_C,
@@ -39,6 +44,8 @@ from src.agents._shared_defaults import (
     reading_or_default,
     subagent_model,
 )
+from src.f1_strat_manager.laps_augment import decision_laps_for_state
+from src.nlp.rcm_state import RaceControlStateTracker, ReplayRCMWindow, decision_times, schedule_rcm
 
 # ── Repo root (with root-stop guard for uv tool install) ─────────────────────
 _REPO_ROOT = Path(__file__).resolve().parent
@@ -814,7 +821,6 @@ def _compute_track_status_features(all_laps: pd.DataFrame, lap_number: int) -> d
 
 
 def _compute_rcm_features(
-    all_laps: pd.DataFrame,
     lap_number: int,
     session_meta: dict,
     cur_code: str,
@@ -822,62 +828,28 @@ def _compute_rcm_features(
 ) -> dict:
     """Compute Race Control Message incident and yellow-sector features.
 
-    Mirrors the N13 build_clean_incident_mask logic. Returns zero values when
-    no FastF1 session is available in session_meta (replay engine context).
-
-    Args:
-        all_laps: Full race laps up to lap_number.
-        lap_number: Current lap number.
-        session_meta: Must contain 'session' (FastF1 Session) for RCM access.
-            When absent (RSM adapter context) all incident features default to 0.
-        cur_code: Current lap track-status code.
-        prev_code: Previous lap track-status code.
-
-    Returns:
-        Dict with: had_incident_msg, incident_escalation, yellow_sectors_this_lap,
-        yellow_sectors_prev3, rcm_incident_count_prev3.
+    The lagged incident flag uses the previous decision's evidence cutoff.
     """
     had_inc = inc_esc = ys_cur = ys_prev3 = rcm_prev3 = 0
-    _sess = session_meta.get("session")
-    if _sess is not None and hasattr(_sess, "race_control_messages"):
-        rcm = _sess.race_control_messages.copy()
-        if "Lap" not in rcm.columns:
-            rcm["Lap"] = np.nan
+    rcm = session_meta.get("rcm_history")
+    if rcm is not None and not rcm.empty:
+        rcm = rcm.loc[rcm["available_lap"] <= lap_number]
+        flag = rcm.get("flag", pd.Series("", index=rcm.index)).astype("string").str.upper()
+        msg = rcm.get("message", pd.Series("", index=rcm.index)).astype("string").str.upper()
+        scope = rcm.get("scope", pd.Series("", index=rcm.index)).astype("string").str.upper()
+        caution = flag.isin(["YELLOW", "DOUBLE YELLOW", "RED"])
+        keyword = msg.str.contains(_INCIDENT_RE, na=False) & ~msg.str.contains(_EXCLUDE_RE, na=False)
+        clean = (caution | keyword) & (scope.isin(["TRACK", "SECTOR", ""]) | scope.isna())
+        event_lap = rcm["lap"]
+        had_inc = int((clean & event_lap.between(lap_number - 1, lap_number)).any())
+        previous = (rcm["available_lap"] < lap_number) & event_lap.between(lap_number - 2, lap_number - 1)
+        inc_esc = int(cur_code != prev_code and (clean & previous).any())
 
-        _caution = rcm.get("Flag", pd.Series(dtype=str)).isin(["YELLOW", "DOUBLE YELLOW", "RED"])
-        _keyword = rcm.get("Message", pd.Series(dtype=str)).str.upper().str.contains(
-            _INCIDENT_RE, na=False, regex=True
-        ) & ~rcm.get("Message", pd.Series(dtype=str)).str.upper().str.contains(
-            _EXCLUDE_RE, na=False, regex=True
-        )
-        _scope = (
-            (rcm["Scope"].str.upper().isin(["TRACK", "SECTOR"]) | rcm["Scope"].isna())
-            if "Scope" in rcm.columns
-            else pd.Series(True, index=rcm.index)
-        )
-        clean = (_caution | _keyword) & _scope
-
-        valid = set(all_laps["LapNumber"].dropna().astype(int))
-        inc_raw = set(rcm.loc[clean, "Lap"].dropna().astype(int))
-        inc_laps = {l for r in inc_raw for l in (r - 1, r, r + 1)} & valid
-
-        had_inc = int(lap_number in inc_laps)
-        inc_prev = int((lap_number - 1) in inc_laps)
-        inc_esc = inc_prev * int(cur_code != prev_code)
-
-        if "Scope" in rcm.columns and "Flag" in rcm.columns:
-            sect_y = rcm[
-                rcm["Scope"].str.upper().str.contains("SECTOR", na=False)
-                & rcm["Flag"].str.upper().str.contains("YELLOW", na=False)
-            ]
-            sy_per_lap = sect_y.groupby("Lap").size()
-        else:
-            sy_per_lap = pd.Series(dtype=int)
-
-        ys_cur = int(sy_per_lap.get(lap_number, 0))
-        ys_prev3 = sum(int(sy_per_lap.get(l, 0)) for l in range(max(1, lap_number - 3), lap_number))
-        inc_per = rcm.loc[clean].groupby("Lap").size() if clean.any() else pd.Series(dtype=int)
-        rcm_prev3 = sum(int(inc_per.get(l, 0)) for l in range(max(1, lap_number - 3), lap_number))
+        sector_yellow = scope.str.contains("SECTOR", na=False) & flag.str.contains("YELLOW", na=False)
+        previous_three = event_lap.between(max(1, lap_number - 3), lap_number - 1)
+        ys_cur = int((sector_yellow & (event_lap == lap_number)).sum())
+        ys_prev3 = int((sector_yellow & previous_three).sum())
+        rcm_prev3 = int((clean & previous_three).sum())
 
     return {
         "had_incident_msg": had_inc,
@@ -888,8 +860,57 @@ def _compute_rcm_features(
     }
 
 
-def _compute_weather_features(session_meta: dict) -> dict:
+def _rcm_records(events: list) -> list[dict]:
+    """Normalize adapter rows while retaining pre-classified event types."""
+    return [
+        {**event, "synthetic": getattr(event, "synthetic", event.get("synthetic", False))}
+        if isinstance(event, dict) else vars(event)
+        for event in events
+    ]
+
+
+def _native_rcm(session) -> pd.DataFrame:
+    try:
+        rows = session.race_control_messages
+    except (AttributeError, DataNotLoadedError):
+        return pd.DataFrame()
+    if rows is None:
+        return pd.DataFrame()
+    return rows.rename(columns={column: column.lower() for column in rows.columns}).rename(
+        columns={"racingnumber": "racing_number"}
+    )
+
+
+def _native_weather_through_lap(session, driver: str, lap_number: int) -> dict:
+    """Summarize FastF1 weather observed by the driver's requested lap finish."""
+    laps = session.laps
+    if not isinstance(laps, pd.DataFrame) or not {"Driver", "LapNumber", "Time"}.issubset(laps):
+        return {}
+    driver_lap = (laps["Driver"] == driver) & (laps["LapNumber"] == lap_number)
+    cutoff = laps.loc[driver_lap, "Time"].min()
+    if pd.isna(cutoff):
+        return {}
+    try:
+        weather = session.weather_data
+    except (AttributeError, DataNotLoadedError):
+        return {}
+    if weather is None or "Time" not in weather:
+        return {}
+
+    observed = weather.loc[weather["Time"] <= cutoff].sort_values("Time", kind="stable")
+    readings = observed.reindex(columns=["TrackTemp", "AirTemp", "Humidity"])
+    averages = readings.mean().dropna().to_dict()
+    track_samples = readings["TrackTemp"].dropna()
+    if not track_samples.empty:
+        averages["track_temp_start"] = track_samples.iloc[0]
+    return averages
+
+
+def _compute_weather_features(session_meta: dict, lap_number: int) -> dict:
     """Extract weather scalars from session_meta for the SC feature vector."""
+    session = session_meta.get("session")
+    if session is not None:
+        session_meta = _native_weather_through_lap(session, session_meta["driver"], lap_number)
     # Uses the shared DEFAULT_TRACK_TEMP_C fallback (grep this file for 'TrackTemp' to
     # find the other reads), so a hand-built session_meta missing the key resolves to the
     # same temperature the entry points use, instead of silently disagreeing with itself.
@@ -923,7 +944,7 @@ def _ensure_timedelta_laps(laps_df: pd.DataFrame) -> pd.DataFrame:
             df["LapTime"] = pd.to_timedelta(df["LapTime_s"], unit="s")
         else:
             df["LapTime"] = pd.to_timedelta(90.0, unit="s")
-    elif not hasattr(df["LapTime"].iloc[0], "total_seconds"):
+    elif not pd.api.types.is_timedelta64_dtype(df["LapTime"]):
         df["LapTime"] = pd.to_timedelta(pd.to_numeric(df["LapTime"], errors="coerce"), unit="s")
 
     # Same normalisation for the session elapsed time, and it is load-bearing:
@@ -1124,6 +1145,8 @@ class RaceSituationAgent:
             singleton so RaceSituationOutput.__post_init__ remains consistent.
     """
 
+    _state_laps_source: pd.DataFrame | None = None
+
     def __init__(self, cfg: RaceSituationConfig = CFG) -> None:
         self.cfg: RaceSituationConfig = cfg
         self.laps_df: pd.DataFrame = pd.DataFrame()
@@ -1250,8 +1273,8 @@ class RaceSituationAgent:
                 Required: Driver, LapNumber, LapTime, TyreLife, Compound, TrackStatus.
             lap_number: Current lap number (strictly causal, no future data used).
             session_meta: Dict with: circuit_cluster, circuit_sc_rate, total_laps,
-                AirTemp, TrackTemp, Humidity, track_temp_start, and optionally 'session'
-                (FastF1 Session for RCM access; omit in replay engine context).
+                AirTemp, TrackTemp, Humidity, track_temp_start and optional rcm_history.
+                Native sessions supply session and driver for lap-specific weather.
 
         Returns:
             Single-row DataFrame with 32 columns in cfg.sc_features order.
@@ -1269,8 +1292,8 @@ class RaceSituationAgent:
         ts_feat.pop("_yel_esc")
         feat.update(ts_feat)
 
-        feat.update(_compute_rcm_features(all_laps, lap_number, session_meta, cur_code, prev_code))
-        feat.update(_compute_weather_features(session_meta))
+        feat.update(_compute_rcm_features(lap_number, session_meta, cur_code, prev_code))
+        feat.update(_compute_weather_features(session_meta, lap_number))
 
         # DEFAULT_TOTAL_LAPS: see src/agents/_shared_defaults.py for why this fallback
         # exists and why it is single-sourced across the strategy agents.
@@ -1283,7 +1306,7 @@ class RaceSituationAgent:
         if not cur.empty and not hist.empty:
             for drv in cur["Driver"].unique():
                 h = hist[hist["Driver"] == drv]["LapTime"].dt.total_seconds().tail(5)
-                if len(h) >= 2:
+                if len(h) >= 2 and h.notna().any():
                     med = h.median()
                     lt_cur = cur.loc[cur["Driver"] == drv, "LapTime"].dt.total_seconds()
                     if not lt_cur.empty and med > 0 and float(lt_cur.iloc[0]) / med > 1.30:
@@ -1325,6 +1348,13 @@ class RaceSituationAgent:
                 f"invalid lap_number {lap_number} — the race is currently at lap "
                 f"{current}; cannot query a future lap"
             )
+        source = self._state_laps_source
+        if source is not None:
+            cutoff = source.attrs.get("decision_cutoff")
+            if cutoff and lap_number < cutoff[-1]:
+                return (
+                    f"lap {lap_number} predates the supplied decision snapshot at lap {cutoff[-1]}"
+                )
         return None
 
     def _unknown_driver_error(self, drivers: tuple[str, ...], lap_number: int) -> Optional[str]:
@@ -1337,7 +1367,7 @@ class RaceSituationAgent:
 
         Args:
             drivers: One or more driver abbreviations to check.
-            lap_number: Lap number, only used to phrase the error message.
+            lap_number: Lap number requested by the tool.
 
         Returns:
             An error string naming the offending driver(s) and the valid roster,
@@ -1347,6 +1377,9 @@ class RaceSituationAgent:
         if any(not re.fullmatch(r"[A-Z0-9]{3}", driver) for driver in drivers):
             return "expected three-character driver codes"
         live = getattr(self, "_live_drivers", None)
+        if lap_number != getattr(self, "_current_lap", lap_number) and not self.laps_df.empty:
+            at_lap = self.laps_df["LapNumber"].eq(lap_number)
+            live = set(self.laps_df.loc[at_lap, "Driver"].dropna()) or None
         if live is None:
             return None
         unknown = [d for d in drivers if d not in live]
@@ -1357,6 +1390,45 @@ class RaceSituationAgent:
             f"{' and '.join(unknown)} not on track at lap {lap_number}. "
             f"Drivers racing this lap: {', '.join(valid)}. Pick from that list."
         )
+
+    def _laps_for_tool(self, lap_number: int) -> pd.DataFrame:
+        """Use the requested cutoff, including the stint repairs visible at that lap."""
+        source = self._state_laps_source
+        if source is None:
+            if self.laps_df.empty:
+                return self.laps_df
+            return self.laps_df.loc[self.laps_df["LapNumber"] <= lap_number]
+        if lap_number == self._current_lap:
+            return self.laps_df
+        observed = decision_laps_for_state(
+            source,
+            self.session_meta["driver"],
+            lap_number,
+            gp_name=self.session_meta["gp_name"],
+            year=self.session_meta["year"],
+        )
+        return _ensure_timedelta_laps(observed)
+
+    def _sc_meta_for_tool(self, laps: pd.DataFrame, lap_number: int) -> dict:
+        """Use the earlier replay weather when the tool asks about a past decision."""
+        if self._state_laps_source is None or lap_number == self._current_lap:
+            return self.session_meta
+        driver = laps["Driver"].eq(self.session_meta["driver"])
+        weather = laps.loc[driver & laps["LapNumber"].eq(lap_number)]
+        reading = weather.iloc[0].dropna().to_dict() if not weather.empty else {}
+        # The session's first sample was already available if this lap has a reading.
+        start = (
+            self.session_meta["track_temp_start"]
+            if "TrackTemp" in reading
+            else DEFAULT_TRACK_TEMP_C
+        )
+        return {
+            **self.session_meta,
+            "AirTemp": reading_or_default(reading, "AirTemp", DEFAULT_AIR_TEMP_C),
+            "TrackTemp": reading_or_default(reading, "TrackTemp", DEFAULT_TRACK_TEMP_C),
+            "Humidity": reading_or_default(reading, "Humidity", 50.0),
+            "track_temp_start": start,
+        }
 
     # ── LangChain tool factory ────────────────────────────────────────────────
 
@@ -1396,22 +1468,19 @@ class RaceSituationAgent:
             drv_err = agent._unknown_driver_error((driver_x, driver_y), lap_number)
             if drv_err:
                 return f"Overtake scoring REFUSED — {drv_err}"
+            laps = agent._laps_for_tool(lap_number)
+            if laps.empty:
+                return f"No lap data for {driver_x} or {driver_y} at lap {lap_number}"
 
-            x_rows = agent.laps_df[
-                (agent.laps_df["Driver"] == driver_x) & (agent.laps_df["LapNumber"] == lap_number)
-            ]
-            y_rows = agent.laps_df[
-                (agent.laps_df["Driver"] == driver_y) & (agent.laps_df["LapNumber"] == lap_number)
-            ]
-
+            lap_rows = laps.loc[laps["LapNumber"].eq(lap_number)]
+            x_rows = lap_rows.loc[lap_rows["Driver"].eq(driver_x)]
+            y_rows = lap_rows.loc[lap_rows["Driver"].eq(driver_y)]
             if x_rows.empty or y_rows.empty:
                 return f"No lap data for {driver_x} or {driver_y} at lap {lap_number}"
 
-            laps_recent = agent.laps_df[
-                agent.laps_df["Driver"].isin([driver_x, driver_y])
-                & (agent.laps_df["LapNumber"] >= lap_number - 3)
-                & (agent.laps_df["LapNumber"] <= lap_number)
-            ]
+            pair = laps["Driver"].isin([driver_x, driver_y])
+            recent = laps["LapNumber"].ge(lap_number - 3)
+            laps_recent = laps.loc[pair & recent]
 
             feat_df = agent._build_overtake_features(
                 x_rows.iloc[0],
@@ -1482,10 +1551,12 @@ class RaceSituationAgent:
             lap_err = agent._lap_range_error(lap_number)
             if lap_err:
                 return f"SC scoring REFUSED — {lap_err}"
-            if len(agent.laps_df) < 10:
+            causal_laps = agent._laps_for_tool(lap_number)
+            if len(causal_laps) < 10:
                 return f"Insufficient lap data at lap {lap_number}"
 
-            feat_df = agent._build_sc_features(agent.laps_df, lap_number, agent.session_meta)
+            session_meta = agent._sc_meta_for_tool(causal_laps, lap_number)
+            feat_df = agent._build_sc_features(causal_laps, lap_number, session_meta)
 
             raw_proba = agent.cfg.sc_model.predict_proba(feat_df)[:, 1]
             calib_proba = agent.cfg.sc_calibrator.predict_proba(raw_proba.reshape(-1, 1))[:, 1][0]
@@ -1617,9 +1688,12 @@ class RaceSituationAgent:
         gp_name = lap_state["gp_name"]
         event_name = lap_state["event_name"]
 
+        self._state_laps_source = None
         self.laps_df = session.laps.pick_accurate().copy()
-        _clean = self.laps_df[self.laps_df["TrackStatus"] == "1"]
-        _wx = session.weather_data
+        if "LapTime" not in self.laps_df or self.laps_df["LapTime"].isna().all():
+            self.laps_df["LapTime"] = pd.Series(
+                pd.NaT, index=self.laps_df.index, dtype="timedelta64[ns]"
+            )
 
         # Who is actually on track at this lap. session.laps carries the WHOLE race
         # (not just laps up to lap_number), so without this a free-text driver_x/
@@ -1634,6 +1708,7 @@ class RaceSituationAgent:
 
         self.session_meta = {
             "session": session,
+            "driver": driver,
             "gp_name": gp_name,
             "event_name": event_name,
             "year": lap_state.get("year", 2025),
@@ -1646,24 +1721,19 @@ class RaceSituationAgent:
             "circuit_cluster": self.cfg.cluster_for(gp_name, _UNKNOWN_CIRCUIT_CLUSTER),
             "circuit_sc_rate": self.cfg.sc_rate_for(event_name, lap_state.get("year")),
             "total_laps": int(session.total_laps),
-            "fastest_lap_s": _clean["LapTime"].min().total_seconds(),
-            # The last bare temperature literal #789 left behind, two lines from
-            # siblings it did migrate. It was invisible to that sprint's guard,
-            # which matches a literal in the DEFAULT POSITION of a call and
-            # cannot see a ternary `else`.
-            "AirTemp": float(_wx["AirTemp"].mean()) if "AirTemp" in _wx else DEFAULT_AIR_TEMP_C,
-            "TrackTemp": float(_wx["TrackTemp"].mean())
-            if "TrackTemp" in _wx
-            else DEFAULT_TRACK_TEMP_C,
-            "Humidity": float(_wx["Humidity"].mean()) if "Humidity" in _wx else 50.0,
-            "track_temp_start": float(_wx["TrackTemp"].iloc[0])
-            if "TrackTemp" in _wx
-            else DEFAULT_TRACK_TEMP_C,
         }
 
-        # Carry the RCM events into _run_core so the SC override can read them
-        # without changing the function's positional signature.
-        self._pending_rcm_events = lap_state.get("rcm_events", []) or []
+        try:
+            origin = session.t0_date
+        except (AttributeError, DataNotLoadedError):
+            origin = None
+        native = _native_rcm(session)
+        cutoffs = None
+        if not native.empty or lap_state.get("rcm_events"):
+            timing_laps = session.laps if isinstance(session.laps, pd.DataFrame) else self.laps_df
+            cutoffs = decision_times(timing_laps, driver, origin)
+            native = schedule_rcm(native, cutoffs, lap_number)
+        self._set_rcm_context(lap_state, cutoffs, native=native)
         return self._run_core(driver, rival_ahead, lap_number)
 
     def run_from_state(self, lap_state: dict, laps_df: pd.DataFrame) -> RaceSituationOutput:
@@ -1673,9 +1743,8 @@ class RaceSituationAgent:
         Unlike run(), this does NOT require a FastF1 session object: it builds state
         from laps_df and lap_state directly.
 
-        RCM-based features (had_incident_msg, yellow_sectors_*) default to 0 when no
-        FastF1 session is available: the agent still produces valid SC probability
-        estimates using track status and lap-time variance signals.
+        RCM features use the replay history when supplied. Without RCM evidence,
+        the model uses its track-status, lap-time and other session inputs.
 
         The rival_ahead is derived from lap_state['rivals'] by looking for the car
         with position = driver_position - 1. When the driver's own position is
@@ -1750,7 +1819,11 @@ class RaceSituationAgent:
             else None
         )
 
-        self.laps_df = _ensure_timedelta_laps(laps_df)
+        # A later projection loses the evidence needed to undo its stint repairs.
+        # Historical tool requests must project from the state adapter's source.
+        self._state_laps_source = laps_df
+        observed = decision_laps_for_state(laps_df, driver, lap_number, gp_name=gp_name, year=year)
+        self.laps_df = _ensure_timedelta_laps(observed)
         event_name = meta.get("event_name", gp_name)
 
         # Who is actually on track this lap, from the RSM's `rivals` list (a car that
@@ -1766,6 +1839,7 @@ class RaceSituationAgent:
 
         self.session_meta = {
             "session": None,
+            "driver": driver,
             "gp_name": gp_name,
             "event_name": event_name,
             "year": year,
@@ -1778,9 +1852,6 @@ class RaceSituationAgent:
             "circuit_cluster": self.cfg.cluster_for(gp_name, _UNKNOWN_CIRCUIT_CLUSTER),
             "circuit_sc_rate": self.cfg.sc_rate_for(event_name, meta.get("year")),
             "total_laps": total_laps,
-            "fastest_lap_s": float(self.laps_df["LapTime"].dt.total_seconds().min())
-            if len(self.laps_df) > 0
-            else 90.0,
             # reading_or_default, not .get(key, default): the producers report an
             # unmeasured reading as the key PRESENT holding None, which .get's default
             # never catches, and _compute_weather_features' float() then raises. That
@@ -1802,9 +1873,69 @@ class RaceSituationAgent:
             "track_temp_start": wx.get("track_temp_start") or DEFAULT_TRACK_TEMP_C,
         }
 
-        # Carry the RCM events into _run_core so the SC override can read them.
-        self._pending_rcm_events = lap_state.get("rcm_events", []) or []
+        events = lap_state.get("rcm_events") or []
+        # decision_times preserves the clock basis even when no finish matches this lap.
+        cutoffs = (
+            decision_times(self.laps_df, driver)
+            if events and not lap_state.get("rcm_history")
+            else None
+        )
+        self._set_rcm_context(lap_state, cutoffs)
         return driver, rival_ahead, lap_number
+
+    def _set_rcm_context(
+        self, lap_state: dict, cutoffs: pd.Series | None, *, native: pd.DataFrame | None = None
+    ) -> None:
+        lap = self._current_lap
+        events = lap_state.get("rcm_events") or []
+        history = lap_state.get("rcm_history") or getattr(lap_state.get("rcm_events"), "history", ())
+        if not history:
+            history = next((event.history for event in events if getattr(event, "history", ())), ())
+        if native is not None and not native.empty:
+            history = tuple(native.to_dict("records"))
+
+        available = ()
+        if history:
+            # The replay window was already bounded using the runner's clock.
+            # Keep only the prefix for this request, including historical tool calls.
+            available = tuple(
+                row for row in history if row["available_lap"] <= lap and row["lap"] <= lap
+            )
+            self.session_meta["rcm_history"] = pd.DataFrame.from_records(available)
+            current = [row for row in available if row["available_lap"] == lap]
+        else:
+            current = []
+
+        if events and (native is not None or not history):
+            supplied = pd.DataFrame.from_records(_rcm_records(events))
+            event_laps = supplied.get("lap", pd.Series(index=supplied.index))
+            event_times = supplied.get("time", pd.Series(index=supplied.index))
+            synthetic = supplied.get("synthetic", pd.Series(False, index=supplied.index))
+            # The caller already bounded these unlabeled messages to this lap.
+            # Use them for the immediate override without dating them in history.
+            unlabeled = (event_laps.isna() | event_laps.eq(0)) & event_times.isna()
+            overrides = supplied.loc[unlabeled & ~synthetic.eq(True)].assign(lap=lap)
+            current.extend(overrides.to_dict("records"))
+            # Caller-supplied lap windows may include a time-less synthetic
+            # continuation. Timestamped rows still have to pass the clock cutoff.
+            supplied = schedule_rcm(supplied, cutoffs, lap, allow_untimed_current=True)
+            current.extend(supplied.loc[supplied["available_lap"] == lap].to_dict("records"))
+            if not history:
+                synthetic = supplied.get("synthetic", pd.Series(False, index=supplied.index))
+                observed = supplied.loc[~synthetic.eq(True)]
+                self.session_meta["rcm_history"] = observed
+                available = tuple(observed.to_dict("records"))
+
+        if available:
+            # Rebuild from this request's bounded observations, even for plain lists.
+            tracker = RaceControlStateTracker()
+            tracker.ingest(lap, ReplayRCMWindow(history=available))
+            if (
+                tracker.should_inject(lap)
+                and _neutralization_from_rcm(current) is Neutralization.NONE
+            ):
+                current.append(tracker.synthetic_event())
+        self._pending_rcm_events = current
 
     def _run_core(
         self,

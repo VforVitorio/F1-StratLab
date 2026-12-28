@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Callable
 from src.f1_strat_manager.data_cache import RaceDataUnavailable as RaceDataUnavailable
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle only matters for typing
-    from src.arcade.data import SessionData
+    from src.arcade.data import SessionData, SessionLoader
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,8 @@ def prepare_race(
     strategy_enabled: bool,
     with_radio: bool = False,
     on_progress: ProgressFn | None = None,
+    refresh: bool = False,
+    loader: SessionLoader | None = None,
 ) -> SessionData:
     """Fetch what this race needs and return its loaded telemetry.
 
@@ -94,8 +96,9 @@ def prepare_race(
     and returns a plain dataclass, with no GL object created anywhere. The
     caller builds `Track` and `F1ArcadeView` on the main thread from the result.
 
-    Idempotent. Every fetch short-circuits on a populated directory, so a warm
-    race pays a few milliseconds of `Path.exists` and the pickle load.
+    By default a warm race reuses compatible replay telemetry. ``refresh``
+    asks the loader to rebuild it while keeping the previous file until the
+    replacement is complete. A supplied ``loader`` selects the replay cache.
 
     An explicit ``with_radio`` request fails if the corpus download fails.
     """
@@ -145,8 +148,9 @@ def prepare_race(
 
     started = time.monotonic()
     report(STAGE_TELEMETRY, started)
+    session_loader = loader if loader is not None else SessionLoader()
     try:
-        session_data = SessionLoader().load(year, round_, gp_name)
+        session_data = session_loader.load(year, round_, gp_name, refresh=refresh)
     except DataNotLoadedError as exc:
         raise RaceDataUnavailable(
             f"{gp_name} {year}: telemetry unavailable. Check FastF1 sign-in or use a cached session."
