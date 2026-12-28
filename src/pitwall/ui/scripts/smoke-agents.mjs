@@ -838,8 +838,6 @@ await widen.evaluate((node) => node.remove());
 await page.mouse.move(0, 0);
 await page.waitForTimeout(150);
 
-// Qt's `showMessage(text, 1500)` clears itself. The port typed a
-// `transient` flag and read it nowhere until #871.
 // The scrollbars are HIDDEN, not deleted: the bars inside the cards are gone
 // by design. The tempting wrong fix is `overflow: hidden`, which puts
 // back the clipping the migration README records as a defect of the Qt window
@@ -881,12 +879,45 @@ check(
   `a wheel over an overflowing body still reaches its content (${JSON.stringify(wheeled)})`,
 );
 
-check(
-  (await page.locator(".status-bar").innerText()).includes("lap 23"),
-  "the status bar starts with the lap",
-);
-await page.waitForTimeout(1800);
-check((await page.locator(".status-bar").innerText()).trim() === "", "the status bar auto-clears");
+// Give the last producer tick its own clock so layout and pointer checks
+// cannot consume any of the status message's 1500 ms lifetime.
+const statusContext = await browser.newContext({ viewport: CLIENT });
+const statusPage = await statusContext.newPage();
+watchPage(statusPage, failures, "transient status");
+const statusClockStart = Date.UTC(2025, 0, 1);
+await statusPage.clock.install({ time: statusClockStart });
+await statusPage.clock.pauseAt(statusClockStart + 60_000);
+await statusPage.addInitScript((view) => {
+  window.pywebview = {
+    api: {
+      get_agents_view: async (sinceSeq) => (sinceSeq < view.seq ? view : null),
+      get_tick: async () => null,
+      get_connection: async () => ({ label: "Connected", colour: "#10b981" }),
+    },
+  };
+}, VIEW);
+await statusPage.goto(`http://127.0.0.1:${server.address().port}/agents.html`, {
+  waitUntil: "domcontentloaded",
+});
+const statusBar = statusPage.locator(".status-bar");
+const lapMessage = statusBar.filter({ hasText: VIEW.status_bar.text });
+await lapMessage.waitFor({ state: "attached", timeout: 5000 });
+check(await lapMessage.isVisible(), "the status bar starts with the lap");
+
+await statusPage.clock.runFor(1499);
+check(await lapMessage.isVisible(), "the status bar stays visible through 1499 ms");
+
+// Let React commit the cleared message with virtual time held at 1500 ms.
+await statusPage.clock.runFor(1);
+const cleared = await statusBar
+  .filter({ hasText: /^\s*$/ })
+  .waitFor({ state: "attached", timeout: 5000 })
+  .then(() => true, (error) => {
+    if (!(error instanceof errors.TimeoutError)) throw error;
+    return false;
+  });
+check(cleared, "the status bar auto-clears at 1500 ms");
+await statusContext.close();
 
 const deterministicView = structuredClone(VIEW);
 deterministicView.plan_timeline = {

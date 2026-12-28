@@ -25,9 +25,9 @@ The five batches follow the approved issue order. Use the existing checkout. Bef
 
 ## 4. Stable regression checks
 
-- [ ] 4.1 GPT-6.2 Sol high owns PITWALL smoke scenario and Telemetry fastest-lap tests. Work in order on F1 #1536, Telemetry #257. Reproduce each failure or cost before editing.
-- [ ] 4.2 GPT-6 Luna xhigh coordinates independent checks and integration. Repeat visible and accessible transitions, reject injected stale labels and check genuine domain failures and valid laps in both environments.
-- [ ] 4.3 GPT-6.3 Astra high independently reviews the exact diff, executed evidence and remaining risks. Require APPROVED. On REJECTED, return fixes to Sol, rerun verification and repeat independent review before continuing.
+- [x] 4.1 GPT-6.2 Sol high owns PITWALL smoke scenario and Telemetry fastest-lap tests. Work in order on F1 #1536, Telemetry #257. Reproduce each failure or cost before editing.
+- [x] 4.2 GPT-6 Luna xhigh coordinates independent checks and integration. Repeat visible and accessible transitions, reject injected stale labels and check genuine domain failures and valid laps in both environments.
+- [x] 4.3 GPT-6.3 Astra high independently reviews the exact diff, executed evidence and remaining risks. Require APPROVED. On REJECTED, return fixes to Sol, rerun verification and repeat independent review before continuing.
 
 ## 5. Measured performance
 
