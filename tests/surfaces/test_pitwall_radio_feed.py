@@ -19,9 +19,11 @@ from __future__ import annotations
 
 import threading
 
+import pandas as pd
 import pytest
 
 from src.f1_strat_manager.data_cache import get_data_root
+from src.f1_strat_manager.radio_cache import save_transcripts
 from src.pitwall.host import PitwallHost
 from src.pitwall.radio_feed import RadioCorpus, unavailable
 from src.pitwall.session_data import SessionLaps
@@ -149,6 +151,73 @@ def test_a_rewind_takes_events_back_off_the_feed(corpus: RadioCorpus, codes: lis
 
     assert len(rewound) < len(late), "the feed did not shrink across a rewind"
     assert all(event["lap"] <= 5 for event in rewound)
+
+
+def test_cached_text_waits_for_readiness_on_the_race_clock(tmp_path, monkeypatch):
+    monkeypatch.delenv("F1_STRAT_TRANSCRIPTS_ROOT", raising=False)
+    raw = tmp_path / "raw/2025/Monza"
+    raw.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "DriverNumber": [4, 1, 1, 81],
+            "Driver": ["NOR", "VER", "VER", "PIA"],
+            "LapNumber": [2, 3, 4, 3],
+            "Time": pd.to_timedelta([160, 225, 300, 240], unit="s"),
+            "LapStartTime": pd.to_timedelta([80, 150, 225, 120], unit="s"),
+        }
+    ).to_parquet(raw / "laps.parquet")
+    folder = tmp_path / "processed/race_radios/2025/italy_monza"
+    folder.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "driver_number": [4] * 4,
+            "lap_number": [2] * 4,
+            "audio_path": ["late.mp3", "legacy.mp3", "ordinal.mp3", "unknown.mp3"],
+            "date": pd.date_range("2025-09-07", periods=4, freq="s", tz="UTC"),
+        }
+    ).to_parquet(folder / "radios.parquet")
+    pd.DataFrame().to_parquet(folder / "rcm.parquet")
+    save_transcripts(
+        tmp_path / "processed/radio_nlp/2025/italy_monza/transcripts.json",
+        {
+            "late.mp3": {
+                "text": "Copy",
+                "ready_lap": 3,
+                "ready_session_ns": pd.Timedelta(seconds=240).value,
+                "segments": [{"avg_logprob": -0.3}],
+            },
+            "legacy.mp3": {"text": "Understood"},
+            "ordinal.mp3": {"text": "Earlier format", "ready_lap": 4},
+            "unknown.mp3": {"text": "Unknown cutoff", "ready_lap": 3, "ready_session_ns": None},
+        },
+    )
+    # Keep PITWALL's driver reveal while exercising its separate race clock gate.
+    corpus = RadioCorpus.load(tmp_path, 2025, "Monza")
+    assert corpus is not None
+    assert _events(corpus, {"NOR": 1, "VER": 4}) == []
+    before = _events(corpus, {"NOR": 2, "VER": 3})
+    after = _events(corpus, {"NOR": 2, "VER": 4})
+    assert [row["text"] for row in before] == ["", "Understood", "", ""]
+    assert _events(corpus, {"NOR": 2, "VER": 3, "PIA": 3}) == [
+        {**before[0], "text": "Copy"},
+        *before[1:],
+    ]
+    assert after == [
+        {**before[0], "text": "Copy"},
+        before[1],
+        {**before[2], "text": "Earlier format"},
+        before[3],
+    ]
+    assert _events(corpus, {"NOR": 2, "VER": 5})[0]["text"] == ""
+    assert before[0] == {
+        "kind": "radio",
+        "lap": 2,
+        "driver": "NOR",
+        "text": "",
+        "category": None,
+        "flag": None,
+    }
+    assert _events(corpus, {"NOR": 2, "VER": 3}) == before
 
 
 def test_race_control_messages_do_not_print_their_car_twice(corpus: RadioCorpus, codes: list[str]):

@@ -103,18 +103,151 @@ def test_intent_predict_proba_order_is_aligned():
     assert verdict.value == 1.0
 
 
+def test_historical_alerts_keep_rejected_positives_and_freeze_selection():
+    import numpy as np
+
+    from src.strategy.eval import nlp
+
+    names = ("INFORMATION", "PROBLEM", "ORDER", "WARNING", "QUESTION")
+    labels = np.arange(529) % len(names)
+    _, validation, test = nlp._n21_split(labels)
+    truth = [names[label] for label in labels]
+    predicted = np.zeros(529, dtype=int)
+    confidence = np.full(529, 0.99)
+    messages = np.full(529, "Synthetic speech", dtype=object)
+    pos = validation[np.isin(labels[validation], [1, 3])]
+    neg = validation[~np.isin(labels[validation], [1, 3])]
+    predicted[[pos[0], neg[0], neg[1]]] = 1
+    confidence[[pos[0], neg[0], neg[1]]] = [0.45, 0.31, 0.50]
+    messages[pos[1]] = "[static]"
+
+    def evaluate():
+        return {
+            row.metric: row
+            for row in nlp._historical_alert_rows(messages, truth, predicted, confidence)
+        }
+
+    original = evaluate()
+    assert {row.status for row in original.values()} == {"reconstructed"}
+    assert original["exploratory_cutoff"].value == 0.35
+    baseline = original["validation_baseline"].detail
+    cutoff = original["validation_confidence_0.35"].detail
+    assert "TP=1, FP=2" in baseline
+    assert f"TP=1, FP=1, FN={len(pos) - 1}" in cutoff
+    assert "coverage 0.9747 (77/79" in cutoff
+    assert "FN by eligibility=1, confidence=0" in cutoff
+    assert "Synthetic speech" not in cutoff and "[static]" not in cutoff
+
+    predicted[test] = 3
+    confidence[test] = 0.35
+    changed = evaluate()
+    assert changed["historical_test_exploratory"] != original["historical_test_exploratory"]
+    assert changed["exploratory_cutoff"] == original["exploratory_cutoff"]
+    assert changed["validation_confidence_0.35"] == original["validation_confidence_0.35"]
+
+    # Even a complete reduction in false alerts cannot justify dropping a baseline TP.
+    messages[pos[0]] = "[static]"
+    assert evaluate()["exploratory_cutoff"].value is None
+
+
+def test_historical_alerts_block_missing_or_unrecognized_corpus(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from src.strategy.eval import nlp
+
+    monkeypatch.setattr(nlp, "get_data_root", lambda: tmp_path)
+    monkeypatch.setattr(nlp, "get_models_root", lambda: tmp_path / "models")
+    predictions, _, historical = nlp._intent_run(historical=True)
+    assert predictions is None
+    assert historical[0].status == "pending"
+    assert historical[0].detail == "intent CSV absent"
+
+    path = tmp_path / "processed" / "radio_nlp" / "intent_labeled_data.csv"
+    path.parent.mkdir(parents=True)
+    path.write_text("message,intent\nSynthetic speech,PROBLEM\n", encoding="utf-8")
+    cfg = tmp_path / "models" / "nlp" / nlp._INTENT_DIR / "model_config.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(json.dumps({"intent_names": nlp._N21_NAMES}), encoding="utf-8")
+    encoder = SimpleNamespace(encode=lambda texts, **kwargs: texts)
+    head = SimpleNamespace(classes_=np.arange(5), predict=lambda texts: np.array([1]))
+    mapping = dict(enumerate(nlp._N21_NAMES))
+    monkeypatch.setattr(nlp, "_load_intent_setfit_free", lambda: (encoder, head, mapping))
+    predictions, _, historical = nlp._intent_run(historical=True)
+    assert predictions == (["PROBLEM"], ["PROBLEM"])
+    assert len(historical) == 1 and historical[0].status == "pending"
+    assert "SHA-256 differs" in historical[0].detail
+
+    path.write_text("message,intent\nSynthetic speech,UNKNOWN\n", encoding="utf-8")
+    predictions, _, historical = nlp._intent_run(historical=True)
+    assert predictions is None
+    assert historical[0].detail == "unknown intent labels"
+
+
+@pytest.mark.parametrize("filename", ["model_head.pkl", "model.safetensors", "tokenizer.json"])
+def test_historical_alerts_reject_compatible_model_changes(tmp_path, monkeypatch, filename):
+    import hashlib
+    import json
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from src.strategy.eval import nlp
+
+    monkeypatch.setattr(nlp, "get_data_root", lambda: tmp_path)
+    monkeypatch.setattr(nlp, "get_models_root", lambda: tmp_path / "models")
+    csv = tmp_path / "processed" / "radio_nlp" / "intent_labeled_data.csv"
+    csv.parent.mkdir(parents=True)
+    content = b"message,intent\nSynthetic speech,PROBLEM\n"
+    csv.write_bytes(content)
+    monkeypatch.setattr(nlp, "_N21_CSV_SHA256", hashlib.sha256(content).hexdigest())
+
+    model_dir = tmp_path / "models" / "nlp" / nlp._INTENT_DIR
+    model_dir.mkdir(parents=True)
+    (model_dir / "model_config.json").write_text(
+        json.dumps({"intent_names": nlp._N21_NAMES}), encoding="utf-8"
+    )
+    for name in nlp._N21_MODEL_SHA256:
+        path = model_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_bytes(b"fixture")
+    manifest = {
+        name: hashlib.sha256((model_dir / name).read_bytes()).hexdigest()
+        for name in nlp._N21_MODEL_SHA256
+    }
+    monkeypatch.setattr(nlp, "_N21_MODEL_SHA256", manifest)
+    (model_dir / filename).write_bytes(b"replacement")
+
+    encoder = SimpleNamespace(encode=lambda texts, **kwargs: texts)
+    head = SimpleNamespace(
+        classes_=np.arange(5),
+        predict=lambda texts: np.array([1]),
+        predict_proba=lambda texts: np.array([[0, 1, 0, 0, 0]]),
+    )
+    mapping = dict(enumerate(nlp._N21_NAMES))
+    monkeypatch.setattr(nlp, "_load_intent_setfit_free", lambda: (encoder, head, mapping))
+    predictions, order, historical = nlp._intent_run(historical=True)
+    assert predictions == (["PROBLEM"], ["PROBLEM"])
+    assert order.status == "reproduced"
+    assert len(historical) == 1 and historical[0].status == "pending"
+    assert historical[0].detail == f"N21 model artifact SHA-256 differs: {filename}"
+
+
 @pytest.mark.data
 @pytest.mark.skipif(not _HAS_INTENT_HEAD, reason="intent model not downloaded")
 @pytest.mark.skipif(not _HAS_INTENT_LABELS, reason="intent_labeled_data.csv not downloaded")
 def test_intent_and_alert_reproduction_on_the_labeled_sample():
     """Setfit-free reproduction runs and beats chance on the labeled set."""
     from src.strategy.eval.nlp import (
-        _intent_predictions,
+        _intent_run,
         reproduce_alert_precision,
         reproduce_intent,
     )
 
-    predictions = _intent_predictions()
+    predictions, order, historical = _intent_run(historical=True)
     assert predictions is not None
     rows = {r.metric: r for r in reproduce_intent(predictions)}
     assert rows["accuracy"].status != "pending"
@@ -123,6 +256,12 @@ def test_intent_and_alert_reproduction_on_the_labeled_sample():
     alert_rows = {r.metric: r for r in reproduce_alert_precision(predictions)}
     assert alert_rows["precision"].status == "reproduced"
     assert alert_rows["precision"].value is not None and alert_rows["precision"].value > 0.8
+    assert order.status == "reproduced"
+    historical_rows = {row.metric: row for row in historical}
+    assert {row.status for row in historical} == {"reconstructed"}
+    assert "Training lineage is unknown" in historical_rows["provenance"].detail
+    assert historical_rows["validation_baseline"].value == 0.6154
+    assert historical_rows["historical_test_baseline"].value == 0.5405
 
 
 @pytest.mark.data
