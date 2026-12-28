@@ -33,7 +33,7 @@ import pandas as pd
 from src.agents.pace_agent import run_pace_agent_from_state
 from src.agents.race_situation_agent import RaceSituationAgent
 from src.agents.race_state_builder import UNKNOWN_TYRE_LIFE, normalise_compound
-from src.agents.radio_agent import RadioOutput, _build_alerts, run_pipeline, run_rcm_pipeline
+from src.agents.radio_agent import RadioOutput, _build_alerts, _run_radio_pipeline, run_rcm_pipeline
 from src.agents.strategy_orchestrator import (
     RaceState,
     StrategyRecommendation,
@@ -204,9 +204,9 @@ def _run_radio_no_llm(radio_lap_state: dict[str, Any]) -> RadioOutput:
     """
     radio_msgs = radio_lap_state.get("radio_msgs", []) or []
     rcm_events = radio_lap_state.get("rcm_events", []) or []
-    radio_results = [run_pipeline(msg.text) for msg in radio_msgs]
+    radio_results, eligible_messages = _run_radio_pipeline(radio_msgs)
     rcm_results = [run_rcm_pipeline(ev) for ev in rcm_events]
-    alerts = _build_alerts(radio_results, rcm_results, radio_msgs)
+    alerts = _build_alerts(radio_results, rcm_results, eligible_messages)
     return RadioOutput(
         radio_events=radio_results,
         rcm_events=rcm_results,

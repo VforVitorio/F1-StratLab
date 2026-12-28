@@ -1,21 +1,7 @@
-"""LLM-judge alert precision over UNLABELED radios (#304 follow-up).
+"""Estimate agreement with a provider on unlabelled, predicted alerts.
 
-The gold alert precision (0.9185, in ``nlp.py``) is measured on the hand-labeled
-intent set. This module extends coverage to the ~154 radios that carry NO hand
-label, using an LLM as a PROXY judge: it flags the radios the intent model calls
-an alert (PROBLEM/WARNING), asks the LLM whether each is a genuine pit-wall alert,
-and reports the proxy precision.
-
-IMPORTANT - this is a PROXY, not ground truth:
-- LLM verdicts are not gold; the number is indicative, not defensible for the
-  paper on its own. The paper-grade alert precision is the gold-based one.
-- Non-deterministic (an external model), so it is deliberately kept OUT of the
-  reproducible ``f1-eval nlp`` report and behind its own ``f1-eval alert-llm``
-  command that spends API calls only when invoked.
-- FLAG FOR VICTOR: for a paper claim on the unlabeled set, these proxy labels
-  need a human-review pass.
-
-LLM provider follows ``F1_LLM_PROVIDER`` (openai / lmstudio), never Anthropic.
+This optional command sends text to a configured provider. It cannot measure
+missed calls. Use the local NLP report for the historical text comparison.
 """
 
 from __future__ import annotations
@@ -161,8 +147,8 @@ def _render(result: AlertLLMResult) -> str:
     precision = "-" if result.proxy_precision is None else f"{result.proxy_precision:.4f}"
     return "\n".join(
         [
-            "> PROXY METRIC - LLM-judged, not ground truth. Needs a human-review pass before any "
-            "paper claim. The paper-grade alert precision is the gold-based one in the nlp report.",
+            "> PROXY METRIC. Model judgments lack independent human-review labels. "
+            "This sample cannot establish operational alert accuracy.",
             "",
             "| metric | value |",
             "|---|---|",
@@ -173,11 +159,9 @@ def _render(result: AlertLLMResult) -> str:
             "",
             result.detail,
             "",
-            "**Finding**: the unlabeled radios are dominated by garbled Whisper transcripts (the "
-            "subset excluded from hand-labeling), so this proxy reflects transcript noise, not alert "
-            "precision - a low value here is expected and NOT informative. Use the gold-based alert "
-            "precision (0.9185, nlp report) for the paper; a meaningful LLM-judge would need a "
-            "curated unlabeled set.",
+            "Only predicted alerts reach the judge, so this sample cannot measure missed calls. "
+            "The NLP report separates historical text results from full-set diagnostics. "
+            "Neither measures accuracy on unlabelled recordings.",
         ]
     )
 

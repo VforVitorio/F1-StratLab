@@ -31,6 +31,7 @@ Note: tools wrap the inference helpers for isolated testing. In production,
 run_radio_agent() calls run_pipeline() and run_rcm_pipeline() directly.
 """
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -52,7 +53,7 @@ if TYPE_CHECKING:
 warnings.filterwarnings("ignore")
 
 # ── Pydantic for structured LLM output ────────────────────────────────────────
-from pydantic import BaseModel, Field as PydanticField
+from pydantic import BaseModel, Field as PydanticField, StrictStr
 
 # ── Optional LangChain imports ──────────────────────────────────────
 # langchain_core stays eager because the @tool decorators below run at import.
@@ -223,6 +224,10 @@ class RadioOutput:
 # RadioAgentCFG: holds the three NLP models, loaded on first use
 # ==============================================================================
 
+_VERIFIED_SENTIMENT_SHA256 = "89e288faa5a3f8ffa0f46a6140e8887fca05c2c36f829554102691a5a773e09f"
+_DEFAULT_SENTIMENT_LABELS = ("negative", "neutral", "positive")
+
+
 @dataclass
 class RadioAgentCFG:
     """Runtime configuration for the Radio Agent.
@@ -248,7 +253,7 @@ class RadioAgentCFG:
         Ordered label list matching N21 SetFit training output. Used to decode
         predict_proba() indices into human-readable labels.
     sentiment_labels:
-        Ordered label list matching N20 RoBERTa training output (neg/neu/pos).
+        Optional class order override. None uses the loaded checkpoint's order.
     ner_max_len:
         Maximum token length for BERT-large NER tokenisation. Must match the
         N22 training config to avoid truncation artifacts on long messages.
@@ -264,7 +269,7 @@ class RadioAgentCFG:
     )
     alert_intents:    tuple = ("PROBLEM", "WARNING")
     intent_names:     tuple = ("INFORMATION", "PROBLEM", "ORDER", "WARNING", "QUESTION")
-    sentiment_labels: tuple = ("negative", "neutral", "positive")
+    sentiment_labels: tuple[str, ...] | None = None
     ner_max_len:      int   = 128
 
     # ------------------------------------------------------------------
@@ -274,9 +279,9 @@ class RadioAgentCFG:
     def _load_sentiment_model(self, nlp_dir: Path, device: str) -> tuple:
         """Load RoBERTa-base sentiment model and tokenizer from disk.
 
-        Reads the state dict saved by N20, strips any 'model.' key prefix
-        introduced by the N20 training wrapper, then moves the model to the
-        target device and sets it to eval mode.
+        Reads the deployed state dict and strips any 'model.' key prefix.
+        The checkpoint digest identifies the verified N03 class order.
+        The model is moved to the target device and set to eval mode.
 
         nlp_dir:
             Root NLP models directory; the sentiment checkpoint lives under
@@ -292,14 +297,18 @@ class RadioAgentCFG:
         s_model = AutoModelForSequenceClassification.from_pretrained(
             "roberta-base", num_labels=3
         )
-        _s_sd = torch.load(
-            _s_dir / "best_roberta_sentiment_model.pt",
-            map_location=device, weights_only=False,
-        )
+        with (_s_dir / "best_roberta_sentiment_model.pt").open("rb") as checkpoint:
+            digest = hashlib.file_digest(checkpoint, "sha256").hexdigest()
+            checkpoint.seek(0)
+            _s_sd = torch.load(checkpoint, map_location=device, weights_only=False)
         if any(k.startswith("model.") for k in _s_sd):
             _s_sd = {k[len("model."):]: v for k, v in _s_sd.items()}
         s_model.load_state_dict(_s_sd)
         s_model = s_model.to(device).eval()
+        s_model._radio_sentiment_labels = (
+            ("positive", "neutral", "negative")
+            if digest == _VERIFIED_SENTIMENT_SHA256 else _DEFAULT_SENTIMENT_LABELS
+        )
         return s_tok, s_model
 
     def _load_intent_model(self, nlp_dir: Path) -> tuple:
@@ -470,14 +479,12 @@ def _is_llm_synthesis_unavailable(exc: Exception) -> bool:
 def predict_sentiment(text: str) -> tuple:
     """Run RoBERTa-base sentiment classifier on a single text.
 
-    Uses CFG.pipeline and CFG.device. Returns (label, confidence) where
-    label is one of CFG.sentiment_labels (negative/neutral/positive) and
-    confidence is the softmax probability of the predicted class.
+    Uses the loaded model's class order unless CFG sets an override.
+    Returns the label and the softmax probability of the predicted class.
     """
-    model, tokenizer = (
-        CFG.pipeline["sentiment_model"],
-        CFG.pipeline["sentiment_tokenizer"],
-    )
+    pipeline = CFG.pipeline
+    model = pipeline["sentiment_model"]
+    tokenizer = pipeline["sentiment_tokenizer"]
     inputs = tokenizer(
         text, return_tensors="pt", truncation=True,
         padding=True, max_length=CFG.ner_max_len,
@@ -487,7 +494,10 @@ def predict_sentiment(text: str) -> tuple:
         logits = model(**inputs).logits
     probs    = torch.softmax(logits, dim=-1).squeeze().cpu().numpy()
     pred_idx = int(np.argmax(probs))
-    return CFG.sentiment_labels[pred_idx], float(probs[pred_idx])
+    labels = CFG.sentiment_labels
+    if labels is None:
+        labels = getattr(model, "_radio_sentiment_labels", _DEFAULT_SENTIMENT_LABELS)
+    return labels[pred_idx], float(probs[pred_idx])
 
 
 def predict_intent(text: str) -> tuple:
@@ -650,7 +660,7 @@ def run_rcm_pipeline(event: "RCMEvent") -> dict:
 # ==============================================================================
 
 @tool
-def process_radio_tool(driver: str, lap: int, text: str) -> str:
+def process_radio_tool(driver: str, lap: int, text: StrictStr) -> str:
     """Process a transcribed driver radio message through the NLP pipeline.
 
     Testing utility: not part of the agent's main flow. In production,
@@ -668,8 +678,14 @@ def process_radio_tool(driver: str, lap: int, text: str) -> str:
     Returns:
         Structured string: "driver={driver} | lap={lap} | intent={intent}
         ({intent_confidence:.3f}) | sentiment={sentiment} ({sentiment_score:.3f})
-        | entities=[{entity} ({label}), ...] | is_alert={bool}"
+        | entities=[{entity} ({label}), ...] | is_alert={bool}". An unusable
+        transcript returns driver, lap, status=unusable_text, and is_alert=False.
     """
+    from src.nlp.radio_quality import is_usable_radio_text
+
+    if not is_usable_radio_text(text):
+        return f"driver={driver} | lap={lap} | status=unusable_text | is_alert=False"
+
     result       = run_pipeline(text)
     ana          = result["analysis"]
     intent       = ana["intent"]
@@ -895,9 +911,14 @@ def _build_alerts(
     Returns a list of alert dicts. Radio alerts: source='radio', driver, intent,
     sentiment, entities, message. RCM alerts: source='rcm', event_type, message, lap.
     """
+    from src.nlp.radio_quality import is_usable_radio_text
+
     alerts = []
     for i, result in enumerate(radio_results):
-        if result["analysis"]["intent"] in CFG.alert_intents:
+        if (
+            result["analysis"]["intent"] in CFG.alert_intents
+            and is_usable_radio_text(result["message"])
+        ):
             driver = radio_msgs[i].driver if i < len(radio_msgs) else "UNKNOWN"
             alerts.append({
                 "source":    "radio",
@@ -1004,6 +1025,14 @@ def _to_rcm_event(item) -> RCMEvent:
 # Entry points
 # ==============================================================================
 
+def _run_radio_pipeline(radio_msgs: list[RadioMessage]) -> tuple[list[dict], list[RadioMessage]]:
+    """Return NLP results and their matching messages in the original order."""
+    from src.nlp.radio_quality import is_usable_radio_text
+
+    usable_messages = [msg for msg in radio_msgs if is_usable_radio_text(msg.text)]
+    return [run_pipeline(msg.text) for msg in usable_messages], usable_messages
+
+
 def run_radio_agent(
     lap_state: dict,
     persist: bool = False,
@@ -1013,7 +1042,7 @@ def run_radio_agent(
 ) -> "RadioOutput":
     """Run the Radio Agent for one lap window and return a structured RadioOutput.
 
-    Follows the N06 design: NLP inference runs first for all inputs, then the
+    Follows the N06 design: NLP inference runs first for eligible inputs, then the
     LLM receives the pre-processed JSON results and synthesises REASONING and
     CORRECTIONS via with_structured_output(RadioSynthesis). Alerts are built
     deterministically from NLP outputs, so the LLM cannot miss or hallucinate them.
@@ -1070,7 +1099,7 @@ def run_radio_agent(
             ))
 
     # Stage 1: NLP inference (N06 pattern: models run before LLM)
-    radio_results = [run_pipeline(msg.text) for msg in radio_msgs]
+    radio_results, eligible_messages = _run_radio_pipeline(radio_msgs)
     rcm_results   = [run_rcm_pipeline(ev) for ev in rcm_events]
 
     # Optional side effect: persist NLP JSON for audit trail
@@ -1078,7 +1107,7 @@ def run_radio_agent(
         _save_nlp_json(lap, radio_results, rcm_results)
 
     # Stage 2: Deterministic alerts from NLP results (before LLM)
-    alerts = _build_alerts(radio_results, rcm_results, radio_msgs)
+    alerts = _build_alerts(radio_results, rcm_results, eligible_messages)
 
     reasoning, corrections = "", []
     if synthesize:

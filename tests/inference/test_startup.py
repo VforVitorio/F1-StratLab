@@ -8,7 +8,7 @@ import pytest
 
 from src.arcade import strategy_setup
 from src.f1_strat_manager import data_cache
-from src.nlp.radio_runner import RadioPipelineRunner
+from src.nlp.radio_runner import RadioPipelineRunner, WhisperTranscriber
 from src.strategy import startup
 
 
@@ -45,17 +45,23 @@ def test_cancel_between_clips_keeps_completed_transcripts(monkeypatch, tmp_path)
 
     monkeypatch.setattr(data_cache, "ensure_radio_corpus", lambda *_, **kw: None)
     stopped = threading.Event()
+    attempts = []
 
     def transcribe(self, path):
-        self.transcripts[path] = {"text": "Copy", "model": "turbo"}
+        attempts.append(path.name)
         stopped.set()
+        return {"text": "Copy", "model": self.model_name}
 
-    monkeypatch.setattr(RadioPipelineRunner, "_transcribe_one", transcribe)
+    monkeypatch.delenv("F1_STRAT_RADIO_MODE", raising=False)
+    monkeypatch.delenv("F1_STRAT_TRANSCRIPTS_ROOT", raising=False)
+    monkeypatch.setattr(WhisperTranscriber, "transcribe", transcribe)
     frame = pd.DataFrame([{"GP_Name": "Melbourne", "DriverNumber": 4, "Driver": "NOR"}])
     runner = strategy_setup.load_radio_corpus(2025, "Melbourne", frame, stopped.is_set)
     assert runner is not None
     cached = RadioPipelineRunner(2025, "Melbourne", frame, tmp_path, eager_transcribe=False)
     assert list(cached.transcripts) == ["one"]
+    assert cached.transcripts["one"]["text"] == "Copy"
+    assert attempts == ["one"]
 
 
 def test_failed_audio_download_keeps_local_race_control(monkeypatch, tmp_path):
