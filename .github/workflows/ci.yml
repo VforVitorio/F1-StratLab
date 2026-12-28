@@ -28,38 +28,20 @@ env:
   # findings without a commit, which makes a red run impossible to bisect.
   PIP_AUDIT_VERSION: "2.10.1"
 
-# Notes on dependency strategy across the Python test matrix and quality jobs:
-#   - Each dependency-installing job enables uv's built-in cache and keys it
-#     off `uv.lock`. The lockfile is committed so the cache only
-#     invalidates when the resolved graph actually changes — cosmetic
-#     edits to pyproject.toml (re-ordering, tool config, comments) reuse
-#     the wheel store.
-#   - All sync calls use `--frozen` to skip resolution entirely and just
-#     install the locked versions. Faster than letting uv re-resolve on
-#     every run, and guarantees CI sees exactly what the developer
-#     committed.
-#   - setup-uv installs Python via the `python-version` input, removing
-#     the separate `uv python install` step (v7 caches the interpreter
-#     alongside the uv binary tarball).
-#   - `lint` does NOT call `uv sync`. Ruff is the only tool it needs, so
-#     `uvx ruff` runs it as an ephemeral tool — skips installing the full
-#     ML/torch stack just to lint Python style.
-#   - `typecheck` calls `uv sync --extra dev` (mypy lives in the only declared
-#     extra). It also caches `.mypy_cache/` so incremental runs only
-#     re-check files whose hash actually changed.
-#   - `test_matrix` keeps `uv sync --all-extras` so the full optional test surface is
-#     installed, including the arcade and compatibility probes.
-
+# Keep the locked ML installation local to each runner. Restoring the
+# full uv cache took longer than installing the dependencies from scratch.
 jobs:
   test:
     name: test-${{ github.event.pull_request.base.ref || github.ref_name }}
     if: always()
-    needs: test_matrix
+    needs: [test_matrix, cpu_install]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Require successful Python test matrix
-        run: test "${{ needs.test_matrix.result }}" = "success"
+      - name: Require successful Python tests and CPU installation
+        run: |
+          test "${{ needs.test_matrix.result }}" = "success"
+          test "${{ needs.cpu_install.result }}" = "success"
 
   test_matrix:
     name: test-suite (Python ${{ matrix.python-version }})
@@ -78,14 +60,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
-          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
           persist-credentials: false
 
       - name: Filter changed paths
         uses: dorny/paths-filter@v4
         id: changes
         with:
-          filters: |
+          filters: &backend-paths |
             backend:
               - 'src/**'
               - 'scripts/**'
@@ -93,32 +75,90 @@ jobs:
               - 'data/**'
               - 'docs/**'
               - 'documents/dev_docs/diagrams/**'
-              - '**/*.md'
+              - 'README.md'
+              - 'INSTALL.md'
+              - '.env.example'
+              - '.gitmodules'
+              - 'documents/eval_reports/*.md'
+              - 'documents/eval_reports/rag_agent_traces.json'
+              - 'documents/audits/MEASURE_724_stop_purpose.json'
               - 'pyproject.toml'
               - 'uv.lock'
               - 'uv-overrides.txt'
-              - '.github/workflows/**'
+              - '.github/**'
               - 'src/telemetry'
 
       - name: Skip — no source/test/content changes
         if: steps.changes.outputs.backend != 'true'
-        run: echo "No source/test/content changes; skipping pytest."
+        run: echo "No backend or documentation contract changes."
 
       - name: Install uv
         if: steps.changes.outputs.backend == 'true'
         uses: astral-sh/setup-uv@v7
         with:
           version: "latest"
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
+          enable-cache: false
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
         if: steps.changes.outputs.backend == 'true'
         run: uv sync --all-extras --frozen
 
+      # 9e60525d ran 2,180 of 2,482 selected cases on both interpreters.
+      # Allow 5% variation, but do not let new skips substitute for execution.
+      - name: Run tests
+        if: steps.changes.outputs.backend == 'true'
+        run: uv run --no-sync pytest -q --durations=40 -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src --cov-report=term-missing --junitxml=junit.xml
+
+      - name: Collected and executed test floor
+        if: steps.changes.outputs.backend == 'true'
+        run: |
+          python3 - <<'PY'
+          from collections import Counter
+          import xml.etree.ElementTree as ET
+
+          suites = list(ET.parse("junit.xml").getroot().iter("testsuite"))
+          collected = sum(int(suite.get("tests", 0)) for suite in suites)
+          skipped = sum(int(suite.get("skipped", 0)) for suite in suites)
+          executed = collected - skipped
+          print(f"collected {collected} test nodes, {executed} not skipped")
+          by_area = Counter(
+              case.get("classname", "").split(".")[1] if "." in case.get("classname", "") else "root"
+              for suite in suites for case in suite.findall("testcase") if case.find("skipped") is not None
+          )
+          print("Skipped by area", dict(by_area))
+          assert collected >= 2358, f"collected {collected}, expected at least 2358"
+          assert executed >= 2071, f"executed {executed}, expected at least 2071"
+          PY
+  cpu_install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+          persist-credentials: false
+
+      - name: Filter changed paths
+        uses: dorny/paths-filter@v4
+        id: changes
+        with:
+          filters: *backend-paths
+
+      - name: Skip — no source/test/content changes
+        if: steps.changes.outputs.backend != 'true'
+        run: echo "No backend or documentation contract changes."
+
+      - name: Install uv
+        if: steps.changes.outputs.backend == 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: false
+          python-version: "3.12"
+
       - name: Verify CPU-only uv tool install
-        if: steps.changes.outputs.backend == 'true' && matrix.python-version == '3.12'
+        if: steps.changes.outputs.backend == 'true'
         env:
           SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -126,6 +166,7 @@ jobs:
           UV_TOOL_BIN_DIR: ${{ runner.temp }}/cpu-tool/bin
         run: |
           set -euo pipefail
+          uv python install 3.12
           uv tool install --python 3.12 --no-python-downloads --overrides uv-overrides.txt \
             "git+https://github.com/${SOURCE_REPOSITORY}.git@${SOURCE_REF}"
           "${UV_TOOL_BIN_DIR}/f1-strat" --version
@@ -208,28 +249,6 @@ jobs:
           print("CPU-only uv tool install passed")
           PY
 
-      # Baseline on Python 3.11 and 3.12 at 5036a765 was 1,876 collected
-      # nodes and 1,528 non-skipped executions. The 12 model-asset probes
-      # now carry the data marker, leaving 1,864 selected fast-suite cases.
-      # Require at least 90% of the original baseline to detect mass loss.
-      - name: Run tests
-        if: steps.changes.outputs.backend == 'true'
-        run: uv run pytest -v -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src --cov-report=term-missing --junitxml=junit.xml
-
-      - name: Collected and executed test floor
-        if: steps.changes.outputs.backend == 'true'
-        run: |
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-
-          suites = list(ET.parse("junit.xml").getroot().iter("testsuite"))
-          collected = sum(int(suite.get("tests", 0)) for suite in suites)
-          skipped = sum(int(suite.get("skipped", 0)) for suite in suites)
-          executed = collected - skipped
-          print(f"collected {collected} test nodes, {executed} not skipped")
-          assert collected >= 1689, f"collected {collected}, expected at least 1689"
-          assert executed >= 1376, f"executed {executed}, expected at least 1376"
-          PY
   lint:
     name: lint-${{ github.event.pull_request.base.ref || github.ref_name }}
     runs-on: ubuntu-latest
@@ -271,7 +290,7 @@ jobs:
       # falls back to `git diff` and needs the repo + history (fetch-depth:0).
       - uses: actions/checkout@v7
         with:
-          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
           persist-credentials: false
 
       - name: Filter changed paths
@@ -297,8 +316,7 @@ jobs:
         if: steps.changes.outputs.mypy == 'true'
         uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
+          enable-cache: false
           python-version: "3.12"
 
       - name: Install dependencies
@@ -322,15 +340,6 @@ jobs:
         if: steps.changes.outputs.mypy == 'true'
         run: uv run mypy src/rag/
 
-  # The PITWALL window is TypeScript, and until this job existed nothing in
-  # CI ever loaded it: the Python suite pins the view dict the host returns,
-  # so deleting a whole component or the layout rule from the stylesheet left
-  # every test green. The sprint-3 exit gate measured exactly that.
-  #
-  # Advisory for now (`continue-on-error`), the same way pip-audit was
-  # introduced: promote it to a required context in `scripts/setup-github.sh`
-  # after a clean week. A browser step that turns every branch red on its
-  # first flake teaches people to ignore it.
   pitwall-ui:
     name: pitwall-ui
     runs-on: ubuntu-latest
@@ -344,7 +353,7 @@ jobs:
       # falls back to `git diff` and needs the repo + history (fetch-depth:0).
       - uses: actions/checkout@v7
         with:
-          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
           persist-credentials: false
 
       - name: Filter changed paths
@@ -356,6 +365,9 @@ jobs:
               - 'src/pitwall/ui/**'
               - 'src/pitwall/**'
               - 'src/arcade/**'
+              - 'pyproject.toml'
+              - 'tests/conftest.py'
+              - 'tests/infra/test_wheel_ships_the_ui.py'
               - '.github/workflows/ci.yml'
 
       - name: Skip — no PITWALL UI changes
@@ -381,6 +393,21 @@ jobs:
         if: steps.changes.outputs.ui == 'true'
         run: npm run build
 
+      - uses: astral-sh/setup-uv@v7
+        if: steps.changes.outputs.ui == 'true'
+        with:
+          enable-cache: false
+          python-version: "3.12"
+
+      - name: Check wheel bundle assets
+        if: steps.changes.outputs.ui == 'true'
+        working-directory: .
+        shell: bash
+        run: |
+          test -f src/pitwall/ui/dist/agents.html
+          test -f src/pitwall/ui/dist/data.html
+          uv run --python 3.12 --with pytest==9.0.3 --no-project --no-env-file python -m pytest -c /dev/null -q tests/infra/test_wheel_ships_the_ui.py
+
       - name: Resolve the Playwright version
         if: steps.changes.outputs.ui == 'true'
         id: pw
@@ -404,14 +431,29 @@ jobs:
         if: steps.changes.outputs.ui == 'true' && steps.pw-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
 
-      # Structural, not visual, and BOTH windows: the elements exist, the
-      # AGENTS split computes to the 540 px Qt pins, the status bar's 1.5 s
-      # auto-clear actually fires, and DATA's four axes report the locked
-      # extents Qt pins them to. Pixels stay a human's job, with
-      # `scripts/shot-agents.mjs`.
+      # Report both exits, even if the first window fails.
       - name: Smoke both windows
         if: steps.changes.outputs.ui == 'true'
-        run: npm run smoke
+        shell: bash
+        run: |
+          agents_log="$RUNNER_TEMP/pitwall-smoke-agents.log"
+          data_log="$RUNNER_TEMP/pitwall-smoke-data.log"
+
+          node scripts/smoke-agents.mjs >"$agents_log" 2>&1 &
+          agents_pid=$!
+          node scripts/smoke-data.mjs >"$data_log" 2>&1 &
+          data_pid=$!
+
+          agents_status=0
+          data_status=0
+          wait "$agents_pid" || agents_status=$?
+          wait "$data_pid" || data_status=$?
+
+          printf "AGENTS smoke exit code: %s\n" "$agents_status"
+          cat "$agents_log"
+          printf "DATA smoke exit code: %s\n" "$data_status"
+          cat "$data_log"
+          (( agents_status == 0 && data_status == 0 ))
 
   # Same-day CVE alerts on the locked Python deps (OSV/PyPA), independent of
   # whether the diff touches uv.lock. Always-on (no path filter) per
