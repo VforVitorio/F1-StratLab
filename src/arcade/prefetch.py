@@ -40,6 +40,7 @@ class Outcome(str, Enum):
 
     PREPARED = "verified replay"
     SKIPPED = "unchecked (skipped)"
+    UNVERIFIED = "unverified replay"
     UNAVAILABLE = "unavailable"
     FAILED = "failed"
 
@@ -127,7 +128,7 @@ def _attempt(
     end an unattended run. Returns the outcome and the detail worth printing.
     """
     try:
-        prepare_race(
+        session = prepare_race(
             year,
             round_,
             gp_name,
@@ -143,6 +144,8 @@ def _attempt(
         logger.exception("Preparing %d round %d (%s) failed", year, round_, gp_name)
         return Outcome.FAILED, f"{type(exc).__name__}: {exc}"
     else:
+        if not session.tyre_windows_verified:
+            return Outcome.UNVERIFIED, "legacy tyre windows lack local timing evidence"
         return Outcome.PREPARED, ""
 
 
@@ -261,7 +264,8 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Run preparation for cached rounds too. Reuse replays that pass the loader's "
-            "checks and rebuild those it rejects, for example after a cache version bump."
+            "checks and rebuild those it rejects. Report legacy replays without tyre "
+            "timing evidence as unverified."
         ),
     )
     parser.add_argument(

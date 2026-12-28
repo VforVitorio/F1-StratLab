@@ -377,6 +377,9 @@ def test_menu_3d_uses_existing_stream_and_selected_pair(
     monkeypatch.setattr("src.arcade.views.prepare_race", lambda *args, **kwargs: session)
     popen = Mock()
     monkeypatch.setattr("src.arcade.companion.subprocess.Popen", popen)
+    monkeypatch.setenv("OPENAI_API_KEY", "parent-only")
+    monkeypatch.setenv("HF_TOKEN", "parent-only")
+    monkeypatch.setenv("OTHER_PROVIDER_SECRET", "parent-only")
     menu = _circuit_menu(launch_window)
     field = menu._fields[menu._focus_idx]
     menu.on_key_press(arcade.key.RIGHT, 0)
@@ -398,10 +401,13 @@ def test_menu_3d_uses_existing_stream_and_selected_pair(
     from src.arcade.app import STREAM_PORT
 
     assert popen.call_args.kwargs["cwd"] == circuit_root
+    environment = popen.call_args.kwargs["env"]
+    assert not {"OPENAI_API_KEY", "HF_TOKEN", "OTHER_PROVIDER_SECRET"} & environment.keys()
+    assert os.environ["OPENAI_API_KEY"] == "parent-only"
+    if os.name == "nt":
+        assert environment["SYSTEMROOT"] == os.environ["SYSTEMROOT"]
     assert command[command.index("--port") + 1] == str(STREAM_PORT)
-    assert os.path.samefile(
-        popen.call_args.kwargs["env"]["F1_ARCADE_ROOT"], Path(__file__).resolve().parents[2]
-    )
+    assert os.path.samefile(environment["F1_ARCADE_ROOT"], Path(__file__).resolve().parents[2])
     assert "--launch" not in command and "--exit-on-disconnect" in command
     assert ("--sl26" in command) == (mode is View3D.SL26)
     launch_window.remove_handlers = Mock()

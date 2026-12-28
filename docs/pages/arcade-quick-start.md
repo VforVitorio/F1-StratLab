@@ -22,6 +22,8 @@ One command launches everything. The arcade process owns the simulation loop and
 
 ## Optional 3D view on Windows
 
+Use a trusted Circuit checkout. Arcade passes desktop paths and the project location to the viewer. Provider keys stay out of the child environment, but the viewer runs under your Windows account and can access your files.
+
 Run `f1-arcade` from the prepared checkout. In the initial menu select **Strategy → ON**, choose a prepared 2025 round, and use **Left** or **Right** on **3D view**. Select the usual strategy provider. Press **Enter** to start.
 
 | 3D view | Result |

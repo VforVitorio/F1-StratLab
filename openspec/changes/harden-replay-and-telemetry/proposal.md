@@ -7,6 +7,7 @@ A future lap can change an earlier recommendation. Replay preparation can also r
 ## What Changes
 
 - Limit tyre and incident observations to the decision cutoff.
+- Limit the environment Arcade passes to its optional viewer to desktop startup needs.
 - Make offline replay provenance and prefetch status explicit.
 - Handle incomplete timing, isolate cached frames and coordinate competing season requests.
 - Check visible and accessible pace chart state together and test empty fastest laps against both FastF1 versions.

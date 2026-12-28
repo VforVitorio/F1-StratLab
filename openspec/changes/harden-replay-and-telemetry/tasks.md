@@ -34,3 +34,9 @@ The five batches follow the approved issue order. Use the existing checkout. Bef
 - [x] 5.1 GPT-6.2 Sol high owns Arcade memory probes, race response encoding and roster index paths. Work in order on F1 #1528, Telemetry #262, Telemetry #96. Reproduce each failure or cost before editing.
 - [x] 5.2 GPT-6 Luna xhigh coordinates independent checks and integration. Compare cold and warm time, memory, full replay parity, response contracts, responsiveness and missing roster fallback. Record trade-offs and reject unproven changes.
 - [x] 5.3 GPT-6.3 Astra high independently reviews the exact diff, executed evidence and remaining risks. Require APPROVED. On REJECTED, return fixes to Sol, rerun verification and repeat independent review before continuing.
+
+## 6. Promotion review
+
+- [x] 6.1 GPT-6.2 Sol high checks quiet laps, supplied events and incomplete cache evidence. The coordinator isolates the viewer environment in the parent launcher.
+- [x] 6.2 Verify the offline replay, real subprocess startup and CLI status with no credentials or provider requests.
+- [x] 6.3 Require independent GPT-6.3 Astra high approval of each correction and repeat failed checks before promotion.

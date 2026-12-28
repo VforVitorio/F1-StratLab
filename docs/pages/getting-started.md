@@ -57,11 +57,11 @@ f1-prefetch --year 2025 --force           # check cached rounds and rebuild reje
 f1-prefetch --year 2025 --rounds 1 --refresh  # rebuild the Melbourne replay from FastF1
 ```
 
-By default, prefetch skips existing files without reading the pickle and counts them as `unchecked (skipped)`. Use `--force` to run Arcade's normal preparation for those rounds. It reuses replays that pass the loader's checks and rebuilds rejected ones, for example after a cache version bump. Successful preparations count as `verified replay`.
+By default, prefetch skips existing files without reading the pickle and counts them as `unchecked (skipped)`. Use `--force` to run Arcade's normal preparation for those rounds. It reuses compatible replays and rebuilds rejected ones, for example after a cache version bump. Fresh builds, compatible current replays and legacy replays whose tyre windows match local timing count as `verified replay`.
 
-Arcade's loader accepts a compatible legacy replay offline when local timing cannot corroborate its tyre windows. Use `--refresh` to rebuild a selected replay from FastF1 even if the loader would accept the old file. The previous replay stays on disk if preparation is unavailable or the rebuild fails. When you pass both flags, `--refresh` takes precedence.
+Arcade's loader accepts a compatible legacy replay offline when local timing cannot corroborate its tyre windows. Prefetch counts these replays as `unverified replay`. Use `--refresh` to rebuild a selected replay from FastF1 even if the loader would accept the old file. The previous replay stays on disk if preparation is unavailable or the rebuild fails. When you pass both flags, `--refresh` takes precedence.
 
-If any round fails and the run has no verified replays, prefetch returns exit code 1. Check the summary for unchecked or unavailable rounds, which can occur in a run that exits 0.
+If any round fails and the run has no verified replays, prefetch returns exit code 1. Check the summary for unverified, unchecked or unavailable rounds, which can occur in a run that exits 0.
 
 `f1-eval` and `f1-pitwall` are developer tools rather than end-user surfaces. The first writes versioned markdown and JSON reports under `documents/eval_reports/` (`f1-eval registry`, `f1-eval rag`, `f1-eval calibration`, `f1-eval all`, ...); the second opens the PITWALL windows against an arcade process that is already running, which is how the UI is developed without restarting the replay.
 

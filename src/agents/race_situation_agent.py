@@ -1894,6 +1894,7 @@ class RaceSituationAgent:
         if native is not None and not native.empty:
             history = tuple(native.to_dict("records"))
 
+        available = ()
         if history:
             # The replay window was already bounded using the runner's clock.
             # Keep only the prefix for this request, including historical tool calls.
@@ -1901,11 +1902,7 @@ class RaceSituationAgent:
                 row for row in history if row["available_lap"] <= lap and row["lap"] <= lap
             )
             self.session_meta["rcm_history"] = pd.DataFrame.from_records(available)
-            tracker = RaceControlStateTracker()
-            tracker.ingest(lap, ReplayRCMWindow(history=available))
             current = [row for row in available if row["available_lap"] == lap]
-            if tracker.should_inject(lap):
-                current.append(tracker.synthetic_event())
         else:
             current = []
 
@@ -1925,7 +1922,19 @@ class RaceSituationAgent:
             current.extend(supplied.loc[supplied["available_lap"] == lap].to_dict("records"))
             if not history:
                 synthetic = supplied.get("synthetic", pd.Series(False, index=supplied.index))
-                self.session_meta["rcm_history"] = supplied.loc[~synthetic.eq(True)]
+                observed = supplied.loc[~synthetic.eq(True)]
+                self.session_meta["rcm_history"] = observed
+                available = tuple(observed.to_dict("records"))
+
+        if available:
+            # Rebuild from this request's bounded observations, even for plain lists.
+            tracker = RaceControlStateTracker()
+            tracker.ingest(lap, ReplayRCMWindow(history=available))
+            if (
+                tracker.should_inject(lap)
+                and _neutralization_from_rcm(current) is Neutralization.NONE
+            ):
+                current.append(tracker.synthetic_event())
         self._pending_rcm_events = current
 
     def _run_core(

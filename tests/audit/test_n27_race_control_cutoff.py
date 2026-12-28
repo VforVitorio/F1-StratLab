@@ -39,9 +39,10 @@ REPLAY_COLUMNS = {
 
 
 @pytest.fixture
-def laps():
+def laps(request):
     rows = []
-    for lap in range(1, 9):
+    total_laps = getattr(request, "param", 8)
+    for lap in range(1, total_laps + 1):
         for position, driver in enumerate(("NOR", "PIA", "LEC"), 1):
             finish = pd.Timedelta(seconds=lap * LAP_SECONDS + position - 1)
             start = finish - pd.Timedelta(seconds=LAP_SECONDS)
@@ -99,6 +100,7 @@ class ScoringPaths:
         from src.agents.race_situation_agent import RaceSituationAgent
 
         self.laps = laps
+        self.total_laps = int(laps["LapNumber"].max())
         self.agent = RaceSituationAgent()
         self.tool = next(tool for tool in self.agent._tools if tool.name == "predict_sc_tool")
         build_features = self.agent._build_sc_features
@@ -122,7 +124,7 @@ class ScoringPaths:
         session = SimpleNamespace(
             laps=Laps(self.laps),
             weather_data=weather if weather is not None else pd.DataFrame(),
-            total_laps=8,
+            total_laps=self.total_laps,
             race_control_messages=frame,
             t0_date=origin,
         )
@@ -138,10 +140,8 @@ class ScoringPaths:
         return self.features, output
 
     def replay(self, messages=(), *, lap=LAP):
-        from src.agents.radio_agent import _to_rcm_event
         from src.arcade.strategy_context import ReplayContext
         from src.nlp.radio_runner import RadioPipelineRunner
-        from src.simulation.race_state_manager import RaceStateManager
 
         frame = pd.DataFrame.from_records(messages, columns=list(REPLAY_COLUMNS))
         replay_messages = frame.rename(columns=REPLAY_COLUMNS)
@@ -163,13 +163,29 @@ class ScoringPaths:
         context = ReplayContext(runner)
         for step in range(1, lap + 1):
             _, events = context.collect(step)
+        return self._state(events, lap, history=getattr(events, "history", ()))
+
+    def plain(self, messages, *, lap):
+        columns = {**REPLAY_COLUMNS, "Lap": "lap", "Time": "time"}
+        events = [{target: row[source] for source, target in columns.items()} for row in messages]
+        return self._state(events, lap)
+
+    def _state(self, events, lap, *, history=()):
+        from src.agents.strategy_orchestrator import _to_rcm_event
+        from src.simulation.race_state_manager import RaceStateManager
+
         manager = RaceStateManager(
-            self.laps, driver_code="NOR", team="McLaren", gp_name="Sakhir", scheduled_laps=8
+            self.laps,
+            driver_code="NOR",
+            team="McLaren",
+            gp_name="Sakhir",
+            scheduled_laps=self.total_laps,
         )
         state = manager.get_lap_state(lap)
         state["session_meta"].update(META)
         state["rcm_events"] = [_to_rcm_event(event) for event in events]
-        state["rcm_history"] = getattr(events, "history", ())
+        if history:
+            state["rcm_history"] = history
         output = self.agent.run_direct_from_state(state, self.laps)
         return self.features, output
 
@@ -340,6 +356,60 @@ def test_available_neutralisation_still_overrides_prediction(
     assert output.sc_currently_active
     assert output.vsc_active is (vehicle == "VIRTUAL SAFETY CAR")
     assert output.sc_prob_3lap == 1.0
+
+
+@pytest.mark.parametrize(
+    ("vehicle", "ending", "active_on_end"),
+    [
+        ("SAFETY CAR", "SAFETY CAR IN THIS LAP", True),
+        ("VIRTUAL SAFETY CAR", "VIRTUAL SAFETY CAR ENDING", False),
+    ],
+    ids=["sc", "vsc"],
+)
+@pytest.mark.parametrize("laps", [18], indirect=True)
+def test_plain_rcm_window_tracks_neutralisation_through_end_and_seek(
+    scoring, vehicle, ending, active_on_end
+):
+    lap = 10
+    cutoff = lap * LAP_SECONDS
+    deployment = _event(lap - 1, None, message=f"{vehicle} DEPLOYED", category="SafetyCar")
+    yellow = _yellow(lap - 1, cutoff - LAP_SECONDS)
+    current_sector = _yellow(lap, cutoff)
+    release = _event(lap, cutoff + 1, message=ending, category="SafetyCar")
+    future_sector = _yellow(lap + 1, cutoff + LAP_SECONDS)
+    prefix = [deployment, yellow, current_sector]
+    full = [*prefix, release, future_sector]
+
+    assert scoring.plain([deployment], lap=lap)[1].sc_currently_active
+    first = scoring.plain(prefix, lap=lap)
+    features, output = first
+    assert output.sc_currently_active
+    assert output.vsc_active is (vehicle == "VIRTUAL SAFETY CAR")
+    assert output.sc_prob_3lap == 1.0
+    assert output.overtake_prob == 0.0
+    assert features["had_incident_msg"].item() == 1
+    assert features["yellow_sectors_this_lap"].item() == 1
+    assert features["yellow_sectors_prev3"].item() == 1
+    assert features["rcm_incident_count_prev3"].item() == 1
+    _assert_same_score(scoring.plain(full, lap=lap), first)
+    _assert_same_score(scoring.replay(full, lap=lap), first)
+
+    end = scoring.plain(full, lap=lap + 1)
+    assert end[1].sc_currently_active is active_on_end
+    _assert_same_score(scoring.replay(full, lap=lap + 1), end)
+    after_end = scoring.plain(full, lap=lap + 2)
+    assert not after_end[1].sc_currently_active
+    _assert_same_score(scoring.replay(full, lap=lap + 2), after_end)
+    _assert_same_score(scoring.plain(full, lap=lap - 2), scoring.plain([], lap=lap - 2))
+    _assert_same_score(scoring.plain(full, lap=lap), first)
+    assert not scoring.plain([], lap=lap)[1].sc_currently_active
+
+
+@pytest.mark.parametrize("laps", [18], indirect=True)
+def test_plain_rcm_window_cannot_refresh_an_old_deployment(scoring):
+    deployment = _event(9, None, message="SAFETY CAR DEPLOYED", category="SafetyCar")
+    assert scoring.plain([deployment], lap=16)[1].sc_currently_active
+    assert not scoring.plain([deployment], lap=17)[1].sc_currently_active
 
 
 @pytest.mark.parametrize("source", ["native", "replay"])
