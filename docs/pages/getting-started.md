@@ -151,7 +151,12 @@ also warms Whisper and the agents before lap 1. `--no-llm` skips the LLM path;
 The radio agent ignores empty transcripts and messages made up entirely of
 noise or silence markers. Short and repeated calls remain eligible. Official
 race-control messages follow separate rules. Whisper scores stay in the
-private cache. Older transcripts work without scores or a bulk refresh.
+private cache. When a recording arrives late, the next replay waits until
+the recorded recognition time before showing its text. Older transcripts
+without that timestamp follow the sender's lap timing and need no bulk refresh.
+Before running an older version against this cache, back up the transcript
+directory or point the older version at a separate writable cache. Older
+writers can discard recognition scores and alternate model results.
 
 `f1-strat` starts its worker after successful 2025 preflight. Later runs in
 the same wizard session can reuse cached models when the provider mode stays

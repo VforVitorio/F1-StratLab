@@ -24,7 +24,7 @@ Precise short calls can look like noise. Correlated clips or a reused training s
 
 ## Migration Plan
 
-Read old entries, enrich new private writes incrementally and preserve offline fallback. Validate candidate settings before enabling them. Restore the previous policy if the comparison fails. Publish aggregate evidence only.
+Read old entries, enrich new private writes incrementally and preserve offline fallback. Back up upgraded caches before using older writers. Recover malformed writable files without discarding the original bytes. Prefer usable private text to local non-speech results for the same model. Keep the original lap and enforce any recorded later availability on replay. Legacy entries use the natural delivery clock. Validate candidate settings before enabling them. Restore the previous policy if the comparison fails. Publish aggregate evidence only.
 
 ## Open Questions
 

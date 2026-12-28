@@ -31,3 +31,9 @@ Read the proposal, design, delta and current state before starting. Check both w
 - [x] 5.1 GPT-6.2 Sol high. Integration lead owns tests/inference/test_radio_delivery.py, tests/cli/test_radio.py and tests/surfaces/test_pitwall_radio_feed.py. Check Arcade, CLI and Telemetry through actual local consumers.
 - [x] 5.2 Coordinator integrates and checks the actual path. Verify warm, cold, rewind, delayed sender, future perturbation and failure cases. Keep 500 common draws and 50 N26 samples when eligible. Inspect tracked files for private material. Require green main and complete evidence before closing #306.
 - [x] 5.3 GPT-6.3 Astra high challenges the phase evidence and regression controls. Require explicit APPROVED before advancing.
+
+## 6. Promotion checks
+
+- [x] 6.1 GPT-6.2 Sol high checks cache recovery, warm availability and model provenance in separate scopes.
+- [x] 6.2 Coordinator verifies backward reads, late delivery, aggregate output and unchanged replay controls.
+- [x] 6.3 GPT-6.3 Astra high independently rechecks the corrections. Require APPROVED before promotion.

@@ -22,6 +22,10 @@ The system SHALL preserve available Whisper quality evidence privately and respe
 - **WHEN** a later recording is cached or its recognition completes after the decision
 - **THEN** neither replay nor a rewind may insert that evidence into an earlier decision
 
+#### Scenario: Different decision clocks
+- **WHEN** the same lap number denotes an earlier session time on a different surface
+- **THEN** the destination waits for the recorded session time and the sender's natural eligibility before exposing the transcript
+
 ### Requirement: Independent evaluation
 The evaluation SHALL use existing labels only, assess intent and any verified sentiment signal on validation examples separate from training and final assessment and publish only aggregate results. Controlled audio and unlabelled 2025 replay SHALL be reported separately from text metrics.
 
