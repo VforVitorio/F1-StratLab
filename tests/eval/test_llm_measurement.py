@@ -11,27 +11,29 @@ paid for once.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
+import pandas as pd
 import pytest
 
 from src.strategy.eval import decision_modes, llm_decision, token_meter
 
 
-class _Message:
-    usage_metadata = {
-        "input_tokens": 100,
-        "output_tokens": 20,
-        "input_token_details": {"cache_read": 64},
-    }
-    response_metadata = {"model_name": "gpt-4.1-mini"}
+def _reply_with_message_usage():
+    message = SimpleNamespace(
+        usage_metadata={
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "input_token_details": {"cache_read": 64},
+        },
+        response_metadata={"model_name": "gpt-4.1-mini"},
+    )
+    return SimpleNamespace(llm_output=None, generations=[[SimpleNamespace(message=message)]])
 
 
-class _Generation:
-    message = _Message()
-
-
-class _WithLlmOutput:
-    llm_output = {
+def _reply_with_legacy_usage():
+    output = {
         "model_name": "gpt-4.1-mini",
         "token_usage": {
             "prompt_tokens": 100,
@@ -39,23 +41,13 @@ class _WithLlmOutput:
             "prompt_tokens_details": {"cached_tokens": 64},
         },
     }
-    generations = [[_Generation()]]
-
-
-class _WithoutLlmOutput:
-    llm_output = None
-    generations = [[_Generation()]]
-
-
-class _Unattributable:
-    llm_output = None
-    generations = []
+    return SimpleNamespace(llm_output=output, generations=[])
 
 
 def test_meter_reads_both_usage_shapes() -> None:
     meter = token_meter.TokenMeter()
-    meter.on_llm_end(_WithLlmOutput())
-    meter.on_llm_end(_WithoutLlmOutput())
+    meter.on_llm_end(_reply_with_legacy_usage())
+    meter.on_llm_end(_reply_with_message_usage())
 
     total = meter.totals()
     assert total.calls == 2
@@ -68,7 +60,7 @@ def test_meter_reads_both_usage_shapes() -> None:
 def test_meter_counts_a_call_it_cannot_attribute_rather_than_dropping_it() -> None:
     """An invisible call is how a cost estimate comes out low and confident."""
     meter = token_meter.TokenMeter()
-    meter.on_llm_end(_Unattributable())
+    meter.on_llm_end(SimpleNamespace(llm_output=None, generations=[]))
 
     assert meter.totals().calls == 0
     assert meter.unattributed_calls == 1
@@ -104,16 +96,30 @@ def test_aggregate_matches_the_deterministic_aggregate_on_the_same_verdicts() ->
     assert np.array_equal(np.sort(agreement.offsets), np.array([-2.0, 0.0]))
 
 
-def test_a_lap_the_stack_never_asked_about_is_declined_not_scored() -> None:
-    """`no_call_in_window` and `no_boundary_in_window` are opposite findings."""
-    declined = {lap: "STAY_OUT" for lap in range(14, 25)}
-    assert decision_modes._pit_decision_lap(declined, 14, 24) is None
+@pytest.mark.parametrize(
+    ("actions", "bucket", "chosen", "offset"),
+    [
+        pytest.param({19: "STAY_OUT"}, "no_call_in_window", None, None, id="declined"),
+        pytest.param({19: "PIT_NOW"}, "no_boundary_in_window", None, None, id="unwitnessed"),
+        pytest.param({18: "STAY_OUT", 19: "PIT_NOW"}, "scored", 19, -1, id="transition"),
+    ],
+)
+def test_score_window_records_the_observed_stop_bucket(actions, bucket, chosen, offset) -> None:
+    laps = pd.DataFrame(
+        {
+            "Driver": ["NOR", "NOR"],
+            "LapNumber": [20, 57],
+            "TrackStatus": ["1", "1"],
+            "PitInTime": pd.to_timedelta([1200, None], unit="s"),
+            "Compound": ["MEDIUM", "HARD"],
+            "TyreLife": [20, 37],
+        }
+    )
+    key = llm_decision.WindowKey("Lusail", "NOR", 0)
 
-    committed = {lap: "PIT_NOW" for lap in range(14, 25)}
-    assert decision_modes._pit_decision_lap(committed, 14, 24) is None
-
-    transition = {**{lap: "STAY_OUT" for lap in range(14, 19)}, 19: "PIT_NOW"}
-    assert decision_modes._pit_decision_lap(transition, 14, 24) == 19
+    assert llm_decision.score_window(key, actions, laps, 2025) == [
+        decision_modes.StopVerdict(2025, "Lusail", "NOR", 20, chosen, offset, bucket)
+    ]
 
 
 def test_repeat_disagreement_separates_action_from_confidence_drift() -> None:
@@ -151,11 +157,24 @@ def test_repeat_disagreement_separates_action_from_confidence_drift() -> None:
     assert spread["share_differing"]["action"] == pytest.approx(0.5)
 
 
-def test_raw_folder_map_covers_every_featured_name_that_differs() -> None:
-    """The fourth GP keyspace. A miss here runs a race on another race's data."""
-    for featured, folder in llm_decision._RAW_FOLDER.items():
-        assert featured != folder, featured
-        assert " " in featured or "_" not in featured
+@pytest.mark.parametrize(
+    ("race", "folder"),
+    [
+        ("Miami", "Miami_Gardens"),
+        ("Marina Bay", "Marina_Bay"),
+        ("São Paulo", "São_Paulo"),
+        ("Las Vegas", "Las_Vegas"),
+        ("Mexico City", "Mexico_City"),
+        ("Lusail", "Lusail"),
+    ],
+)
+def test_raw_laps_loads_the_requested_race(race, folder, tmp_path) -> None:
+    path = tmp_path / "2025" / folder / "laps.parquet"
+    path.parent.mkdir(parents=True)
+    laps = pd.DataFrame({"GP_Name": [race], "LapNumber": [20]})
+    laps.to_parquet(path, index=False)
+
+    pd.testing.assert_frame_equal(llm_decision._raw_laps(race, 2025, tmp_path), laps)
 
 
 def test_a_paid_run_refuses_by_default_and_says_what_it_would_cost():

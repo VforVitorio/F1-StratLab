@@ -1,14 +1,4 @@
-"""Hermetic tests for the stateful Safety-Car tracker (NR-02 / NR-03, #305).
-
-Before #305, ``sc_currently_active`` was stateless: it fired only on the deploy
-lap and dropped on the laps in between (which carry no fresh RCM message), so the
-STAY_OUT-under-SC override re-armed mid-stint. These pin the persistence across
-laps, the corrected classification of the FIA end message, and the safety valve.
-
-The tracker-logic tests feed **pre-classified** event dicts so they stay hermetic
-(no ``radio_agent`` import → no NLP model load); the one classification test is
-guarded because importing ``radio_agent`` pulls model configs absent on CI.
-"""
+"""Track SC and VSC across quiet laps and through the agent adapter."""
 
 from __future__ import annotations
 
@@ -25,10 +15,7 @@ VSC_END = {"event_type": "VIRTUAL_SAFETY_CAR_ENDING"}
 
 
 def test_sc_persists_between_deploy_and_release():
-    """The core NR-02 fix: SC stays active on the laps with no fresh message.
-
-    Replays the Qatar 2025 window: DEPLOYED at lap 7, "IN THIS LAP" at lap 10.
-    """
+    """The core NR-02 fix: SC stays active on the laps with no fresh message."""
     t = RaceControlStateTracker()
 
     t.ingest(7, [DEPLOY])
@@ -48,36 +35,19 @@ def test_sc_persists_between_deploy_and_release():
     assert not t.sc_active
 
 
-def test_synthetic_event_is_message_shaped():
-    """Message-shaped so it survives _to_rcm_event coercion (which drops event_type)."""
-    t = RaceControlStateTracker()
-    t.ingest(7, [DEPLOY])
-    ev = t.synthetic_event()
-    assert ev["message"] == "SAFETY CAR DEPLOYED"
-    assert ev["category"] == "SafetyCar"
-
-
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_synthetic_event_survives_engine_coercion_and_fires_override():
-    """The end-to-end link the tracker-only tests missed.
+    from src.agents.race_situation_agent import _sc_active_from_rcm
+    from src.agents.strategy_orchestrator import _to_rcm_event
 
-    Both engine profiles coerce ``race_state.rcm_events`` via
-    ``strategy_orchestrator._to_rcm_event``, which builds an RCMEvent from
-    message/category and drops an ``event_type`` dict. This asserts the injected
-    event still makes the SC override fire *after* that coercion. Deferred +
-    guarded import (heavy agent stack, absent on CI).
-    """
-    try:
-        from src.agents.race_situation_agent import _sc_active_from_rcm
-        from src.agents.strategy_orchestrator import _to_rcm_event
-    except Exception as exc:  # noqa: BLE001 - agent stack not importable on CI -> skip
-        pytest.skip(f"agent stack not importable: {exc}")
-
-    t = RaceControlStateTracker()
-    t.ingest(7, [DEPLOY])
-    t.ingest(8, [])  # persisted SC lap with no fresh message
-    assert t.should_inject(8)
-    coerced = [_to_rcm_event(t.synthetic_event())]
-    assert _sc_active_from_rcm(coerced) is True
+    tracker = RaceControlStateTracker()
+    tracker.ingest(7, [DEPLOY])
+    tracker.ingest(8, [])
+    assert tracker.should_inject(8)
+    event = tracker.synthetic_event()
+    assert event["message"] == "SAFETY CAR DEPLOYED"
+    assert event["category"] == "SafetyCar"
+    assert _sc_active_from_rcm([_to_rcm_event(event)]) is True
 
 
 def test_vsc_tracked_separately():
@@ -108,17 +78,7 @@ def test_safety_valve_clears_a_missed_release():
 
 
 def test_safety_car_in_this_lap_classifies_as_ending():
-    """radio_agent must classify the FIA end message as ending, not deploy (NR-03).
-
-    This is what lets the tracker's release actually fire on real corpus data -
-    "SAFETY CAR IN THIS LAP" used to fall through to SAFETY_CAR_DEPLOYED. The
-    import is deferred + guarded here: radio_agent loads NLP model configs that
-    are absent on a data-less CI runner, so skip there rather than fail.
-    """
-    try:
-        from src.agents.radio_agent import RCMEvent, _classify_rcm_event
-    except Exception as exc:  # noqa: BLE001 - missing model configs on CI -> skip
-        pytest.skip(f"radio_agent (NLP model configs) not importable: {exc}")
+    from src.agents.radio_agent import RCMEvent, _classify_rcm_event
 
     end = RCMEvent(
         message="SAFETY CAR IN THIS LAP",

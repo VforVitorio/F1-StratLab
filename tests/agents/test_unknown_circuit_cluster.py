@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tests.conftest import HAS_TIRE_MODELS
-
-ROOT = Path(__file__).parent.parent.parent
 
 
 def test_pace_unknown_circuit_does_not_become_a_real_cluster(tmp_path):
@@ -44,8 +42,32 @@ def test_tire_unknown_circuit_preserves_the_explicit_fallback():
     assert config.cluster_for("Unknown GP", -1) == -1
 
 
-def test_tire_adapters_pass_the_unknown_sentinel():
-    """Both N26 adapters must pass -1 rather than the real cluster 0."""
-    source = (ROOT / "src" / "agents" / "tire_agent.py").read_text(encoding="utf-8")
+@pytest.mark.usefixtures("plan_agent_artifacts")
+def test_tire_adapters_pass_the_unknown_sentinel(monkeypatch):
+    """Both N26 adapters must pass -1 and a zero cluster mean for an unknown circuit."""
+    import pandas as pd
 
-    assert source.count("cluster_for(gp_name, -1)") == 4
+    from src.agents.tire_agent import TireAgent, TireAgentConfig
+
+    agent = object.__new__(TireAgent)
+    config = object.__new__(TireAgentConfig)
+    config.circuit_cluster_map = {"Lusail": 2}
+    config.team_id_map = {}
+    agent.cfg = config
+    laps = pd.DataFrame()
+    session = SimpleNamespace(laps=laps, weather_data=pd.DataFrame(), total_laps=57)
+    raw = {"session": session, "driver": "NOR", "compound_id": "C3", "tyre_life": 5}
+    replay = {"driver": {"compound": "C3", "tyre_life": 5}, "lap_number": 5}
+    monkeypatch.setattr(
+        agent,
+        "_run_core",
+        lambda *_: (agent.session_meta["cluster_id"], agent.session_meta["cluster_mean_lap_s"]),
+    )
+    expected_mean = TireAgentConfig._TRAINED_CLUSTER_MEAN_LAP_S[2]
+
+    assert agent.run({**raw, "gp_name": "Lusail"}) == (2, expected_mean)
+    assert agent.run({**raw, "gp_name": "Unknown GP"}) == (-1, 0.0)
+    replay["session_meta"] = {"driver": "NOR", "gp_name": "Lusail"}
+    assert agent.run_from_state(replay, laps) == (2, expected_mean)
+    replay["session_meta"]["gp_name"] = "Unknown GP"
+    assert agent.run_from_state(replay, laps) == (-1, 0.0)

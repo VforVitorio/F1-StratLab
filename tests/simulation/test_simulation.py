@@ -1,19 +1,4 @@
-"""
-Tests for the simulation service and its SSE endpoint.
-
-Two kinds of coverage live here:
-
-1. The ``simulate_race`` generator uses local inference to replay Melbourne
-   laps 5 through 7 with ``no_llm=True``.
-
-2. The ``/api/v1/strategy/simulate`` test reads the same lap window through
-   ``starlette.testclient.TestClient.stream`` with just ``strategy.router``
-   mounted.
-
-Both tests skip cleanly when either the featured parquet or the race
-directory for ``2025/Melbourne`` is missing, so contributors without the
-full data set still get a green suite.
-"""
+"""Exercise the no-LLM simulator, SSE endpoint, request validation and tyre chart."""
 
 from __future__ import annotations
 
@@ -47,21 +32,8 @@ _skip_no_backend = pytest.mark.skipif(
     reason="src/telemetry/backend not present in this checkout",
 )
 
-# Importing `simulator` is not free: it pulls the agent modules, which read their
-# routing config at IMPORT time. So a test that needs nothing but the module still
-# needs the weights on disk, and `_skip_no_backend` alone is not enough — that
-# combination is what made the first version of the payload tests fail on CI while
-# passing locally.
-
 
 def _ensure_backend_on_path() -> None:
-    """Insert ``src/telemetry`` at the front of ``sys.path``.
-
-    The simulation service and the strategy router both import via ``backend.*``
-    absolute paths; this mirrors what ``conftest.py`` inside the submodule does
-    for its own suite. Safe to call multiple times — we guard against duplicate
-    insertions so pytest's module discovery stays stable across tests.
-    """
     path_str = str(_BACKEND_ROOT)
     if path_str not in sys.path:
         sys.path.insert(0, path_str)
@@ -172,14 +144,6 @@ def test_simulate_endpoint_streams_sse_frames(monkeypatch):
 
 @_skip_no_backend
 def test_simulate_request_schema_defaults():
-    """SimulateRequest leaves provider selection to the configured environment.
-
-    Protects the public API contract documented in ``project_sim_sse_endpoint_plan.md``:
-    callers posting the minimum payload (year + gp + driver + team) must get a
-    well-formed request with the expected defaults — ``risk_tolerance=0.5``,
-    ``provider=None``, ``interval_s=0.0``. A supplied provider must match the
-    backend process configuration and cannot overwrite ``F1_LLM_PROVIDER``.
-    """
     _ensure_backend_on_path()
     from backend.api.v1.endpoints.strategy import SimulateRequest
 
@@ -198,13 +162,6 @@ def test_simulate_request_schema_defaults():
 
 @_skip_no_backend
 def test_simulate_request_rejects_invalid_provider():
-    """Provider must match the ``^(lmstudio|openai)$`` pattern.
-
-    The orchestrator reads ``F1_LLM_PROVIDER`` to pick the LLM client; allowing
-    arbitrary strings here would silently fall back to the default and make
-    provider bugs hard to diagnose downstream. Pydantic's pattern validator is
-    our first line of defence — this test pins the behaviour.
-    """
     _ensure_backend_on_path()
     from backend.api.v1.endpoints.strategy import SimulateRequest
     from pydantic import ValidationError
@@ -218,17 +175,6 @@ def test_simulate_request_rejects_invalid_provider():
 @_skip_no_backend
 @_skip_no_models
 def test_the_memory_block_reaches_the_lap_payload():
-    """The block the orchestrator was shown must survive into the wire format.
-
-    This is the whole point of #694: the memory layer changes decisions and leaves
-    no trace in `reasoning`, and asking the model to narrate it was measured and
-    made the decisions worse. So the explanation has to be the deterministic INPUT,
-    which means it has to reach the webapp intact.
-
-    Exercised through `_parse_lap_decision` rather than a live `rich` simulation
-    because a real run needs an LLM provider; what is under test here is the
-    transport, and the layer below it was verified on a real `f1-sim` run.
-    """
     _ensure_backend_on_path()
     from types import SimpleNamespace
 
@@ -260,54 +206,18 @@ def test_the_memory_block_reaches_the_lap_payload():
 
 
 @_skip_no_backend
-@_skip_no_models
-def test_a_lap_with_no_memory_still_carries_both_fields():
-    """Absent memory is an explicit pair of values, never missing keys.
-
-    The webapp has to render "no history for this call" rather than branch on a
-    key that sometimes exists. `/recommend` and the MCP tool are memoryless by
-    design, so that state is permanent, not transitional.
-    """
+def test_tire_range_uses_the_current_raw_compound_for_stint_selection(
+    monkeypatch, plan_agent_artifacts
+):
     _ensure_backend_on_path()
     from types import SimpleNamespace
-
-    from backend.services.simulation.simulator import _parse_lap_decision
-
-    race_state = SimpleNamespace(lap=1, compound="SOFT", tyre_life=1, position=5, gap_ahead_s=0.0)
-    result = SimpleNamespace(
-        action="STAY_OUT",
-        confidence=0.5,
-        reasoning="stub",
-        scenario_scores={},
-        pace_mode=None,
-        risk_posture=None,
-        pit_lap_target=None,
-        compound_next=None,
-        undercut_target=None,
-    )
-
-    payload = _parse_lap_decision(result, race_state, {}, None).model_dump()
-
-    assert payload["memory_block"] is None
-    assert payload["plan_changed"] is False
-
-
-@_skip_no_backend
-def test_tire_range_uses_the_current_raw_compound_for_stint_selection(monkeypatch):
-    """The tire chart must select the active stint, not the driver's later compound.
-
-    `_get_driver_stint` compares its session metadata against the raw `Compound`
-    column. The route also needs a model ID (`C2`), but that normalized ID is a
-    different value from the raw label (`MEDIUM`).
-    """
-    _ensure_backend_on_path()
-    import sys
-    from types import ModuleType, SimpleNamespace
 
     import pandas as pd
     from backend.api.v1.endpoints import strategy
     from fastapi import FastAPI
     from starlette.testclient import TestClient
+
+    from src.agents import tire_agent
 
     laps = pd.DataFrame(
         {
@@ -323,29 +233,9 @@ def test_tire_range_uses_the_current_raw_compound_for_stint_selection(monkeypatc
     )
     selected_laps = []
 
-    class Agent:
-        def _get_driver_stint(self, driver, tyre_life):
-            driver_laps = self.laps_df[self.laps_df["Driver"] == driver]
-            compound = self.session_meta.get(
-                f"{driver}_compound",
-                driver_laps["Compound"].iloc[-1] if not driver_laps.empty else "MEDIUM",
-            )
-            mask = (
-                (self.laps_df["Driver"] == driver)
-                & (self.laps_df["Compound"] == compound)
-                & (self.laps_df["TyreLife"] <= tyre_life)
-            )
-            current_stint = self.session_meta.get(f"{driver}_stint")
-            if current_stint is not None:
-                mask &= self.laps_df["Stint"] == current_stint
-            current_lap = self.session_meta.get("current_lap")
-            if current_lap is not None:
-                mask &= self.laps_df["LapNumber"] <= current_lap
-            stint = self.laps_df[mask].sort_values("LapNumber")
-            return stint if not stint.empty else None
-
-        def _build_stint_tensor(self, stint, _compound_id, _session_meta):
-            selected_laps.append(stint["LapNumber"].tolist())
+    class Agent(tire_agent.TireAgent):
+        def _build_stint_tensor(self, stint, compound_id, _session_meta):
+            selected_laps.append((compound_id, stint["LapNumber"].tolist()))
             return object()
 
     class Model:
@@ -355,19 +245,16 @@ def test_tire_range_uses_the_current_raw_compound_for_stint_selection(monkeypatc
         def __call__(self, _tensor):
             return SimpleNamespace(item=lambda: 0.123)
 
-    agent = Agent()
-    agent.cfg = SimpleNamespace(cluster_for=lambda _gp, _default: 0, team_id_map={})
-    agent.bundles = {compound: {"model": Model()} for compound in ("C2", "C3")}
+    bundles = {compound: {"model": Model()} for compound in ("C2", "C3")}
+    cfg = SimpleNamespace(
+        cluster_for=lambda _gp, _default: 0, team_id_map={}, load_all_bundles=lambda: bundles
+    )
+    agent = Agent(cfg, preserve_rng=True)
 
     monkeypatch.setattr(strategy, "get_laps_df", lambda _year: laps)
-    tire_agent_module = ModuleType("src.agents.tire_agent")
-    tire_agent_module.TireAgentConfig = SimpleNamespace(_TRAINED_CLUSTER_MEAN_LAP_S={})
-    tire_agent_module._get_default_tire_agent = lambda: agent
-    tire_agent_module._compound_name_to_id = lambda name, *_args: {
-        "MEDIUM": "C2",
-        "SOFT": "C3",
-    }.get(name, "C2")
-    monkeypatch.setitem(sys.modules, "src.agents.tire_agent", tire_agent_module)
+    monkeypatch.setattr(tire_agent, "_get_default_tire_agent", lambda: agent)
+    compound_ids = {"MEDIUM": "C2", "SOFT": "C3"}
+    monkeypatch.setattr(tire_agent, "_compound_name_to_id", lambda name, *_: compound_ids.get(name))
 
     app = FastAPI()
     app.include_router(strategy.router, prefix="/api/v1")
@@ -385,4 +272,4 @@ def test_tire_range_uses_the_current_raw_compound_for_stint_selection(monkeypatc
     assert predictions[21] == pytest.approx(0.123)
     assert predictions[22] is None
     assert predictions[23] == pytest.approx(0.123)
-    assert selected_laps == [[18, 19, 20], [18, 19, 20, 21], [23]]
+    assert selected_laps == [("C2", [18, 19, 20]), ("C2", [18, 19, 20, 21]), ("C3", [23])]

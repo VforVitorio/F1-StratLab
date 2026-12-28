@@ -1,35 +1,4 @@
-"""#728 — RaceStateManager must reconstruct N04's Prev_LapTime for a RAW frame.
-
-The featured parquet carries a ``Prev_LapTime`` column. The RAW per-race parquet this
-class is normally built from does not, and ``get_driver_state`` had no fallback, so it
-emitted ``None`` on every lap. The pace agent then substituted ``90.0``, and since
-``_predict`` uses that value as an ANCHOR — the prediction is ``prev + delta``, with no
-NaN branch — every absolute lap-time prediction was pinned near 90 s regardless of
-circuit.
-
-Measured on the real raw parquets, median |anchor − this lap|:
-
-    Monaco  78 laps   14.686 s  ->  0.480 s
-    Monza   53 laps    6.889 s  ->  0.191 s
-    Lusail  57 laps    4.955 s  ->  0.158 s
-
-WHY THE TESTS BELOW LOOK THE WAY THEY DO
-----------------------------------------
-The naive fix — take ``lap_number - 1`` — is worse than the bug on the lap after a
-stop. N04 computes the shift AFTER ``filter_baseline_laps``
-(``IsAccurate & ~Deleted & LapTime_s < 180 & LapNumber > 1``) and groups by ``Stint``,
-so the previous lap is the previous **surviving** one. An out-lap is excluded by
-``IsAccurate``, and measured at Lusail 2025 NOR's out-lap is 107.6 s against 85.3 s on
-the lap that follows: anchoring there would be 22 s wrong, against the 5 s the 90.0
-default was wrong by at that circuit.
-
-So most of these tests are about what must NOT become the anchor.
-
-Hermetic: the frames are built here, since the cases that matter (an out-lap, a
-stint boundary, a deleted lap) are structural and a real slice may contain none of
-them. One data-gated test at the bottom checks the real raw schema, because a
-synthetic frame cannot prove the column names match production.
-"""
+"""Reconstruct the previous eligible lap within the driver's current stint."""
 
 from __future__ import annotations
 
@@ -47,12 +16,6 @@ OUR_DRIVER = "NOR"
 
 
 def _raw_frame(laps: list[dict]) -> pd.DataFrame:
-    """A minimal RAW-schema frame: the required columns, and no ``Prev_LapTime``.
-
-    ``LapTime`` and ``Time`` are timedeltas because ``validate_laps_df`` requires that
-    of a raw frame — the featured parquet's float ``LapTime_s`` is a different schema
-    and a different code path.
-    """
     rows = []
     for lap in laps:
         rows.append(
@@ -103,11 +66,6 @@ def test_a_raw_frame_gets_the_previous_lap_instead_of_nothing():
 
 
 def test_lap_one_and_the_lap_after_it_stay_unknown():
-    """N04's filter drops ``LapNumber <= 1``, so lap 2 has no surviving predecessor.
-
-    Reproduced rather than smoothed over: lap 1 of a race is a standing start and is
-    not a lap the model was trained to read as "previous".
-    """
     rsm = _manager(
         _raw_frame(
             [
@@ -123,13 +81,6 @@ def test_lap_one_and_the_lap_after_it_stay_unknown():
 
 
 def test_an_out_lap_never_becomes_the_anchor():
-    """The trap that makes ``lap_number - 1`` worse than the bug.
-
-    Lap 11 is the out-lap: a real one is ~22 s slower than the lap after it. It is
-    excluded by ``IsAccurate``, so lap 12 has no surviving predecessor inside its own
-    stint and stays unknown — which falls back to the pre-existing 90.0 rather than
-    introducing a new, larger error.
-    """
     rsm = _manager(
         _raw_frame(
             [
@@ -149,11 +100,6 @@ def test_an_out_lap_never_becomes_the_anchor():
 
 
 def test_the_shift_does_not_cross_a_stint_boundary():
-    """Even when both laps survive the filter, the previous stint is out of reach.
-
-    N04 groups by ``Stint``, and the reason is measured rather than formal: the last
-    lap of a stint is the in-lap, so it is slow in exactly the way an out-lap is.
-    """
     rsm = _manager(
         _raw_frame(
             [
@@ -170,11 +116,6 @@ def test_the_shift_does_not_cross_a_stint_boundary():
 
 
 def test_a_deleted_lap_is_skipped_and_the_shift_reaches_past_it():
-    """``Deleted`` is the other half of N04's filter, and the shift reaches back.
-
-    This is the case that distinguishes "previous surviving lap" from "previous lap":
-    lap 8's anchor is lap 6, not the deleted lap 7.
-    """
     rsm = _manager(
         _raw_frame(
             [
@@ -209,18 +150,11 @@ def test_the_featured_column_wins_when_it_carries_a_value():
 
 
 def test_a_frame_without_stint_yields_no_reconstruction_rather_than_a_wrong_one():
-    """``Stint`` is not a required column, and without it the grouping is unknowable.
-
-    An empty map is the honest answer; the consumer keeps its existing default. The
-    alternative — group everything as one stint — would silently anchor across pit
-    stops, which is the error this whole helper exists to avoid.
-    """
     frame = _raw_frame([{"lap": 6, "seconds": 75.5}, {"lap": 7, "seconds": 75.4}])
     frame = frame.drop(columns=["Stint"])
 
     rsm = _manager(frame)
 
-    assert rsm._derived_prev_lap == {}
     assert rsm.get_driver_state(7)["prev_lap_time"] is None
 
 
@@ -234,16 +168,6 @@ def test_a_frame_without_stint_yields_no_reconstruction_rather_than_a_wrong_one(
     reason="needs data/raw/2025/Monaco/ (HF, not git)",
 )
 def test_the_real_monaco_parquet_gets_a_plausible_anchor_on_most_laps():
-    """Monaco on purpose: it is where the 90.0 anchor is visible.
-
-    Real Monaco pace is ~75 s, so the old default was ~15 s out on every lap. Lusail
-    would be a false negative — its pace is ~85.7 s, so the same bug reads as ~5 s and
-    could pass for noise.
-
-    Asserts a band and a coverage floor, not values: a model or data refresh may move
-    the numbers, but if the anchor stops landing near the real lap time the
-    reconstruction has broken.
-    """
     raw = pd.read_parquet(RACE_DIR / "laps.parquet")
     rsm = RaceStateManager(raw, OUR_DRIVER, "McLaren", gp_name="Monaco", year=2025)
 

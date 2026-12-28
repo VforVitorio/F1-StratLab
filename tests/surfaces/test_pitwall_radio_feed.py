@@ -25,6 +25,7 @@ from src.f1_strat_manager.data_cache import get_data_root
 from src.pitwall.host import PitwallHost
 from src.pitwall.radio_feed import RadioCorpus, unavailable
 from src.pitwall.session_data import SessionLaps
+from tests.surfaces.fake_stream_client import FakeStreamClient as _FakeClient
 
 # A location that is not a Grand Prix, so the "nothing on disk" branch is reached
 # by construction rather than by what happens to be installed. These three checks
@@ -39,14 +40,16 @@ NO_SUCH_RACE = "Not A Circuit"
 MELBOURNE = (2025, "Melbourne")
 
 
-def _corpus_or_skip() -> RadioCorpus:
+@pytest.fixture(scope="module")
+def corpus() -> RadioCorpus:
     corpus = RadioCorpus.load(get_data_root(), *MELBOURNE)
     if corpus is None:
         pytest.skip("the 2025/Melbourne radio corpus is not in this install")
     return corpus
 
 
-def _codes_or_skip() -> list[str]:
+@pytest.fixture(scope="module")
+def codes() -> list[str]:
     session = SessionLaps.load(get_data_root(), *MELBOURNE)
     if session is None:
         pytest.skip("2025/Melbourne is not in this install's curated data set")
@@ -61,20 +64,6 @@ def _of_kind(events: list[dict], kind: str) -> list[dict]:
     return [event for event in events if event["kind"] == kind]
 
 
-class _FakeClient:
-    """The socket stands still so the host's own logic is what is measured."""
-
-    def __init__(self, payload=None):
-        self.latest = payload
-        self.connected = True
-
-    def start(self):
-        pass
-
-    def stop(self):
-        pass
-
-
 def _tick(reveal: dict[str, int], year: int = 2025, location: str = "Melbourne") -> dict:
     drivers = {code: {"laps_completed": laps} for code, laps in reveal.items()}
     return {
@@ -83,7 +72,9 @@ def _tick(reveal: dict[str, int], year: int = 2025, location: str = "Melbourne")
     }
 
 
-def test_the_feed_carries_driver_radio_under_real_driver_codes():
+def test_the_feed_carries_driver_radio_under_real_driver_codes(
+    corpus: RadioCorpus, codes: list[str]
+):
     """The whole race's radio, attributed to drivers the tower also shows.
 
     The assertion is deliberately on the CODES and not on the count. A count
@@ -91,8 +82,6 @@ def test_the_feed_carries_driver_radio_under_real_driver_codes():
     does not, because `D12` is not a driver on any grid and never matches a row
     in the timing tower beside it.
     """
-    corpus = _corpus_or_skip()
-    codes = _codes_or_skip()
     everything = _events(corpus, {code: 999 for code in codes})
 
     radios = _of_kind(everything, "radio")
@@ -105,7 +94,9 @@ def test_the_feed_carries_driver_radio_under_real_driver_codes():
     assert speakers <= set(codes), f"radio attributed to non-drivers: {speakers - set(codes)}"
 
 
-def test_a_radio_waits_for_its_own_driver_and_an_rcm_waits_for_the_leader():
+def test_a_radio_waits_for_its_own_driver_and_an_rcm_waits_for_the_leader(
+    corpus: RadioCorpus, codes: list[str]
+):
     """The two reveal coordinates, on a RAGGED field - which is the normal one.
 
     At 96% of instants the running field spans two or three different laps, so
@@ -114,8 +105,6 @@ def test_a_radio_waits_for_its_own_driver_and_an_rcm_waits_for_the_leader():
     at lap 5: his radio must be on screen and theirs must not, while race
     control - which is not any one car's - follows the leader.
     """
-    corpus = _corpus_or_skip()
-    codes = _codes_or_skip()
     ahead = "NOR"
     ragged = dict.fromkeys(codes, 5)
     ragged[ahead] = 24
@@ -134,7 +123,7 @@ def test_a_radio_waits_for_its_own_driver_and_an_rcm_waits_for_the_leader():
         assert rcm["lap"] <= 24, "race control ran ahead of the leader"
 
 
-def test_nothing_is_served_before_its_lap_is_over():
+def test_nothing_is_served_before_its_lap_is_over(corpus: RadioCorpus, codes: list[str]):
     """Sweep every lap of the race: no event ever appears early.
 
     The direction that matters. The coordinate is coarse - an event shows when
@@ -142,8 +131,6 @@ def test_nothing_is_served_before_its_lap_is_over():
     failure here, because the parquet stamps events in UTC and this window's
     clock is SessionTime.
     """
-    corpus = _corpus_or_skip()
-    codes = _codes_or_skip()
     for lap in range(0, 58):
         for event in _events(corpus, dict.fromkeys(codes, lap)):
             assert event["lap"] <= lap, (
@@ -151,14 +138,12 @@ def test_nothing_is_served_before_its_lap_is_over():
             )
 
 
-def test_a_rewind_takes_events_back_off_the_feed():
+def test_a_rewind_takes_events_back_off_the_feed(corpus: RadioCorpus, codes: list[str]):
     """The reason it is read from disk rather than gathered off the wire.
 
     An accumulating feed grows only, so a seek backwards would leave messages
     on screen from a part of the race the clock has un-run.
     """
-    corpus = _corpus_or_skip()
-    codes = _codes_or_skip()
     late = _events(corpus, dict.fromkeys(codes, 40))
     rewound = _events(corpus, dict.fromkeys(codes, 5))
 
@@ -166,14 +151,12 @@ def test_a_rewind_takes_events_back_off_the_feed():
     assert all(event["lap"] <= 5 for event in rewound)
 
 
-def test_race_control_messages_do_not_print_their_car_twice():
+def test_race_control_messages_do_not_print_their_car_twice(corpus: RadioCorpus, codes: list[str]):
     """An RCM names its car inside the text, so the row carries no separate code.
 
     Measured across all 24 races on disk: of the 492 rows carrying a
     `driver_number`, 492 spell that number - and its code - inside the message.
     """
-    corpus = _corpus_or_skip()
-    codes = _codes_or_skip()
     rcms = _of_kind(_events(corpus, {code: 999 for code in codes}), "rcm")
 
     assert rcms, "the race's control messages never reach the feed"
@@ -193,15 +176,14 @@ def test_a_race_with_no_corpus_says_so_instead_of_going_quiet():
     assert RadioCorpus.load(get_data_root(), 2025, NO_SUCH_RACE) is None
 
 
-def test_the_feed_rides_in_the_bulk_and_a_race_switch_empties_it():
+@pytest.mark.usefixtures("corpus")
+def test_the_feed_rides_in_the_bulk_and_a_race_switch_empties_it(codes: list[str]):
     """Served through `get_bulk`, and gone when the race it belongs to is.
 
     It has no revision of its own on purpose: it is a function of exactly what
     signs the bulk - (year, location, reveal map) - and a second signature that
     does not determine its payload is what #934 cost a sprint.
     """
-    codes = _codes_or_skip()
-    _corpus_or_skip()
     client = _FakeClient(_tick(dict.fromkeys(codes, 24)))
     host = PitwallHost(client, window_count=1)
 
@@ -217,7 +199,8 @@ def test_the_feed_rides_in_the_bulk_and_a_race_switch_empties_it():
     )
 
 
-def test_a_tick_that_names_no_race_takes_the_feed_down_with_the_table():
+@pytest.mark.usefixtures("corpus")
+def test_a_tick_that_names_no_race_takes_the_feed_down_with_the_table(codes: list[str]):
     """The malformed-tick return has to clear the corpus, and it did not.
 
     `_session_for` returns early when the tick's year or location is not the
@@ -231,8 +214,6 @@ def test_a_tick_that_names_no_race_takes_the_feed_down_with_the_table():
     was not, and because this is the exact twin shape the sprint before paid
     for between these same two channels.
     """
-    codes = _codes_or_skip()
-    _corpus_or_skip()
     client = _FakeClient(_tick(dict.fromkeys(codes, 24)))
     host = PitwallHost(client, window_count=1)
 
@@ -310,11 +291,14 @@ def test_the_table_and_the_radio_come_from_the_same_race_under_a_concurrent_swap
 
     reader = threading.Thread(target=window, name="window")
     reader.start()
-    assert session.entered.wait(10), "the window never reached masked_view"
+    try:
+        assert session.entered.wait(10), "the window never reached masked_view"
+        host._session_for({"year": None, "location": None})
+    finally:
+        session.release.set()
+        reader.join(10)
 
-    host._session_for({"year": None, "location": None})
-    session.release.set()
-    reader.join(10)
+    assert not reader.is_alive(), "the request did not finish after releasing the session"
 
     view = served["view"]
     assert view["available"] is True, "the table did not build; the case is not exercised"
