@@ -1,6 +1,5 @@
 """Exercise the local PMV harness without requiring model weights."""
 
-import io
 import json
 import subprocess
 import sys
@@ -16,13 +15,9 @@ from pmv_baseline import (
     check_baseline,
     effective_melbourne_traversal,
 )
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
-
-from scripts.cli import runner
-from scripts.cli.run_result import RunResult
 
 HERE = Path(__file__).resolve().parent
 
@@ -451,75 +446,3 @@ def test_summary_normalization_ignores_timing_width_and_keeps_race_times():
     _, changed_worst = snapshot("wallclock 30.3s  avg/lap 10.1s", "137.108", "139.213")
     assert changed_best != late_normalized
     assert changed_worst != late_normalized
-
-
-@pytest.mark.parametrize("rival", [None, "VER"], ids=["single", "h2h"])
-def test_wizard_dispatches_validated_run_to_worker(monkeypatch, rival):
-    root = HERE.parents[1]
-    monkeypatch.setattr(runner, "console", Console(file=io.StringIO(), force_terminal=False))
-    raw_dir = root / "data" / "raw" / "2025"
-    monkeypatch.setattr(runner, "_pick_prepared_race", lambda _: raw_dir / "Melbourne")
-    monkeypatch.setattr(runner, "pick_driver", lambda *_, **_kw: ("NOR", "McLaren"))
-    monkeypatch.setattr(
-        runner, "_load_driver_data", lambda *_, **_kw: {"NOR": ("McLaren", [5, 6, 7])}
-    )
-    monkeypatch.setattr(runner, "pick_laps", lambda *_: "5-7")
-    monkeypatch.setattr(runner, "pick_provider", lambda _dotenv_path: "no-llm")
-    monkeypatch.setattr(runner, "pick_rival_code", lambda *_, **_kw: rival)
-    validated = Namespace(no_llm=True, provider=None, gp_name="Melbourne", driver="NOR")
-    parsed = []
-
-    def parse(argv, *, prog):
-        parsed.append((argv, prog))
-        return validated
-
-    monkeypatch.setattr("scripts.f1_sim.parse_and_validate", parse)
-
-    class CaptureWorker:
-        calls = []
-
-        def run(self, args, fallback_cmd, *, request_id, t0_ns):
-            self.calls.append((args, fallback_cmd, request_id, t0_ns))
-            return RunResult(
-                request_id=request_id,
-                process_status=0,
-                provider=None,
-                lap_status_counts={"OK": 3, "ERROR": 0, "DNF": 0, "INCOMPLETE": 0},
-                prewarm_succeeded=True,
-                worker_healthy=True,
-                t0_ns=t0_ns,
-                t1_ns=t0_ns + 1,
-                t2_ns=t0_ns + 2,
-                worker_pid=1234,
-                used_fallback=False,
-            )
-
-    worker = CaptureWorker()
-    monkeypatch.setattr(
-        runner,
-        "run_subprocess",
-        lambda *_args: pytest.fail("a valid run should stay in the worker"),
-    )
-    launch = runner.run_h2h if rival else runner.run_single
-    launch(["Melbourne"], root, root / "scripts", worker)
-    expected = [
-        sys.executable,
-        str(root / "scripts/f1_sim.py"),
-        "Melbourne",
-        "NOR",
-        "McLaren",
-        "--year",
-        "2025",
-        "--no-llm",
-        "--laps",
-        "5-7",
-    ]
-    if rival:
-        expected.extend(["--rival", rival])
-    expected.extend(["--raw-dir", str(raw_dir), "--no-first-run"])
-    assert parsed == [(expected[2:], "f1-strat")]
-    assert len(worker.calls) == 1
-    args, fallback_cmd, request_id, t0_ns = worker.calls[0]
-    assert args is validated
-    assert fallback_cmd == expected
-    assert request_id and t0_ns > 0

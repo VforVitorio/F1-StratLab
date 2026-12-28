@@ -1,10 +1,8 @@
 """Verify the direct conditional specialists with a fake chat provider."""
 
-from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
 
-import pandas as pd
 import pytest
 
 from src.strategy.inference import direct_conditional
@@ -26,31 +24,14 @@ def forbid_external_chat(monkeypatch):
 
 
 @pytest.fixture(scope="module")
-def replay_laps():
-    race = _DATA / "raw/2025/Lusail"
-    featured_file = _DATA / "processed/laps_featured_2025.parquet"
-    if not all(
-        path.exists()
-        for path in (
-            race / "laps.parquet",
-            featured_file,
-            _DATA / "models/pit_prediction/lgbm_undercut_v1.pkl",
-        )
-    ):
+def conditional_replay(request):
+    if not (_DATA / "models/pit_prediction/lgbm_undercut_v1.pkl").exists():
         pytest.skip("requires local Lusail replay data and N15/N16 weights")
-
-    from src.f1_strat_manager.laps_augment import augment_featured_laps
-    from src.simulation.replay_engine import RaceReplayEngine
-    from src.strategy.inference.scoping import _scope_laps_to_gp
-
-    replay = RaceReplayEngine(race, driver_code="NOR", team="McLaren", interval_seconds=0)
-    states = list(islice(replay.replay(), 18))
-    featured = augment_featured_laps(pd.read_parquet(featured_file), 2025)
-    return states, _scope_laps_to_gp(featured, states[-1])
+    return request.getfixturevalue("replay_laps")
 
 
-def test_fast_runs_pit_tools_and_keeps_early_and_late_rails(replay_laps):
-    states, laps = replay_laps
+def test_fast_runs_pit_tools_and_keeps_early_and_late_rails(conditional_replay):
+    states, laps = conditional_replay
     pit = direct_conditional.run_pit({**states[11], "laps_to_cliff": 0.5}, laps, profile="fast")
     assert pit.action in {"PIT_NOW", "UNDERCUT"}
     assert pit.recommended_lap == states[11]["lap_number"]
@@ -146,7 +127,7 @@ def test_rag_degrades_only_for_a_locked_store(monkeypatch):
         direct_conditional.run_rag("What applies?", 2025, profile="fast")
 
 
-def test_rich_prepares_clients_and_calls_once_per_specialist(replay_laps, monkeypatch):
+def test_rich_prepares_clients_and_calls_once_per_specialist(conditional_replay, monkeypatch):
     import langchain_openai
     from langchain_core.runnables import RunnableLambda
 
@@ -185,7 +166,7 @@ def test_rich_prepares_clients_and_calls_once_per_specialist(replay_laps, monkey
     assert requests == []
     monkeypatch.setattr(rag_agent, "get_retriever", lambda: SimpleNamespace(query=query))
 
-    states, laps = replay_laps
+    states, laps = conditional_replay
     state = states[11]
     sc = SimpleNamespace(sc_currently_active=True, sc_prob_3lap=0.0, vsc_active=False)
     race = SimpleNamespace(compound=state["driver"]["compound"])

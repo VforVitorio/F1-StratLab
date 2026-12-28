@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from src.f1_strat_manager.chatgpt_auth import ChatGPTAuthError
+from src.f1_strat_manager.chatgpt_credentials import CredentialStore
 from src.f1_strat_manager.chatgpt_responses import ChatGPTResponsesError
 from src.f1_strat_manager.plan_selection import PlanSelection, plan_scope, require_plan_selection
 from src.simulation import replay_engine
@@ -41,8 +42,6 @@ class TwoLapReplay:
     ids=["wrapped-quota", "wrapped-auth", "http-auth", "transient-429", "legacy"],
 )
 def failing_inference(request, monkeypatch, plan_agent_artifacts):
-    from src.strategy.inference import engine
-
     provider, failure, expected_calls = request.param
     selected = PlanSelection("c" * 64, "synthetic-model")
     attempted = []
@@ -52,6 +51,13 @@ def failing_inference(request, monkeypatch, plan_agent_artifacts):
     monkeypatch.setenv("F1_COMPOSE", "0")
     monkeypatch.setenv("F1_HOST", "127.0.0.1")
     monkeypatch.delenv("F1_STRAT_COMPUTE_WARMUP", raising=False)
+    monkeypatch.delenv("F1_CHATGPT_CONNECTION_ID", raising=False)
+    monkeypatch.delenv("F1_CHATGPT_MODEL", raising=False)
+
+    def forbid_saved_selection(*_args, **_kwargs):
+        pytest.fail("the simulator must use the scoped synthetic plan")
+
+    monkeypatch.setattr(CredentialStore, "__init__", forbid_saved_selection)
 
     def call(_state, _laps, lap_state, **_kwargs):
         attempted.append(lap_state["lap_number"])
@@ -73,7 +79,6 @@ def failing_inference(request, monkeypatch, plan_agent_artifacts):
             "Synthetic HTTP failure", status_code=429, error_code="rate_limit_exceeded"
         )
 
-    monkeypatch.setattr(engine, "run_lap", call)
     return SimpleNamespace(
         provider=provider,
         selected=selected,
@@ -87,7 +92,10 @@ def test_simulator_stops_after_terminal_plan_failure(monkeypatch, tmp_path, fail
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "src" / "telemetry"))
     from backend.services.simulation import simulator
 
+    from src.strategy.inference import engine
+
     run = failing_inference
+    monkeypatch.setattr(engine, "run_lap", run.call)
     monkeypatch.setattr(simulator, "RaceReplayEngine", TwoLapReplay)
     monkeypatch.setattr(simulator, "_resolve_race_dir", lambda *_: tmp_path)
     monkeypatch.setattr(simulator, "validate_radio_paths", lambda *_: None)

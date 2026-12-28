@@ -1,27 +1,4 @@
-"""Importing the agents must not build the LLM stack or the NLP models (#1118).
-
-Six modules each opened with a `try: from langchain_openai import ChatOpenAI`
-whose only job was to set an availability flag, and `RadioAgentCFG.__post_init__`
-loaded three transformer checkpoints the moment the module was read. None of that
-is needed to import anything: every consumer sits behind a factory that already
-builds its client, or its models, on first call.
-
-The bill was real and it was paid by everything. `import langchain_openai` drags
-transformers and the langgraph stack in behind it, 7.2 s measured, and
-`src/rag/retriever.py` pulled `sentence_transformers` for another 7.3 s. Because
-`strategy_orchestrator` imports all six agents, `f1-sim --help` spent 12.6 s
-printing a usage string, and a five-lap `--no-llm` run spent 15.6 s of which
-13 s was startup. After the deferral those are 3.6 s and 5.5 s.
-
-What this file protects is the property, not the timing: a wall-clock assertion
-would be flaky on a cold disk and useless on a fast one. It asks a fresh
-interpreter what it loaded.
-
-`torch` is deliberately absent from the forbidden list. `tire_agent` defines its
-TCN as an `nn.Module` subclass at module scope, so the class statement itself
-needs torch and no amount of deferral removes it. Claiming otherwise here would
-make this file fail for a reason it is not about.
-"""
+"""Keep provider and NLP imports lazy while preserving the availability and first-use paths."""
 
 from __future__ import annotations
 
@@ -72,12 +49,7 @@ print("@@" + json.dumps({{
 
 @pytest.fixture(scope="module")
 def fresh_import() -> dict:
-    """Import the orchestrator in a clean interpreter and report what loaded.
-
-    A subprocess rather than an importlib dance in-process, because pytest has
-    already imported half the tree by the time this runs and `sys.modules` in
-    here answers a different question than the one being asked.
-    """
+    """Probe the real import graph in a fresh interpreter."""
     configured_root = os.getenv("F1_STRAT_DATA_ROOT")
     data_root = Path(configured_root).expanduser() if configured_root else ROOT / "data"
     routing_config = data_root / "models" / "tire_degradation" / "routing_config.json"
@@ -141,33 +113,32 @@ def test_the_dead_frame_globals_are_gone(fresh_import: dict) -> None:
 @pytest.mark.data
 @pytest.mark.parametrize("module", sorted(AVAILABILITY_FLAGS))
 def test_the_llm_path_still_reports_itself_available(fresh_import: dict, module: str) -> None:
-    """The failure mode of replacing an import with a probe.
-
-    Every one of these flags gates a `raise ImportError("... is not installed")`.
-    A misspelled package name in `find_spec` turns the whole LLM layer off and
-    nothing else notices until a real run.
-    """
+    """Detect a misspelled availability probe that would disable construction."""
     assert fresh_import["flags"][module] is True
 
 
 def test_the_radio_pipeline_builds_when_it_is_asked_for() -> None:
-    """Lazy has to still be reachable. Asserted structurally rather than by
-    loading 17 s of weights: the property is that a read of `pipeline` runs the
-    loaders, and the loaders themselves are covered by the NLP golden tests.
-    """
     from src.agents.radio_agent import RadioAgentCFG
 
     calls: list[str] = []
     cfg = RadioAgentCFG.__new__(RadioAgentCFG)
     cfg.device = "cpu"
+
+    def fake_loader(name, result):
+        def load(*_):
+            calls.append(name)
+            return result
+
+        return load
+
+    cfg._load_sentiment_model = fake_loader("sentiment", ("tok", "model"))
+    cfg._load_intent_model = fake_loader("intent", ("model", ()))
+    cfg._load_ner_model = fake_loader("ner", ("tok", "model", {}, {}))
     cfg.__post_init__()
-    assert cfg._pipeline is None
+    assert calls == []
 
-    cfg._load_sentiment_model = lambda *_: (calls.append("sentiment"), ("tok", "model"))[1]
-    cfg._load_intent_model = lambda *_: (calls.append("intent"), ("model", ()))[1]
-    cfg._load_ner_model = lambda *_: (calls.append("ner"), ("tok", "model", {}, {}))[1]
-
-    assert sorted(cfg.pipeline) == [
+    pipeline = cfg.pipeline
+    assert sorted(pipeline) == [
         "intent_model",
         "ner_id2label",
         "ner_label2id",
@@ -178,5 +149,5 @@ def test_the_radio_pipeline_builds_when_it_is_asked_for() -> None:
     ]
     assert sorted(calls) == ["intent", "ner", "sentiment"]
 
-    cfg.pipeline
+    assert cfg.pipeline is pipeline
     assert sorted(calls) == ["intent", "ner", "sentiment"], "the second read reloaded"

@@ -1,130 +1,57 @@
-"""Regression tests for the #465 scope-before-build + dead-position-default fixes.
+"""Scope a bare RaceState to one race and keep absent positions unknown."""
 
-F7 (``src/strategy/inference/engine.py``): ``run_lap``'s ``_build_default_lap_state``
-fallback (``lap_state=None``) used to run against the still season-wide frame,
-because ``_scope_laps_to_gp`` had no ``gp_name`` to scope by until AFTER the default
-was built. A ``race_state``-driven fallback in ``_scope_laps_to_gp`` now derives the
-GP from the (driver, lap) row match BEFORE the default lap_state is built, so
-``session_meta['gp_name']`` and the frame handed to every agent both refer to the
-SAME race instead of two unrelated ones.
-
-F6 (``src/strategy/inference/no_llm.py``, ``src/arcade/strategy.py``): three call
-sites used to default a missing ``position`` to a fixed number (20 / 99 / 10) that
-the SAME code then searched for (``position - 1``) — a sentinel that can collide
-with a real rival's position (the #428 bug shape). All three now propagate the
-unknown position instead of inventing one.
-
-No LLM client is constructed by any test here. The scoping test asserts against the
-real featured parquet (``data/processed/laps_featured_2025.parquet``); the position
-tests use hand-built dicts, per the epic's no-LLM-assertion doctrine.
-"""
-
-from __future__ import annotations
-
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import pytest
 
-from tests.conftest import skip_no_tire_models as _skip_no_models
 
-ROOT = Path(__file__).parent.parent.parent
-
-_PARQUET = ROOT / "data" / "processed" / "laps_featured_2025.parquet"
-_skip_no_parquet = pytest.mark.skipif(
-    not _PARQUET.exists(),
-    reason="laps_featured_2025.parquet not present (data/ not downloaded)",
-)
-
-
-def _pick_target_and_decoy_gp(df: pd.DataFrame) -> tuple[pd.Series, str, str]:
-    """Find a (driver, lap) row whose GP is genuinely NOT the frame's first GP.
-
-    Returns ``(candidate_row, target_gp, decoy_gp)``. ``decoy_gp`` is whatever GP
-    sorts first in ``df`` — what the pre-#465 code picked via ``laps_df.iloc[0]``,
-    regardless of which driver/lap was actually requested. ``target_gp`` is a
-    DIFFERENT GP holding a clean (no missing Position/Compound/TyreLife) row for
-    some driver+lap — the race the fix must resolve to instead. Skips the test
-    (rather than failing) when the parquet only has one GP, since the bug this
-    guards cannot be reproduced without a second one.
-    """
-    decoy_gp = str(df["GP_Name"].iloc[0])
-    required_cols = ["Position", "Compound", "TyreLife"]
-    for gp_name in df["GP_Name"].unique():
-        if gp_name == decoy_gp:
-            continue
-        clean = df[df["GP_Name"] == gp_name].dropna(subset=required_cols)
-        if not clean.empty:
-            return clean.iloc[0], str(gp_name), decoy_gp
-    pytest.skip("no second GP with a clean row found in the featured parquet")
-
-
-@_skip_no_models
-@_skip_no_parquet
-def test_scope_laps_to_gp_resolves_requested_gp_before_default_build():
-    """F7: scoping (via ``race_state``) must pick the driver's OWN GP, not whichever
-    GP happens to sort first in a multi-GP frame — and the default lap_state built
-    from the scoped frame must carry that same GP in ``session_meta``.
-
-    Builds a synthetic ``combined`` frame from two REAL GP slices (decoy rows
-    first, target rows second) so the "wrong GP picked first" scenario is
-    deterministic instead of hoping the raw parquet happens to exhibit it for
-    some guessed driver/lap.
-    """
+@pytest.mark.usefixtures("plan_agent_artifacts")
+def test_scope_laps_to_gp_resolves_requested_gp_before_default_build(monkeypatch):
     from src.agents.strategy_orchestrator import RaceState
-    from src.strategy.inference.engine import _build_default_lap_state, _scope_laps_to_gp
+    from src.strategy.inference import engine, no_llm
 
-    df = pd.read_parquet(_PARQUET)
-    candidate, target_gp, decoy_gp = _pick_target_and_decoy_gp(df)
-    driver = str(candidate["Driver"])
-    lap = int(candidate["LapNumber"])
-
-    # Decoy rows: real rows from a DIFFERENT GP, with any accidental (driver, lap)
-    # match stripped out so the only match for (driver, lap) in `combined` is the
-    # target row below — otherwise the test would not discriminate between the
-    # two GPs (both would look like valid "first matches").
-    decoy_rows = df[
-        (df["GP_Name"] == decoy_gp) & ~((df["Driver"] == driver) & (df["LapNumber"] == lap))
-    ]
-    target_rows = df[df["GP_Name"] == target_gp]
-    # Decoy rows come FIRST, mirroring a season-wide frame where an unrelated GP
-    # sorts ahead of the driver's actual race.
-    combined = pd.concat([decoy_rows, target_rows], ignore_index=True)
-    assert str(combined["GP_Name"].iloc[0]) == decoy_gp  # sanity: decoy really is first
-
-    race_state = RaceState(
-        driver=driver,
-        lap=lap,
-        total_laps=int(target_rows["LapNumber"].max()),
-        position=int(candidate["Position"]),
-        compound=str(candidate["Compound"]),
-        tyre_life=int(candidate["TyreLife"]),
+    laps = pd.DataFrame(
+        {
+            "GP_Name": ["Sakhir", "Lusail", "Lusail"],
+            "Year": [2024, 2025, 2025],
+            "Driver": ["PIA", "NOR", "NOR"],
+            "LapNumber": [10, 10, 11],
+            "Stint": [2, 1, 1],
+            "Team": ["McLaren"] * 3,
+        }
+    )
+    state = RaceState(
+        driver="NOR",
+        lap=10,
+        total_laps=57,
+        position=3,
+        compound="MEDIUM",
+        tyre_life=10,
         gap_ahead_s=1.0,
         pace_delta_s=0.0,
         air_temp=25.0,
         track_temp=35.0,
     )
 
-    scoped = _scope_laps_to_gp(combined, None, race_state)
-    assert scoped["GP_Name"].nunique() == 1
-    assert scoped["GP_Name"].iloc[0] == target_gp, (
-        f"scoping picked {scoped['GP_Name'].iloc[0]!r}, expected the driver's own "
-        f"GP {target_gp!r} (decoy was {decoy_gp!r})"
-    )
+    class ReachedTyreAdapter(Exception):
+        pass
 
-    lap_state = _build_default_lap_state(race_state, scoped)
-    assert lap_state["session_meta"]["gp_name"] == target_gp
+    def capture(context, observed):
+        assert context["session_meta"]["gp_name"] == "Lusail"
+        assert context["session_meta"]["year"] == 2025
+        assert observed[["GP_Name", "Driver", "LapNumber"]].values.tolist() == [
+            ["Lusail", "NOR", 10]
+        ]
+        raise ReachedTyreAdapter
 
-    # Confirm this is a real fix, not a tautology: building the default straight
-    # from the UNSCOPED frame (the pre-#465 order) reproduces the bug — gp_name
-    # comes from the decoy GP's first row, unrelated to the driver's actual race.
-    buggy_lap_state = _build_default_lap_state(race_state, combined)
-    assert buggy_lap_state["session_meta"]["gp_name"] == decoy_gp
-    assert buggy_lap_state["session_meta"]["gp_name"] != target_gp
+    monkeypatch.setattr(no_llm, "run_pace_agent_from_state", lambda _: None)
+    monkeypatch.setattr(no_llm, "_tire_no_llm", capture)
+    with pytest.raises(ReachedTyreAdapter):
+        engine.run_lap(state, laps, profile="no-llm")
 
 
-@_skip_no_models
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_situation_no_llm_skips_rival_lookup_when_position_is_none(monkeypatch):
     """F6: a missing ``position`` (RSM's ``None`` convention for an incomplete lap,
     #428) must not default to 20 — a rival sitting at position 19 would otherwise
@@ -160,7 +87,7 @@ def test_situation_no_llm_skips_rival_lookup_when_position_is_none(monkeypatch):
     )
 
 
-@_skip_no_models
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_build_race_state_fails_loudly_instead_of_defaulting_position():
     """Arcade must never fabricate a position for an incomplete lap."""
     from src.arcade.strategy_context import race_state_for_lap

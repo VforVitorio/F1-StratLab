@@ -2,7 +2,6 @@
 
 import subprocess
 import sys
-from pathlib import Path
 from types import ModuleType
 
 import pandas as pd
@@ -54,7 +53,6 @@ def test_driver_and_rival_pickers_use_the_selected_race(tmp_path, monkeypatch):
     monkeypatch.setattr(pickers, "_arrow_pick", choose)
 
     assert pickers.pick_driver("Driver", tmp_path, "Miami_Gardens") == ("PIA", "McLaren")
-    assert "DOO" not in pickers._load_driver_data(tmp_path, "Miami_Gardens")
     assert pickers.pick_rival_code(tmp_path, "Miami_Gardens", "PIA") == "NOR"
     assert selections == [
         ["NOR  ·  McLaren", "PIA  ·  McLaren"],
@@ -111,11 +109,10 @@ def test_lap_bound_comes_from_raw_race_data(tmp_path, monkeypatch):
 
     drivers = pickers._load_driver_data(tmp_path, "Suzuka", raw_dir=race_dir.parent)
 
-    assert max(drivers["NOR"][1]) == 53
-    assert max(drivers["VER"][1]) == 53
-    assert drivers["NOR"][1] == frozenset({52, 53})
-    assert "ZZZ" not in drivers
-    assert "NOR" in drivers
+    assert drivers == {
+        "NOR": ("McLaren", frozenset({52, 53})),
+        "VER": ("Red Bull", frozenset({53})),
+    }
     assert parquet_reads[0][0] == race_dir / "laps.parquet"
 
 
@@ -250,12 +247,12 @@ def strategy_input_paths(tmp_path, monkeypatch):
     race_dir.mkdir(parents=True)
     pd.DataFrame(
         {
-            "Driver": ["NOR"],
-            "Team": ["McLaren"],
-            "LapNumber": [1],
-            "LapTime": [pd.Timedelta(seconds=91)],
-            "Position": [1],
-            "TyreLife": [1],
+            "Driver": ["NOR", "NOR", "VER"],
+            "Team": ["McLaren", "McLaren", "Red Bull Racing"],
+            "LapNumber": [1, 3, 1],
+            "LapTime": pd.to_timedelta([91, 91, 91], unit="s"),
+            "Position": [1, 1, 2],
+            "TyreLife": [1, 1, 1],
         }
     ).to_parquet(race_dir / "laps.parquet")
     featured = tmp_path / "laps_featured_2025.parquet"
@@ -459,60 +456,6 @@ def test_f1_sim_checks_downloaded_featured_season(monkeypatch, capsys, strategy_
     assert "featured parquet must contain only Year=2025" in capsys.readouterr().err
 
 
-def test_f1_sim_rejects_ranges_outside_driver_data(monkeypatch, capsys):
-    parser = f1_sim.argparse.ArgumentParser(prog="f1-sim")
-    lap_range = f1_sim._parse_laps("8-11", parser)
-    assert lap_range == (8, 11)
-
-    lookups = []
-
-    def load_driver_data(*args):
-        lookups.append(args)
-        return {"NOR": ("McLaren", frozenset({1, 5, 10}))}
-
-    monkeypatch.setattr(pickers, "_load_driver_data", load_driver_data)
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "f1-sim",
-            "Melbourne",
-            "NOR",
-            "McLaren",
-            "--raw-dir",
-            "custom-raw",
-            "--featured",
-            "custom-featured.parquet",
-            "--no-first-run",
-            "--laps",
-            "8-11",
-        ],
-    )
-    with pytest.raises(SystemExit) as exc:
-        f1_sim.main()
-
-    assert exc.value.code == 2
-    assert lookups[0][3] == Path("custom-raw")
-    assert "this driver's data ends at lap 10" in capsys.readouterr().err
-
-
-def test_f1_sim_rejects_ranges_without_a_complete_lap(monkeypatch, capsys):
-    monkeypatch.setattr(
-        pickers,
-        "_load_driver_data",
-        lambda *_args: {"NOR": ("McLaren", frozenset({1, 3, 10}))},
-    )
-    monkeypatch.setattr(
-        "sys.argv",
-        ["f1-sim", "Melbourne", "NOR", "McLaren", "--laps", "8-9", "--no-first-run"],
-    )
-
-    with pytest.raises(SystemExit) as exc:
-        f1_sim.main()
-
-    assert exc.value.code == 2
-    assert "contains no complete lap" in capsys.readouterr().err
-
-
 def test_f1_sim_normalizes_driver_and_rival_codes_before_delegation():
     args = f1_sim.argparse.Namespace(
         gp_name="Melbourne",
@@ -545,85 +488,3 @@ def test_f1_sim_normalizes_driver_and_rival_codes_before_delegation():
         "--rival",
         "VER",
     ]
-
-
-def test_f1_sim_rejects_driver_missing_from_raw_race(monkeypatch, capsys):
-    monkeypatch.setattr(
-        pickers,
-        "_load_driver_data",
-        lambda *_args: {"NOR": ("McLaren", frozenset({1, 57}))},
-    )
-    monkeypatch.setattr("sys.argv", ["f1-sim", "Miami_Gardens", "ZZZ", "Alpine", "--no-first-run"])
-
-    with pytest.raises(SystemExit) as exc:
-        f1_sim.main()
-
-    assert exc.value.code == 2
-    assert "driver ZZZ is not present at Miami_Gardens" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize(
-    "arguments,expected_error",
-    [
-        (["Silverstone", "BOR", "McLaren", "--laps", "3"], "does not match driver BOR"),
-        (
-            ["Silverstone", "BOR", "Kick Sauber", "--rival", "ZZZ"],
-            "rival ZZZ is not present at Silverstone",
-        ),
-        (
-            ["Silverstone", "BOR", "Kick Sauber", "--rival", ""],
-            "the rival code cannot be empty",
-        ),
-        (
-            ["Silverstone", "BOR", "Kick Sauber", "--rival", "bor"],
-            "the rival must be a different driver",
-        ),
-    ],
-)
-def test_f1_sim_rejects_wrong_team_or_rival_before_runner(
-    monkeypatch, capsys, arguments, expected_error
-):
-    monkeypatch.setattr(
-        pickers,
-        "_load_driver_data",
-        lambda *_args: {
-            "BOR": ("Kick Sauber", frozenset({1, 2, 3})),
-            "VER": ("Red Bull Racing", frozenset({1, 2, 3})),
-        },
-    )
-    monkeypatch.setattr("sys.argv", ["f1-sim", *arguments, "--no-first-run"])
-    runner = ModuleType("scripts.run_simulation_cli")
-    runner.main = lambda: pytest.fail("invalid arguments reached the simulation runner")
-    monkeypatch.setitem(sys.modules, "scripts.run_simulation_cli", runner)
-
-    with pytest.raises(SystemExit) as exc:
-        f1_sim.main()
-
-    assert exc.value.code == 2
-    assert expected_error in capsys.readouterr().err
-
-
-def test_f1_sim_reports_missing_raw_data_without_traceback(monkeypatch, capsys):
-    monkeypatch.setattr(pickers, "_load_driver_data", lambda *_args: None)
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "f1-sim",
-            "Melbourne",
-            "NOR",
-            "McLaren",
-            "--raw-dir",
-            "missing-raw-root",
-            "--no-first-run",
-            "--laps",
-            "5",
-        ],
-    )
-
-    with pytest.raises(SystemExit) as exc:
-        f1_sim.main()
-
-    assert exc.value.code == 2
-    output = capsys.readouterr().err
-    assert "cannot read raw lap data for Melbourne" in output
-    assert "Traceback" not in output

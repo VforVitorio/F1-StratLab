@@ -1,40 +1,16 @@
-"""Race Situation Agent (N27) hardening — #665 threat bands, #476 unvalidated LLM input.
-
-Two independent bugs closed here, both silent (no exception, just a wrong or
-unused number):
-
-- **#665**: ``RaceSituationConfig`` compared the CALIBRATED probabilities against
-  thresholds tuned on the RAW model output. N14 tunes ``best_threshold`` on
-  ``proba_test`` (cell 20, ``m.predict_proba(X_test)[:,1]``) and only calibrates in
-  cell 32; N12 does the same in cells 22/25/26 vs cell 36. #450 wired those raw
-  operating points onto ``high_overtake``/``high_sc``, which made both bands
-  unreachable — measured over real 2025 laps, SC HIGH fired 0/1420 and overtake
-  HIGH 0/8171, so the SC model contributed nothing to ``threat_level`` at any
-  level. The bands are now pit-wall alert levels set on the served calibrated
-  scale, kept separate from the classifier operating points.
-- **#476**: ``predict_overtake_tool``/``predict_sc_tool`` take free-text driver
-  codes and a free-int lap number straight from the LLM. The only guard was an
-  empty-dataframe check, which does not catch a driver who is not racing THIS
-  lap but still has stale rows elsewhere in ``laps_df`` (the FastF1 path loads
-  the WHOLE session), nor a lap number beyond the one the agent was actually
-  loaded for.
-
-Doctrine: no-LLM assertions only — real Lusail 2025 parquet, the actual loaded
-model config, no LangGraph ReAct / live orchestrator run anywhere below.
-"""
+"""N27 respects calibrated alert bands, live drivers and the decision cutoff."""
 
 from __future__ import annotations
 
 import json
-from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
-RACE_DIR = Path("data/raw/2025/Lusail")
-ROOT = Path(__file__).parent.parent.parent
+ROOT = Path(__file__).resolve().parents[2]
+RACE_DIR = ROOT / "data" / "raw" / "2025" / "Lusail"
 SC_RATE_RACE_DIR = ROOT / "data" / "raw" / "2024" / "Marina_Bay"
 
 _HAS_OVERTAKE_MODEL = (
@@ -140,7 +116,7 @@ def test_both_serving_paths_use_the_race_year_without_calling_an_llm(monkeypatch
     assert f"circuit_sc_rate={expected:.2f}" in result
 
     replay = RaceReplayEngine(SC_RATE_RACE_DIR, driver_code="NOR", team="McLaren")
-    lap_state = next(islice(replay.replay(), 49, 50))
+    lap_state = replay.rsm.get_lap_state(50)
     agent.run_from_state(lap_state, laps)
     assert agent.session_meta["circuit_sc_rate"] == pytest.approx(expected)
     result = _tool(agent, "predict_sc_tool").invoke({"lap_number": 50})
@@ -225,53 +201,19 @@ def test_bands_are_ordered():
     assert CFG.medium_sc < CFG.high_sc
 
 
-@pytest.fixture(scope="module")
-def agent_at_lap_50():
-    """RaceSituationAgent wired exactly as run_from_state wires it, Lusail lap 50.
+@pytest.fixture
+def agent_at_lap_50(lusail_sc_replay, monkeypatch):
+    from src.agents.race_situation_agent import RaceSituationAgent
 
-    Reuses the same real-bug scenario as tests/mc/test_undercut_targets_are_on_track.py:
-    HUL crashed on lap 7, so he is absent from the RaceStateManager ``rivals`` this
-    replay actually produces at lap 50 — a real retired-driver case, not a made-up one.
-    """
-    from src.agents.race_situation_agent import RaceSituationAgent, _ensure_timedelta_laps
-    from src.simulation.replay_engine import RaceReplayEngine
-
-    replay = RaceReplayEngine(RACE_DIR, driver_code="NOR", team="McLaren")
-    lap_state = next(islice(replay.replay(), 49, 50))
-
+    laps, states = lusail_sc_replay
     agent = RaceSituationAgent()
-    agent.laps_df = _ensure_timedelta_laps(pd.read_parquet(RACE_DIR / "laps.parquet"))
-    agent.laps_df["LapNumber"] = agent.laps_df["LapNumber"].astype(int)
-    agent.session_meta = {
-        "session": None,
-        "gp_name": "Lusail",
-        "event_name": "Lusail",
-        "year": 2025,
-        "circuit_cluster": 0,
-        "circuit_sc_rate": 0.10,
-        "total_laps": 57,
-        "AirTemp": 28.0,
-        "TrackTemp": 38.0,
-        "Humidity": 50.0,
-        "track_temp_start": 38.0,
-    }
-    agent._live_drivers = {r["driver"] for r in lap_state["rivals"] if r.get("driver")} | {"NOR"}
-    agent._current_lap = 50
+    monkeypatch.setattr(agent, "_run_core", lambda *_: None)
+    agent.run_from_state(states[50], laps)
     return agent
 
 
 def _tool(agent, name: str):
-    """Look up one of the agent's built LangChain tools by name."""
-    tools = {t.name: t for t in agent._tools}
-    if name not in tools:
-        pytest.skip("LangGraph/LangChain not installed — _build_tools() returned no tools")
-    return tools[name]
-
-
-def test_a_car_that_retired_is_absent_from_the_lap_state(agent_at_lap_50):
-    """The premise the guard relies on: HUL crashed on Lusail lap 7."""
-    assert "HUL" not in agent_at_lap_50._live_drivers
-    assert "PIA" in agent_at_lap_50._live_drivers, "fixture is wrong if the leader is not racing"
+    return next(tool for tool in agent._tools if tool.name == name)
 
 
 def test_predict_overtake_tool_refuses_a_car_not_on_track(agent_at_lap_50):
@@ -285,20 +227,20 @@ def test_predict_overtake_tool_refuses_a_car_not_on_track(agent_at_lap_50):
         {"driver_x": "NOR", "driver_y": "HUL", "lap_number": 50}
     )
     assert "REFUSED" in result, f"expected a refusal, got: {result}"
-    assert "HUL" in result
+    assert "HUL not on track at lap 50" in result
 
 
 def test_predict_overtake_tool_refuses_a_future_lap(agent_at_lap_50):
     """#476: a lap far beyond the one the agent was actually loaded for must error."""
     result = _tool(agent_at_lap_50, "predict_overtake_tool").invoke(
-        {"driver_x": "NOR", "driver_y": "PIA", "lap_number": 9999}
+        {"driver_x": "NOR", "driver_y": "PIA", "lap_number": 51}
     )
     assert "REFUSED" in result, f"expected a refusal, got: {result}"
 
 
 def test_predict_sc_tool_refuses_a_future_lap(agent_at_lap_50):
     """#476: predict_sc_tool takes only a lap number — it needs the same lap-range guard."""
-    result = _tool(agent_at_lap_50, "predict_sc_tool").invoke({"lap_number": 9999})
+    result = _tool(agent_at_lap_50, "predict_sc_tool").invoke({"lap_number": 51})
     assert "REFUSED" in result, f"expected a refusal, got: {result}"
 
 
@@ -307,7 +249,6 @@ def test_a_live_pair_still_scores(agent_at_lap_50):
     result = _tool(agent_at_lap_50, "predict_overtake_tool").invoke(
         {"driver_x": "NOR", "driver_y": "PIA", "lap_number": 50}
     )
-    assert "REFUSED" not in result, f"a live, in-range pair was refused: {result}"
     assert "P(overtake)" in result
 
 

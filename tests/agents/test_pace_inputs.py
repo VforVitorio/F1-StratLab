@@ -1,21 +1,4 @@
-"""N06 is served the columns it was trained on: CompoundID's scale and the previous trap.
-
-Two inputs of the pace agent were a different quantity from the trained column.
-
-`CompoundID` was read from the manifest's `categorical_encoding.Compound` block, which is
-0-based. The model's 39 `features_in` include `CompoundID` and not `Compound`, so what it
-ate is N01's 1-based column straight from the parquet. Every lap arrived one class low, and
-because N01 encodes an unreported compound as 0, a SOFT lap was served as the code that
-means "no compound reading".
-
-`Prev_SpeedST` was served `speed_st` — THIS lap's trap — where N04 builds every `Prev_*`
-column as one grouped shift within the stint. That is the defect #435 fixed for
-`Prev_LapTime` and left in place for its sibling, in the same call.
-
-Measured before the fix, per race: 100% of laps had the wrong CompoundID; the trap differed
-on 27 of 27 Lusail laps (mean 6.67 km/h, max 20.0). The prediction itself moved on 16% of
-Lusail laps and 7% of Miami's, max 2.89 s and 3.24 s.
-"""
+"""Preserve the trained compound IDs and previous speed trap on replay."""
 
 from __future__ import annotations
 
@@ -42,11 +25,7 @@ _HAS_MODEL = (ROOT / "data" / "models" / "lap_time" / "xgb_laptime_delta_final.j
 @pytest.mark.data
 @pytest.mark.skipif(not _FEATURED.exists(), reason="featured parquet absent")
 def test_the_declared_compound_codes_are_the_ones_the_parquet_stores():
-    """The constant is a claim about the trained column; this re-derives it.
-
-    Deliberately checked against the parquet rather than against N01's source: the parquet
-    is what N06 read, so if the two ever disagree it is the parquet that decides.
-    """
+    """The constant is a claim about the trained column; this re-derives it."""
     from src.agents.pace_agent import _N01_COMPOUND_ID
 
     pairs = (
@@ -68,11 +47,7 @@ def test_the_declared_compound_codes_are_the_ones_the_parquet_stores():
 @pytest.mark.data
 @pytest.mark.skipif(not _FEATURED.exists(), reason="featured parquet absent")
 def test_the_unknown_code_is_a_class_the_model_saw():
-    """0 is not a spare slot. N01 does `.fillna(0)`, so unreported compounds trained as 0.
-
-    This is what makes the off-by-one worse than a shift: it collides the SOFT class with
-    the absent-reading class instead of merely relabelling it.
-    """
+    """0 is not a spare slot. N01 does `.fillna(0)`, so unreported compounds trained as 0."""
     from src.agents.pace_agent import _COMPOUND_ID_UNKNOWN, _N01_COMPOUND_ID
 
     codes = set(
@@ -100,12 +75,7 @@ def test_an_unrecognised_compound_is_served_as_unknown_not_as_soft():
 
 @pytest.fixture(scope="module")
 def served_vs_trained():
-    """Every lap of Lusail 2025 replayed, paired with the featured parquet's own row.
-
-    A whole race rather than a probe row: a hand-built row cannot show that a wrong input
-    only moves the prediction in the regions where the trees split on it, and it was a
-    single probe that nearly had an earlier fix in this file recorded as cosmetic.
-    """
+    """Every lap of Lusail 2025 replayed, paired with the featured parquet's own row."""
     from src.f1_strat_manager.laps_augment import augment_featured_laps
     from src.simulation.replay_engine import RaceReplayEngine
 
@@ -132,25 +102,25 @@ def test_the_served_compound_id_is_the_trained_one_on_every_lap(served_vs_traine
     from src.agents.pace_agent import PaceAgent
 
     agent = PaceAgent()
-    mismatches = [
-        f"lap {lap}: served {agent._encode_categorical(d.get('compound') or '', '', '')[0]}, "
-        f"trained {int(row['CompoundID'])}"
-        for lap, d, row in served_vs_trained
-        if pd.notna(row.get("CompoundID"))
-        and agent._encode_categorical(d.get("compound") or "", "", "")[0] != int(row["CompoundID"])
-    ]
+    mismatches = []
+    compared = 0
+    for lap, driver, row in served_vs_trained:
+        if pd.isna(row["CompoundID"]):
+            continue
+        served, _, _ = agent._encode_categorical(driver.get("compound") or "", "", "")
+        trained = int(row["CompoundID"])
+        compared += 1
+        if served != trained:
+            mismatches.append(f"lap {lap}: served {served}, trained {trained}")
+
+    assert compared, "no trained compound codes were compared"
     assert mismatches == [], f"{len(mismatches)} laps served the wrong class: {mismatches[:5]}"
 
 
 @pytest.mark.data
 @pytest.mark.skipif(not _FEATURED.exists() or not _RACE.exists(), reason="data absent")
 def test_the_producer_emits_the_previous_trap_not_this_lap_s(served_vs_trained):
-    """Value AND absence: the stint's first lap has no predecessor and must say so.
-
-    Asserting only the populated laps would pass on a producer that invented a number for
-    the openers, which is exactly what the `or 300.0` it replaces did — and 300 km/h sits
-    inside the trained range, so the invention was unfalsifiable from the value alone.
-    """
+    """Value AND absence: the stint's first lap has no predecessor and must say so."""
     wrong_value, invented = [], []
     for lap, d, row in served_vs_trained:
         served, trained = d.get("prev_speed_st"), row.get("Prev_SpeedST")
@@ -167,11 +137,7 @@ def test_the_producer_emits_the_previous_trap_not_this_lap_s(served_vs_trained):
 @pytest.mark.data
 @pytest.mark.skipif(not _FEATURED.exists() or not _RACE.exists(), reason="data absent")
 def test_the_previous_trap_is_not_simply_the_current_one(served_vs_trained):
-    """Guards against a producer that satisfies the test above by aliasing the columns.
-
-    If `prev_speed_st` were `speed_st` again, the assertions above would still hold on any
-    lap where the two happen to coincide, so this asserts the two genuinely differ.
-    """
+    """Guards against a producer that satisfies the test above by aliasing the columns."""
     differing = sum(
         1
         for _lap, d, _row in served_vs_trained

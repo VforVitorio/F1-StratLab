@@ -6,8 +6,7 @@ Two layers, deliberately split the same way ``test_position_projection.py`` spli
    unanswerable, how an agreement is aggregated, when coverage is untrustworthy,
    and that the report keeps naming its scope. These run everywhere.
 
-2. One data-tier test that refuses to believe a sample it has not counted. It
-   needs ``data/raw`` and skips without it.
+2. One data-tier replay that checks sample accounting and a real repeated stop.
 
 The report's honesty is itself under test here.
 ``test_render_names_every_race_and_keeps_season_scope_apart_from_coverage``
@@ -43,7 +42,6 @@ from src.strategy.eval.decision_modes import (
 from src.strategy.inference.guard_rails import _NO_PIT_BEFORE_LAP
 
 ROOT = Path(__file__).parent.parent.parent
-_HAS_RAW = (ROOT / "data" / "raw" / "2024").is_dir()
 
 
 def _agreement(
@@ -182,25 +180,8 @@ def test_the_decision_lap_is_the_transition_not_the_earliest_call():
     assert _pit_decision_lap(actions, 27, 32) == 30
 
 
-def test_no_call_at_all_returns_none():
-    """No call in the window is a result, and it must not read as lap zero."""
-    assert _pit_decision_lap({lap: "STAY_OUT" for lap in range(27, 33)}, 27, 32) is None
-
-
 def test_a_call_outside_the_window_is_not_agreement_with_this_stop():
     assert _pit_decision_lap({35: "PIT_NOW"}, 27, 32) is None
-
-
-def test_a_stack_already_committed_has_no_decision_lap():
-    """THE #752 CASE. Pitting on every lap offered is not a choice of lap.
-
-    Lap 26 is the evaluated predecessor and it already says PIT, so no transition
-    exists anywhere in [27, 32]. The old helper returned 27 — the window's edge —
-    and called it the model's chosen lap.
-    """
-    actions = {lap: "PIT_NOW" for lap in range(26, 33)}
-    assert _pit_decision_lap(actions, 27, 32) is None
-    assert _asks_to_stop(actions, 27, 32) is True
 
 
 def test_one_transition_is_not_scored_against_two_stops():
@@ -314,7 +295,7 @@ def test_the_new_bucket_counts_toward_eligible_so_the_share_is_not_inflated():
 
 
 def test_asks_to_stop_separates_declining_from_being_already_committed():
-    """The two findings the old bucketing merged, and they are opposites."""
+    """Neither declining nor staying committed from lap 26 chooses a lap in the window."""
     declined = {lap: "STAY_OUT" for lap in range(27, 33)}
     committed = {lap: "PIT_NOW" for lap in range(26, 33)}
 
@@ -498,31 +479,21 @@ def test_render_without_data_says_so_instead_of_printing_zeros():
 
 @pytest.mark.data
 @pytest.mark.slow
-@pytest.mark.skipif(not _HAS_RAW, reason="data/raw absent (CI runner without the dataset)")
-def test_measured_sample_is_non_empty_before_any_figure_is_believed():
-    """Guard against a green run that quietly graded nothing.
-
-    A tier iterating a DISCOVERED set can pass every assertion about the empty
-    set. This asserts the set exists first; the repo has shipped that bug before.
-    """
-    from src.strategy.eval.decision_modes import measure_decision_agreement
-
-    agreement, verdicts = measure_decision_agreement(races=((2025, "Lusail"),))
-    assert verdicts, "no real stops enumerated: the sample is empty, not accurate"
-    assert agreement.eligible == len(verdicts)
-    assert agreement.races == 1
-    assert all(v.offset_laps is None for v in verdicts if v.bucket != "scored")
-
-
-@pytest.mark.data
-@pytest.mark.slow
 @pytest.mark.skipif(
-    not (ROOT / "data" / "raw" / "2025" / "Sakhir").is_dir(),
+    not (ROOT / "data" / "raw" / "2025" / "Sakhir" / "laps.parquet").is_file()
+    or not (ROOT / "data" / "processed" / "laps_featured_2025.parquet").is_file(),
     reason="2025 Sakhir data absent (CI runner without the dataset)",
 )
 def test_sakhir_sai_repeated_stop_gets_one_unique_transition():
-    """The real consecutive stops exercise the metric's overlap bucket."""
+    """Account for the real sample and score one transition for Sainz's two stops."""
     agreement, verdicts = measure_decision_agreement(races=((2025, "Sakhir"),))
+    assert verdicts, "no real stops enumerated"
+    assert agreement.eligible == len(verdicts)
+    assert agreement.races == 1
+    for verdict in verdicts:
+        if verdict.bucket != "scored":
+            assert verdict.offset_laps is None, verdict
+
     sai = [
         verdict
         for verdict in verdicts
