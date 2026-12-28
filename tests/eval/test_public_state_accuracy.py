@@ -30,8 +30,8 @@ def test_state_accuracy_compares_pair_order_and_gap_without_future_rows() -> Non
     )
     intervals = pd.DataFrame(
         {
-            "session_key": [1, 1, 1, 1, 1],
-            "driver_number": [44, 1, 2, 3, 4],
+            "session_key": [1, 1, 1, 1, 1, 1],
+            "driver_number": [44, 1, 2, 3, 4, 44],
             "date": pd.to_datetime(
                 [
                     "2025-01-01T00:02:59Z",
@@ -39,11 +39,12 @@ def test_state_accuracy_compares_pair_order_and_gap_without_future_rows() -> Non
                     "2025-01-01T00:02:58Z",
                     "2025-01-01T00:02:57Z",
                     "2025-01-01T00:02:56Z",
+                    "2025-01-01T00:03:01Z",
                 ],
                 utc=True,
             ),
-            "gap_to_leader_seconds": [5.0, 0.0, 8.0, 12.0, 16.0],
-            "is_lapped": [False, False, False, False, False],
+            "gap_to_leader_seconds": [5.0, 0.0, 8.0, 12.0, 16.0, 18.0],
+            "is_lapped": [False, False, False, False, False, False],
         }
     )
 

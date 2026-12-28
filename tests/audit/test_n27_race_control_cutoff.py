@@ -128,6 +128,7 @@ class ScoringPaths:
             race_control_messages=frame,
             t0_date=origin,
         )
+        self.features = None
         output = self.agent.run(
             {
                 **META,
@@ -137,9 +138,16 @@ class ScoringPaths:
                 "rcm_events": list(events),
             }
         )
+        assert self.features is not None, "native SC scoring did not build a feature row"
         return self.features, output
 
     def replay(self, messages=(), *, lap=LAP):
+        context = self.replay_context(messages)
+        for step in range(1, lap):
+            context.collect(step)
+        return self.score_context(context, lap)
+
+    def replay_context(self, messages):
         from src.arcade.strategy_context import ReplayContext
         from src.nlp.radio_runner import RadioPipelineRunner
 
@@ -160,9 +168,10 @@ class ScoringPaths:
                 disable_transcription=True,
                 playback_driver="NOR",
             )
-        context = ReplayContext(runner)
-        for step in range(1, lap + 1):
-            _, events = context.collect(step)
+        return ReplayContext(runner)
+
+    def score_context(self, context, lap):
+        _, events = context.collect(lap)
         return self._state(events, lap, history=getattr(events, "history", ()))
 
     def plain(self, messages, *, lap):
@@ -186,7 +195,9 @@ class ScoringPaths:
         state["rcm_events"] = [_to_rcm_event(event) for event in events]
         if history:
             state["rcm_history"] = history
+        self.features = None
         output = self.agent.run_direct_from_state(state, self.laps)
+        assert self.features is not None, "replay SC scoring did not build a feature row"
         return self.features, output
 
 
@@ -308,11 +319,14 @@ def test_replay_seek_and_restart_restore_rcm_evidence(laps, monkeypatch):
     messages = [_yellow(LAP, CUTOFF - 1)]
     reused = ScoringPaths(laps, monkeypatch)
     prefix = reused.replay(lap=LAP - 1)
-    after_incident = reused.replay(messages)
+    context = reused.replay_context(messages)
+    for step in range(1, LAP):
+        context.collect(step)
+    after_incident = reused.score_context(context, LAP)
     fresh = ScoringPaths(laps, monkeypatch)
-    _assert_same_score(reused.replay(messages, lap=LAP - 1), prefix)
+    _assert_same_score(reused.score_context(context, LAP - 1), prefix)
     _assert_same_score(fresh.replay(messages, lap=LAP - 1), prefix)
-    _assert_same_score(reused.replay(messages), after_incident)
+    _assert_same_score(reused.score_context(context, LAP), after_incident)
     assert after_incident[0]["yellow_sectors_this_lap"].item() == 1
 
 
@@ -380,7 +394,10 @@ def test_plain_rcm_window_tracks_neutralisation_through_end_and_seek(
     prefix = [deployment, yellow, current_sector]
     full = [*prefix, release, future_sector]
 
-    assert scoring.plain([deployment], lap=lap)[1].sc_currently_active
+    _, quiet = scoring.plain([deployment], lap=lap)
+    assert quiet.sc_currently_active
+    assert quiet.vsc_active is (vehicle == "VIRTUAL SAFETY CAR")
+    assert quiet.sc_prob_3lap == 1.0
     first = scoring.plain(prefix, lap=lap)
     features, output = first
     assert output.sc_currently_active

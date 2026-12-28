@@ -4,21 +4,22 @@ import json
 import socket
 from types import SimpleNamespace
 
-import langchain_openai
 import pandas as pd
 import pytest
 
 from src.f1_strat_manager.plan_selection import PlanSelection, plan_scope
-from src.f1_strat_manager.plan_transport import PlanResult
 from src.rag.retriever import RegulationChunk
 from src.strategy.inference import direct_conditional, direct_models
 
 
 @pytest.mark.parametrize("profile", ["rich", "fast"])
 def test_direct_specialists_use_only_the_selected_plan(monkeypatch, profile, plan_agent_artifacts):
+    import langchain_openai
+
     from src.agents.pit_strategy_agent import PitStrategyOutput
     from src.agents.race_situation_agent import RaceSituationOutput
     from src.agents.tire_agent import TireOutput
+    from src.f1_strat_manager.plan_transport import PlanResult
 
     def forbidden(*args, **kwargs):
         pytest.fail("Unexpected network or legacy provider access")

@@ -1,6 +1,6 @@
 """Check the final causal frame shared by the tyre, situation and pit state adapters."""
 
-import json
+from copy import deepcopy
 from types import SimpleNamespace
 
 import pandas as pd
@@ -97,7 +97,7 @@ def test_state_adapters_receive_the_final_causal_frame(
 ):
     laps, lap_state = decision_inputs
     original = laps.copy(deep=True)
-    original_attrs = json.dumps(laps.attrs, sort_keys=True)
+    original_attrs = deepcopy(laps.attrs)
     agent = make_agent(monkeypatch)
     run = getattr(agent, method)
     run(lap_state, laps)
@@ -116,8 +116,10 @@ def test_state_adapters_receive_the_final_causal_frame(
     assert observed.attrs == {"decision_cutoff": ["Miami", 2025, "LEC", 5]}
     excluded = set(laps_augment._RETROSPECTIVE_COLUMNS) - {"FuelLoad"}
     assert excluded.isdisjoint(observed.columns)
-    if "FuelLoad" in observed:
+    if make_agent is _tire_adapter:
         assert observed["FuelLoad"].iloc[-1] == round(1 - 5 / 57, 4)
+    else:
+        assert "FuelLoad" not in observed
 
     run(lap_state, observed)
     pd.testing.assert_frame_equal(agent.laps_df, observed)
@@ -126,7 +128,7 @@ def test_state_adapters_receive_the_final_causal_frame(
     run(lap_state, laps)
     pd.testing.assert_frame_equal(agent.laps_df, observed)
     pd.testing.assert_frame_equal(laps, original)
-    assert json.dumps(laps.attrs, sort_keys=True) == original_attrs
+    assert laps.attrs == original_attrs
     assert {"decision_weather", "stint_correction_windows"} <= set(laps.attrs)
 
 

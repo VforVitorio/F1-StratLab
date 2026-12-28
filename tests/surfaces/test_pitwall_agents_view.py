@@ -1,10 +1,4 @@
-"""What PITWALL's AGENTS window is built out of.
-
-The window is a 1:1 port of the Qt strategy window, and the way that is
-kept true is not inspection: **the host calls the same formatters the Qt
-window calls**, so the two cannot describe the same lap differently. This
-file guards the properties that make that possible.
-"""
+"""AGENTS wire-to-view contract, console readouts and reasoning text."""
 
 from __future__ import annotations
 
@@ -16,11 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.surfaces.fake_stream_client import FakeStreamClient as _FakeClient
+from tests.surfaces.pitwall_agents_fixtures import (
+    HOSTILE_TEXT,
+    _host,
+    _latest,
+    _payload,
+    plain_text,
+)
 
-# The AGENTS window's content layer, which moved OUT of the Qt package
-# rather than dying with it: PITWALL renders by calling these, which
-# is what made the port 1:1 by construction instead of by inspection.
 REUSED_BY_PITWALL = (
     "src.pitwall.agent_formatters",
     "src.pitwall.reasoning_lines",
@@ -97,19 +94,7 @@ def _qt_token(name: str) -> str:
 
 
 def test_every_pill_and_badge_is_legible_against_its_own_fill():
-    """The sprint-8 gate's contrast finding, asserted as a RATIO (#965).
-
-    A test that pinned the hexes would have passed happily on the defect:
-    white on the alert chip's grey is 2.54:1, white on the STAY OUT badge
-    is 2.54:1, and both hexes were exactly the ones the palette intended.
-    **The alarm and the decision were the two least legible things on the
-    screen**, and the only assertion that can see that is the one about
-    the pair.
-
-    Every intent and every compound, not a sample: the defect class this
-    repo pays for most is the twin that never got the fix, and a chip
-    enumeration with one member checked is that shape waiting to happen.
-    """
+    """Check actual foreground/background contrast for each label and its fallback (#965)."""
     from src.arcade.palette import (
         _COMPOUND_COLOUR_BY_LABEL,
         _FLAG_BG_BY_INTENT,
@@ -151,217 +136,8 @@ def test_every_pill_and_badge_is_legible_against_its_own_fill():
     assert contrast_ratio(rgb(idle["action_colour"]), panel) >= 4.5, "the idle action too"
 
 
-def test_the_plan_timeline_spans_the_race_and_not_the_chart_window():
-    """The lane draws lap 1 to the flag, so it cannot read the 40-lap stores.
-
-    `LapHistory` keeps a rolling `KEEP_LAPS = 40` window because the charts
-    draw one. Melbourne is 57 laps, so from lap 41 a timeline built on those
-    stores would lose its opening stint from the left, one lap at a time - and
-    it would lose it into the SAME rendering this module uses for "opened
-    mid-race", so one costume would cover two truths with the boundary between
-    them moving during the race.
-
-    Driven past the trim on purpose: 45 laps ingested, `KEEP_LAPS` laps of tyre
-    rows surviving, and the first stint still starting where it started.
-    """
-    from src.pitwall.agents_view.builder import AgentsViewBuilder
-    from src.pitwall.agents_view.history import KEEP_LAPS
-
-    builder = AgentsViewBuilder()
-    for lap in range(1, 46):
-        latest = _latest(lap)
-        latest["compound"] = "MEDIUM" if lap <= 20 else "HARD"
-        view = builder.build(_payload(seq=lap, lap=lap, latest=latest), "Connected")
-
-    timeline = view["plan_timeline"]
-    assert len(view["history"]["tire"]) == KEEP_LAPS, "the chart store really did trim"
-    assert timeline["first_known_lap"] == 1, "and the timeline still starts at lap 1"
-    runs = [(s["lo"], s["hi"], s["compound"]) for s in timeline["segments"] if not s["planned"]]
-    assert runs == [(1, 20, "MEDIUM"), (21, 45, "HARD")]
-    assert timeline["segments"][0]["left_pct"] == 0.0, "lap 1 is the start of the track"
-
-
-def test_the_plan_timeline_invents_nothing_it_was_not_told():
-    """Three absences, three honest renderings.
-
-    An unknown compound is the one that matters most: the tyre chart's own
-    segmentation inherits the previous label and falls back to `"MEDIUM"`,
-    which paints a confident yellow over a lap nobody reported. Over a
-    40-lap window that is a small lie; over the whole race it would be the
-    opening bar.
-    """
-    from src.arcade.palette import TEXT_TERTIARY, hex_str
-    from src.pitwall.agents_view.timeline import build_plan_timeline
-
-    # No `total_laps`: an empty track, and no division by a zero span.
-    empty = build_plan_timeline([], None, {}, None, None, "#f59e0b", "Pit plan pending")
-    assert empty == {
-        "total_laps": 0,
-        "first_known_lap": None,
-        "segments": [],
-        "pit_lap": None,
-        "pit_pct": None,
-        "cliff": None,
-        "current_lap": None,
-        "current_pct": None,
-        "caption": "Pit plan pending",
-        "empty_state": None,
-    }
-
-    # An unknown compound: neutral, and it says so by carrying no name.
-    unknown = build_plan_timeline(
-        [{"lo": 1, "hi": 5, "compound": None}], None, {"total_laps": 57}, 5, None, "#f59e0b", "x"
-    )
-    assert unknown["segments"][0]["compound"] is None
-    assert unknown["segments"][0]["colour"] == hex_str(TEXT_TERTIARY)
-
-    # A stop with no compound: no hollow bar. A planned stint the producer
-    # never named would be a claim the window made up.
-    nameless = build_plan_timeline(
-        [], {"pit_lap_target": 24}, {"total_laps": 57}, 23, None, "#f59e0b", "x"
-    )
-    assert [s for s in nameless["segments"] if s["planned"]] == []
-    assert nameless["pit_lap"] == 24, "the marker still shows; only the bar is withheld"
-
-
-def test_no_llm_plan_timeline_explains_why_no_future_stint_is_drawn():
-    """The deterministic profile has no pit forecast, not a missing-data failure."""
-    from src.pitwall.agents_view.timeline import build_plan_timeline
-
-    timeline = build_plan_timeline(
-        [{"lo": 1, "hi": 23, "compound": "MEDIUM"}],
-        {"pit_lap_target": None, "compound_next": None},
-        {"total_laps": 57},
-        23,
-        None,
-        "#f59e0b",
-        "stint continues · no pit window yet",
-        no_llm=True,
-    )
-
-    assert timeline["empty_state"] == "No future pit plan in deterministic mode"
-    assert all(not segment["planned"] for segment in timeline["segments"])
-
-    llm_timeline = build_plan_timeline(
-        [],
-        {"pit_lap_target": None, "compound_next": None},
-        {"total_laps": 57},
-        23,
-        None,
-        "#f59e0b",
-        "Pit plan pending",
-    )
-    assert llm_timeline["empty_state"] is None
-
-
-def test_agents_view_uses_the_run_profile_for_the_plan_empty_state():
-    latest = _latest()
-    latest["pit_lap_target"] = None
-    latest["compound_next"] = None
-    payload = _payload(latest=latest)
-    payload["strategy"]["start"]["no_llm"] = True
-
-    timeline = _host(payload).get_agents_view(-1)["plan_timeline"]
-
-    assert timeline["empty_state"] == "No future pit plan in deterministic mode"
-
-
-def test_the_last_lap_lands_on_the_flag():
-    """Off-by-one, and it is the one everybody writes.
-
-    Dividing by `total_laps` puts lap 57 of 57 at 98.2% and leaves a sliver of
-    track after the chequered flag; the span is `total_laps - 1`. And a stint's
-    bar runs to the END of its last lap, so a one-lap stint has width rather
-    than none.
-    """
-    from src.pitwall.agents_view.timeline import build_plan_timeline
-
-    view = build_plan_timeline(
-        [{"lo": 1, "hi": 57, "compound": "HARD"}], None, {"total_laps": 57}, 57, None, "#f59e0b", ""
-    )
-
-    assert view["current_pct"] == 100.0
-    assert view["segments"][0]["left_pct"] == 0.0
-    assert view["segments"][0]["width_pct"] == 100.0
-
-    one_lap = build_plan_timeline(
-        [{"lo": 30, "hi": 30, "compound": "SOFT"}],
-        None,
-        {"total_laps": 57},
-        30,
-        None,
-        "#f59e0b",
-        "",
-    )
-    assert one_lap["segments"][0]["width_pct"] > 0, "a one-lap stint is still a bar"
-
-
-def test_the_narrative_is_cut_at_a_sentence_and_never_mid_number():
-    """`why` is the one line of prose the band puts on the glass.
-
-    A naive split on "." is what this must not be. Real orchestrator text
-    carries `0.58`, `1.4 s` and `Art. 30.5(m)`, and the first draft of this
-    rule - splitting before a capital OR a digit - turned that last one into
-    `Art.`, a three-character narrative that reads as a rendering bug.
-
-    **The bias is not to split.** When the rule is unsure the module shows a
-    longer sentence and CSS clamps it to three lines; a first sentence that is
-    too long is a layout question, one that is truncated is a lie. That is why
-    two of the cases below deliberately return the WHOLE string.
-    """
-    from src.pitwall.agents_view.decision import first_sentence
-
-    assert first_sentence("the undercut window against RUS opens now") == (
-        "the undercut window against RUS opens now"
-    )
-    assert first_sentence("Confidence is 0.58 here. The gap to RUS is 1.4 s.") == (
-        "Confidence is 0.58 here."
-    )
-    assert first_sentence("Pitting now costs 22.4 s. Staying out risks the cliff.") == (
-        "Pitting now costs 22.4 s."
-    )
-    # The abbreviation. Splitting here is what produced `Art.`
-    assert first_sentence("Art. 30.5(m) requires two dry specifications. We have not.") == (
-        "Art. 30.5(m) requires two dry specifications."
-    )
-    # A digit opening the next sentence: not split, on purpose.
-    assert first_sentence("The delta is -0.204 s. 71% of runs prefer PIT_NOW.") == (
-        "The delta is -0.204 s. 71% of runs prefer PIT_NOW."
-    )
-    # One word before the stop is not a sentence.
-    assert first_sentence("Ok. Then we box.") == "Ok. Then we box."
-    assert first_sentence("") == ""
-    assert first_sentence(None) == ""
-
-
-def test_the_memory_block_is_reachable_only_on_the_lap_the_call_moved():
-    """The counterweight sentence the retired panel showed, and its condition.
-
-    DecisionMemory leaves no trace in `reasoning` even when it drives the call,
-    so the block is rendered rather than trusted to the model's own narration -
-    and only on a changed lap, because the action moves on a small minority of
-    them and unconditional display was measured as wallpaper.
-    """
-    from src.pitwall.agents_view.decision import build_orchestrator
-
-    changed = build_orchestrator(_latest())
-    quiet = build_orchestrator({**_latest(), "plan_changed": False})
-
-    titles = [section["title"] for section in changed["why_detail"]["sections"]]
-    assert titles == ["Reasoning", "Why this call changed"]
-    assert [s["title"] for s in quiet["why_detail"]["sections"]] == ["Reasoning"]
-    assert build_orchestrator(None)["why_detail"] is None, "nothing to open before the first call"
-
-
 def test_the_orchestrator_tab_body_is_reachable_from_the_why_module():
-    """The other half of retiring the reasoning panel.
-
-    Its five agent bodies went to the consoles' tooltips; its ORCHESTRATOR tab
-    - the narrative plus the memory block - is the band's WHY module and the
-    popup behind it. Compared across the two surfaces for the same reason the
-    per-agent one is: measuring the tooltip against the builder that fills it
-    would pass on a move that dropped half of it.
-    """
+    """The WHY popup retains the narrative and memory of the retired reasoning tab."""
     view = _host(_payload()).get_agents_view(-1)
     tab = "".join(
         segment["text"]
@@ -383,22 +159,7 @@ def test_the_orchestrator_tab_body_is_reachable_from_the_why_module():
 
 
 def test_every_reasoning_tab_body_is_reachable_from_its_card_tooltip():
-    """The condition the layout elevation had to satisfy to retire the tabs.
-
-    The reasoning panel held two things per agent that live nowhere else on
-    the window: the agent's OWN sentences for the lap, and its `key = value`
-    dump. The elevation spec described those bodies as "snake_case field dumps
-    that duplicate what the cards already say", which is false the moment an
-    agent produces reasoning - `build_reasoning` composes the sentences ON TOP
-    of the numbers - so a move that carried only the numbers would have dropped
-    every agent's explanation of why.
-
-    Asserted ACROSS the two surfaces rather than inside either: the tab's own
-    body, token by token, against what the card's tooltip renders. A test that
-    checked the tooltip against the same builder that fills it would pass on a
-    move that dropped half the content, because both halves would have moved
-    together in its arithmetic.
-    """
+    """Each card exposes its own reasoning and model fields from the former tab."""
     # **The fixture has to CARRY reasoning or this guard is about nothing.**
     # `_latest()` gives every agent numbers and no sentences, so the first
     # draft of this test passed against a mutation that dropped the reasoning
@@ -450,24 +211,7 @@ def test_every_reasoning_tab_body_is_reachable_from_its_card_tooltip():
 
 
 def test_the_tyre_console_reports_what_the_wear_has_cost():
-    """`deg_cost_s` and `cumulative_deg_s` reach a pixel, but an absent one is not a zero.
-
-    Both ride the tick on every lap because the producer `asdict`s the whole
-    `TireOutput`, and until now neither appeared anywhere in PITWALL. `deg_cost_s`
-    is the field the scorers consume; `deg_rate`, which the console DID show, is a
-    raw derivative that fuel burn cancels and that its own docstring says does not
-    separate a worn tyre from a fresh one.
-
-    The second half is the one that matters more. Both fields are `None` rather
-    than 0.0 when the TCN did not run, deliberately, because 0.0 is what a
-    fresh set reads - so a renderer that defaulted them to a number
-    would print a real-looking measurement for a missing one. This asserts the
-    absence renders AS an absence, which a test that only checked the populated
-    case would never see.
-
-    Asserted on the rendered tooltip rather than on `_tire_lines`, because what is
-    being claimed is that a reader can see them.
-    """
+    """Show degradation in seconds per lap and keep a missing estimate distinct from zero."""
 
     def tyre_rows(block: dict) -> str:
         latest = _latest()
@@ -495,15 +239,6 @@ def test_the_tyre_console_reports_what_the_wear_has_cost():
         )
 
 
-_HOSTILE = '<img src=x onerror="boom">'
-
-
-def _plain_text(line):
-    if isinstance(line, str):
-        return line
-    return "".join(part if isinstance(part, str) else part["text"] for part in line)
-
-
 def test_card_text_survives_without_html_entities():
     from src.pitwall.agent_formatters import (
         format_pace,
@@ -518,28 +253,33 @@ def test_card_text_survives_without_html_entities():
         "pace": (format_pace, {"lap_time_pred": 81.0, "delta_vs_prev": -0.2}),
         "tire": (
             format_tire,
-            {"compound": _HOSTILE, "warning_level": _HOSTILE, "laps_to_cliff_p50": 6.0},
+            {"compound": HOSTILE_TEXT, "warning_level": HOSTILE_TEXT, "laps_to_cliff_p50": 6.0},
         ),
-        "situation": (format_situation, {"threat_level": _HOSTILE, "gap_ahead_s": 1.4}),
+        "situation": (format_situation, {"threat_level": HOSTILE_TEXT, "gap_ahead_s": 1.4}),
         "radio": (
             format_radio,
             {
-                "radio_events": [{"driver": _HOSTILE, "message": _HOSTILE}],
-                "rcm_events": [{"lap": 23, "message": _HOSTILE}],
+                "radio_events": [{"driver": HOSTILE_TEXT, "message": HOSTILE_TEXT}],
+                "rcm_events": [{"lap": 23, "message": HOSTILE_TEXT}],
                 "alerts": [],
             },
         ),
         "rag": (
             format_rag,
-            {"question": _HOSTILE, "answer": _HOSTILE, "articles": [_HOSTILE], "chunks": []},
+            {
+                "question": HOSTILE_TEXT,
+                "answer": HOSTILE_TEXT,
+                "articles": [HOSTILE_TEXT],
+                "chunks": [],
+            },
         ),
         "pit": (
             format_pit,
             {
                 "stop_duration_p50": 22.4,
-                "compound_recommendation": _HOSTILE,
+                "compound_recommendation": HOSTILE_TEXT,
                 "undercut_prob": 0.6,
-                "undercut_target": _HOSTILE,
+                "undercut_target": HOSTILE_TEXT,
             },
         ),
     }
@@ -547,51 +287,14 @@ def test_card_text_survives_without_html_entities():
     for name, (formatter, block) in blocks.items():
         formatted = formatter(block, active=True) if name in {"pit", "rag"} else formatter(block)
         headline, _, lines, _ = formatted
-        text = " ".join(_plain_text(line) for line in [headline, *(line for line, _ in lines)])
+        text = " ".join(plain_text(line) for line in [headline, *(line for line, _ in lines)])
         assert "&lt;" not in text and "<span" not in text
         if name != "pace":
             assert "<img" in text.lower(), name
 
 
-def test_plan_keeps_a_typed_compound_and_literal_target():
-    from src.pitwall.agents_view.decision import build_orchestrator
-
-    caption = build_orchestrator(
-        {
-            "action": "PIT_NOW",
-            "confidence": 0.7,
-            "pit_lap_target": 24,
-            "compound_next": "HARD",
-            "undercut_target": _HOSTILE,
-        }
-    )["plan"]
-
-    assert _plain_text(caption) == f"Pit: L24 · Next: HARD · UCUT: {_HOSTILE}"
-    assert [part["kind"] for part in caption if isinstance(part, dict)] == ["pill"]
-
-
 def test_the_tooltips_return_data_and_never_markup():
-    """What replaces the guarantee the hybrid gives up (#960).
-
-    PITWALL renders the AGENTS window by CALLING the Qt window's own
-    formatters, which is what made the port 1:1 by construction. Two of
-    them returned Qt's restricted rich-text dialect - `<b>`, `<br>`,
-    `&nbsp;`, the subset `QToolTip` parses - and the React side rendered
-    it through `dangerouslySetInnerHTML`. Qt was retired; the
-    dialect outlived the toolkit that required it.
-
-    The hybrid keeps Python deciding WHAT is said and hands the TSX HOW it
-    looks. Content still comes from one place, **so only presentation can
-    drift** - and this is what keeps that true: the structure is pinned
-    here, so a sentence moving into the renderer fails a test rather than
-    silently becoming a second source of truth.
-
-    It also pins the cap that went away. `radio_tooltip_html` truncated
-    every message to 70 characters, the same 70 the card's body ticker
-    uses, for a reason `_truncate` states in terms of a 280-340 px QLabel.
-    A webview popup is clipped by nothing; the tooltip's only added value
-    was more messages, never more of a message.
-    """
+    """Keep full radio messages and a four-source RAG preview in the structured tooltip."""
     from src.pitwall.agent_formatters import radio_tooltip, rag_tooltip
 
     long_message = "Rear grip is going away, especially through the last sector, " + "x" * 90
@@ -640,21 +343,7 @@ def test_the_tooltips_return_data_and_never_markup():
 
 
 def test_the_agents_header_takes_the_neutralisation_off_the_tick():
-    """One source for the race's most decision-changing fact, and an absence stays one.
-
-    The situation agent computes `sc_currently_active` and `vsc_active`, and it
-    used to publish them on this same payload. Rendering those would put two
-    sources for one fact on a desk where both windows are open: one is FastF1's
-    TrackStatus for the lap on screen, decoded once by the producer so nobody
-    re-derives it, and the other is a boolean N27 computed for the lap it was
-    asked about. This asserts the header reads the decoded one, and that the
-    other one is no longer on the wire to be read (#1043).
-
-    The second half is the part that costs if it is wrong. The producer sends
-    `None` when the loader has no entry for the lap, and that is NOT a green
-    track: a header that defaulted it would render a confident answer to a
-    question nobody asked the data.
-    """
+    """The header follows the track tick over a disagreeing agent and preserves unknown status."""
     green = _host(_payload()).get_agents_view(-1)["header"]
     assert (green["track_status"], green["track_status_colour"]) == ("GREEN", [16, 185, 129])
 
@@ -689,18 +378,7 @@ def test_the_agents_header_takes_the_neutralisation_off_the_tick():
 
 
 def test_the_radio_tooltip_carries_the_nlp_corrections():
-    """N29's mismatch list reaches the popup, and an LLM string in it is not markup.
-
-    `corrections` rides the tick on every lap, because the producer `asdict`s the
-    whole `RadioOutput`, and reached nothing. It is what lets a reader judge how
-    much to trust a quoted message: the classifier said PROBLEM, the LLM read the
-    text and disagreed, and `alerts` stays deterministic either way.
-
-    Every field of an entry is LLM-filled free text with no pattern and no length
-    bound, which is the same shape as the `undercut_target` that reached a markup
-    sink in #1037. The tooltip is data rather than markup, so the guarantee here
-    is that it stays data.
-    """
+    """Show corrections below the original radio and retain their literal free text."""
     from src.pitwall.agent_formatters import radio_tooltip
 
     built = radio_tooltip(
@@ -749,179 +427,21 @@ def test_the_radio_tooltip_carries_the_nlp_corrections():
             "rcm_events": [],
             "corrections": [
                 {
-                    "driver": _HOSTILE,
-                    "original_intent": _HOSTILE,
-                    "suggested_intent": _HOSTILE,
-                    "span": _HOSTILE,
-                    "reason": _HOSTILE,
+                    "driver": HOSTILE_TEXT,
+                    "original_intent": HOSTILE_TEXT,
+                    "suggested_intent": HOSTILE_TEXT,
+                    "span": HOSTILE_TEXT,
+                    "reason": HOSTILE_TEXT,
                 }
             ],
         }
     )
     row = hostile["sections"][0]["rows"][0]
     assert set(row) == {"lead", "text"} and all(isinstance(v, str) for v in row.values())
-    assert _HOSTILE in row["text"], f"the hostile string was dropped rather than carried: {row}"
+    assert HOSTILE_TEXT in row["text"], f"the hostile string was dropped rather than carried: {row}"
     assert "&lt;" not in row["text"], (
         "escaped here, this string would render as visible entity noise in a text node"
     )
-
-
-def test_the_two_charts_bound_their_axes_to_what_they_actually_draw():
-    """The headline chart fix, which shipped with no guard (#966).
-
-    `y_range` could go back to `None`, the two lap axes could drift apart
-    again and the current-lap mark could vanish, and 218 tests would stay
-    green.
-
-    Three properties, each the one that broke:
-
-    - **every plotted point sits INSIDE the y bound.** The first version
-      bounded on the SMOOTHED trend, so a 22 s in-lap averaged down inside
-      it and the raw point the stints really draw clipped off the top.
-    - **both charts get the same lap axis**, because they sit side by side
-      measuring laps and used to autorange independently.
-    - **both mark the current lap**, which neither did.
-    """
-    from src.pitwall.agents_view.charts import build_pace_series, build_tire_series
-
-    rows = [{"lap": lap, "lap_time_s": 81.2, "compound": "MEDIUM"} for lap in range(14, 23)]
-    # A real in-lap: about +22 s, and inside the 30-200 s sanity window.
-    rows.append({"lap": 23, "lap_time_s": 103.4, "compound": "MEDIUM"})
-    tire = build_tire_series(rows, 23, {"laps_to_cliff_p50": 6.0, "laps_to_cliff_p90": 9.0})
-
-    low, high = tire["y_range"]
-    plotted = [point[1] for stint in tire["stints"] for point in stint["points"]]
-    plotted += [point[1] for point in tire["trend"]]
-    assert all(low <= value <= high for value in plotted), (
-        f"a plotted point falls outside the axis it is drawn on: {tire['y_range']} vs "
-        f"{min(plotted)}..{max(plotted)}"
-    )
-
-    pace = build_pace_series({23: {"actual": 81.2, "pred": 81.0}}, tire["x_range"], 23)
-    assert pace["x_range"] == tire["x_range"], "the two lap axes are one axis"
-    assert pace["current_lap"] == tire["current_lap"] == 23.0
-
-    # Nothing to bound is `None`, not an invented window around no data.
-    assert build_tire_series([], None, None)["y_range"] is None
-
-
-# --- The view the host hands the window -------------------------------------
-
-
-def _latest(lap: int = 23) -> dict:
-    """A LapDecision block with the field names the agents really emit."""
-    return {
-        "lap_number": lap,
-        "compound": "MEDIUM",
-        "tyre_life": lap - 8,
-        "lap_time_s": 81.234,
-        "action": "PIT_NOW",
-        "confidence": 0.71,
-        "reasoning": "the undercut window against RUS opens now",
-        "scenario_scores": {"PIT_NOW": 0.71, "STAY_OUT": 0.29},
-        "pace_mode": "PUSH",
-        "risk_posture": "AGGRESSIVE",
-        "pit_lap_target": lap + 1,
-        "compound_next": "HARD",
-        "undercut_target": "RUS",
-        "memory_block": f"lap {lap - 1}: STAY_OUT (0.58)",
-        "plan_changed": True,
-        # **Two branches and two risks, without which every contingency assertion
-        # below is about the empty set.** The first carries a `switch_to` whose
-        # wire form differs from its label, which is what makes the label
-        # assertion able to fail.
-        "contingencies": [
-            {
-                "trigger": "if RUS pits within two laps",
-                "switch_to": "PIT_NOW",
-                "priority": "HIGH",
-                "rationale": "the undercut window shuts once he clears traffic",
-            },
-            {
-                "trigger": "if the safety car is deployed before L28",
-                "switch_to": "STAY_OUT",
-                "priority": "MEDIUM",
-                "rationale": "track position beats the tyre delta under neutralisation",
-            },
-        ],
-        "key_risks": ["rejoin into traffic", "the cliff arrives before the stop"],
-        "per_agent": {
-            "pace": {
-                "lap_time_pred": 81.0,
-                "delta_vs_prev": -0.204,
-                "delta_vs_median": 0.118,
-                "ci_p10": 80.45,
-                "ci_p90": 81.55,
-            },
-            "tire": {
-                "compound": "MEDIUM",
-                "current_tyre_life": lap - 8,
-                "deg_rate": 0.031,
-                "laps_to_cliff_p10": 4.0,
-                "laps_to_cliff_p50": 6.0,
-                "laps_to_cliff_p90": 9.0,
-                "warning_level": "MONITOR",
-            },
-            "situation": {
-                "overtake_prob": 0.34,
-                "sc_prob_3lap": 0.08,
-                "threat_level": "MEDIUM",
-                "gap_ahead_s": 1.42,
-                "pace_delta_s": -0.12,
-            },
-            "radio": {"radio_events": [], "rcm_events": [], "alerts": []},
-            "pit": {
-                "stop_duration_p05": 21.14,
-                "stop_duration_p50": 22.40,
-                "stop_duration_p95": 24.81,
-                "compound_recommendation": "HARD",
-                "undercut_prob": 0.63,
-                "undercut_target": "RUS",
-                "sc_reactive": False,
-            },
-            "rag": {
-                "question": "q",
-                "answer": "Two dry specifications are still required.",
-                "articles": ["Article 30.5(m)"],
-                "chunks": [],
-            },
-            "active": ["N28", "N30"],
-        },
-    }
-
-
-def _payload(
-    seq: int = 7, lap: int = 23, latest: dict | None = None, tail: list | None = None
-) -> dict:
-    return {
-        "schema_version": 2,
-        "seq": seq,
-        "arcade": {
-            "gp_name": "Melbourne",
-            "year": 2025,
-            "lap": lap,
-            "total_laps": 57,
-            "driver_main": "NOR",
-            # The decoded pair the producer publishes so no consumer reads the
-            # digits. Present here rather than omitted, because a fixture without
-            # them exercises only the unknown branch of everything downstream.
-            "track_status_label": "GREEN",
-            "track_status_color": [16, 185, 129],
-        },
-        "playback": {"speed": 2.0, "paused": False, "frame_index": 1000, "total_frames": 9000},
-        "strategy": {
-            "start": {"gp": "Melbourne", "year": 2025, "driver": "NOR"},
-            "latest": _latest(lap) if latest is None else latest,
-            "history_tail": tail or [],
-            "error": None,
-        },
-    }
-
-
-def _host(payload=None, connected=True):
-    from src.pitwall.host import PitwallHost
-
-    return PitwallHost(_FakeClient(payload, connected), window_count=1)
 
 
 def test_the_view_is_what_the_qt_window_renders_line_for_line():
@@ -972,13 +492,12 @@ def test_the_view_is_what_the_qt_window_renders_line_for_line():
     assert cards["rag"]["headline"] == "regulation loaded"
 
 
-def test_active_rag_without_a_result_is_not_rendered_as_loaded():
+@pytest.mark.parametrize(
+    "result", [None, {}, {"answer": "", "chunks": []}], ids=["null", "empty", "no-content"]
+)
+def test_routed_rag_without_content_is_not_rendered_as_loaded(result):
     latest = _latest()
-    latest["per_agent"].update(
-        active=["N28", "N30"],
-        rag=None,
-        regulation_context="",
-    )
+    latest["per_agent"].update(active=["N28", "N30"], rag=result, regulation_context="")
 
     card = _host(_payload(latest=latest)).get_agents_view(-1)["cards"]["rag"]
 
@@ -986,23 +505,6 @@ def test_active_rag_without_a_result_is_not_rendered_as_loaded():
     assert card["status"] == "IDLE"
     assert card["lines"] == []
     assert card["tooltip"] is None
-
-
-def test_empty_structured_rag_is_not_rendered_as_loaded():
-    for structured_result in ({}, {"answer": "", "chunks": []}):
-        latest = _latest()
-        latest["per_agent"].update(
-            active=["N28", "N30"],
-            rag=structured_result,
-            regulation_context="",
-        )
-
-        card = _host(_payload(latest=latest)).get_agents_view(-1)["cards"]["rag"]
-
-        assert card["headline"] == "routed, no RAG result"
-        assert card["status"] == "IDLE"
-        assert card["lines"] == []
-        assert card["tooltip"] is None
 
 
 def test_retrieved_rag_context_without_an_answer_is_not_rendered_as_loaded():
@@ -1096,60 +598,8 @@ def test_the_situation_card_says_out_of_range_and_never_zero_per_cent():
     assert view["cards"]["situation"]["lines"][0]["text"] == "overtake — (out of model range)"
 
 
-def test_the_pace_chart_says_where_its_prediction_stopped():
-    """The solid line advances and the dashed one does not.
-
-    A tick with no `per_agent` block still carries `lap_time_s`, so the actual
-    keeps being plotted while the prediction and its band stay where the last
-    one was - and nothing on the chart said so. The reader saw two lines, one
-    of which had silently become history.
-
-    **Only the PACE chart.** The elevation spec dimmed the tyre chart's TREND
-    too, and that is backwards: the trend is a rolling mean of OBSERVED lap
-    times and keeps advancing on exactly the tick that makes the prediction
-    stale, so dimming it would claim staleness about live data. The tyre
-    chart's own stale element is the cliff band, which is recomputed from
-    `per_agent.tire` every tick and disappears when there is none.
-    """
-    from src.pitwall.agents_view.builder import AgentsViewBuilder
-
-    builder = AgentsViewBuilder()
-    for lap in range(20, 23):
-        builder.build(_payload(seq=lap, lap=lap, latest=_latest(lap)), "Connected")
-
-    # Lap 23 arrives with a lap time and no per-agent block at all.
-    stale = builder.build(
-        _payload(seq=99, lap=23, latest={"lap_number": 23, "lap_time_s": 81.4}), "Connected"
-    )
-
-    pace = stale["charts"]["pace"]
-    assert pace["current_lap"] == 23.0
-    assert pace["prediction_lap"] == 22.0, "the prediction stopped a lap back"
-    assert [lap for lap, _ in pace["actual"]][-1] == 23.0, "and the actual did not"
-
-    # The tyre chart keeps advancing on the same tick, which is why it gets no
-    # tag: its trend is observed data.
-    tire = stale["charts"]["tire"]
-    assert tire["cliff"] is None, "the tyre chart's stale element removes itself"
-    assert [lap for lap, _ in tire["trend"]][-1] == 23.0, "its trend is live"
-
-    # And on a healthy tick the two agree, so the renderer draws no tag.
-    live = builder.build(_payload(seq=100, lap=24, latest=_latest(24)), "Connected")
-    assert live["charts"]["pace"]["prediction_lap"] == live["charts"]["pace"]["current_lap"]
-
-
 def test_an_active_pit_console_is_not_a_warning_unless_something_is_pressing():
-    """Being awake is not being worried.
-
-    The console wore WARNING amber and WATCH whenever N28 was routed, which is
-    every lap with a pit question - so the state that means "look at this" was
-    the state that means "this agent ran", and the reader had no way to tell
-    the two apart on a surface built for pre-attentive triage.
-
-    WATCH is kept for the one thing in the block that says something is
-    pressing: a recommendation driven by safety-car pressure, which carries a
-    different risk profile and a deadline.
-    """
+    """N28 can run without an alarm. An urgent action or SC reaction gets WATCH."""
     from src.arcade.palette import TEXT_PRIMARY, WARNING, hex_str
     from src.pitwall.agent_formatters import format_pit
 
@@ -1192,16 +642,7 @@ def test_an_active_pit_console_is_not_a_warning_unless_something_is_pressing():
 
 
 def test_the_radio_console_ranks_severity_over_recency():
-    """A rival's routine message could evict our own driver's problem.
-
-    The card showed `radio_events[-1]`, the newest whatever it said, on a
-    surface whose whole purpose is noticing the problem.
-
-    **Severity is read from the agent's own `alerts`**, not from a fourth copy
-    of an intent-severity map - this repo already carries three, one of which
-    was found missing a key the others had, and this module cannot import the
-    agent's config because doing so loads three models.
-    """
+    """A flagged radio leads a newer routine message. Without an alert, newest wins."""
     from src.pitwall.agent_formatters import format_radio
 
     events = [
@@ -1232,16 +673,7 @@ def test_the_radio_console_ranks_severity_over_recency():
 
 
 def test_every_console_state_has_its_own_shape():
-    """No console state may be readable by colour alone.
-
-    OK and ALERT were the same filled disc, green against red - the single most
-    common colour-vision confusion there is - so the two states a reader most
-    needs to tell apart were, for some readers, one state.
-
-    Asserted as DISTINCTNESS over the whole map rather than as "ALERT is a
-    triangle": the property is what matters, and a check on one entry would go
-    on passing the day a fifth state arrives wearing a disc.
-    """
+    """Each state has a distinct glyph so its hue can be ignored."""
     from src.pitwall.agents_view.panels import STATUS_GLYPHS
 
     glyphs = [glyph for glyph, _ in STATUS_GLYPHS.values()]
@@ -1253,13 +685,7 @@ def test_every_console_state_has_its_own_shape():
 
 
 def test_an_idle_console_says_what_would_wake_it_in_the_readers_language():
-    """The copy a race engineer reads, not the copy a developer writes.
-
-    "no prediction - stub" named a thing about the CODE. "no radio/rcm pipeline
-    output" named a pipeline. "triggers on ..." described a routing rule. None
-    of the three tells the reader what they need, which is either that this
-    agent has no reading for this lap or what would wake it.
-    """
+    """Explain missing readings and conditional routing without internal pipeline terms."""
     from src.pitwall.agent_formatters import format_pace, format_pit, format_radio, format_rag
 
     idle = {
@@ -1300,114 +726,8 @@ def test_a_tick_with_no_per_agent_block_shows_the_idle_copy_and_not_an_empty_car
     assert all(card["status"] == "IDLE" for card in cards.values())
 
 
-# --- The accumulators -------------------------------------------------------
-
-
-def test_the_history_keeps_the_predictions_the_wire_only_sends_once():
-    """`history_tail` strips `per_agent`, so nothing can rebuild them later.
-
-    Two ticks a lap apart: the older lap must keep the prediction it
-    carried when it was `latest`, and the tail must not overwrite it with
-    the actual-only row it also describes.
-    """
-    from src.pitwall.host import PitwallHost
-
-    client = _FakeClient(_payload(seq=1, lap=23))
-    host = PitwallHost(client, window_count=1)
-    host.get_agents_view(-1)
-
-    tail = [{"lap_number": 23, "lap_time_s": 81.234, "tyre_life": 15, "compound": "MEDIUM"}]
-    client.latest = _payload(seq=2, lap=24, tail=tail)
-    view = host.get_agents_view(1)
-
-    pace = {row["lap"]: row for row in view["history"]["pace"]}
-    assert pace[23]["pred"] == 81.0, "the prediction survived the tail describing the same lap"
-    assert pace[23]["actual"] == 81.234
-    assert 24 in pace, "and the new lap is in"
-
-
-def test_a_rewind_keeps_the_laps_it_already_observed():
-    """The Qt window keeps them, and so must this: the wire sends them once.
-
-    An earlier version evicted every lap ahead of the seek. Two things
-    killed it. The replay is deterministic, so those observations are not
-    wrong, only early. And a forward jump past the evicted range never
-    re-drives them, so the prediction is gone: `history_tail` strips
-    `per_agent`, which is exactly the loss a frame-indexed truncate causes.
-
-    The eviction also leaked. On a tick where the arcade clock goes back
-    but `strategy.latest` still lags at the old lap, it removed the future
-    and `ingest_latest` re-added the lagging lap on the same tick: a store
-    holding 28/29/30 rewound to 10 ended up holding **only lap 30**. It
-    deleted the two it should have kept and kept the one it meant to drop.
-    """
-    from src.pitwall.host import PitwallHost
-
-    client = _FakeClient(_payload(seq=1, lap=28))
-    host = PitwallHost(client, window_count=1)
-    host.get_agents_view(-1)
-    for seq, lap in ((2, 29), (3, 30)):
-        client.latest = _payload(seq=seq, lap=lap)
-        host.get_agents_view(seq - 1)
-
-    # The rewind tick: the clock goes back to 10 while `latest` still lags.
-    client.latest = _payload(seq=4, lap=10)
-    client.latest["strategy"]["latest"]["lap_number"] = 30
-    view = host.get_agents_view(3)
-
-    laps = sorted(row["lap"] for row in view["history"]["pace"])
-    assert laps == [28, 29, 30], "nothing observed is thrown away by a seek"
-
-
-def test_the_history_stays_bounded():
-    from src.pitwall.agents_view.history import KEEP_LAPS, LapHistory
-
-    history = LapHistory()
-    for lap in range(1, KEEP_LAPS + 11):
-        history.ingest_latest({"lap_number": lap, "lap_time_s": 80.0 + lap})
-
-    assert len(history.pace) == KEEP_LAPS
-    assert min(history.pace) == 11, "the oldest laps go, not the newest"
-
-
-# --- The connection chip ----------------------------------------------------
-
-
-def test_the_window_learns_the_arcade_died_even_though_no_tick_arrives():
-    """Once the producer stops, `seq` stops advancing.
-
-    A purely sequence-driven view would keep rendering the last frame of a
-    dead race under a green Connected chip, forever and silently.
-    """
-    from src.pitwall.host import PitwallHost
-
-    client = _FakeClient(_payload(seq=5), connected=True)
-    host = PitwallHost(client, window_count=1)
-    assert host.get_agents_view(-1)["header"]["connection"] == "Connected"
-    # The caller says what it holds, on BOTH axes. `since_connection` joined
-    # `since_seq` in #950: a host field could not answer "changed since YOU
-    # looked" for two consumers, so the question is asked instead of remembered.
-    assert host.get_agents_view(5, "Connected") is None, "nothing new, nothing changed"
-
-    client.connected = False
-    view = host.get_agents_view(5, "Connected")
-
-    assert view is not None, "the state changed, so the window must hear about it"
-    assert view["header"]["connection"] == "Disconnected"
-    assert view["header"]["connection_colour"] == "#ef4444"
-    assert host.get_agents_view(5, "Disconnected") is None, "and only once"
-
-
 def test_before_the_first_connection_the_chip_says_connecting():
-    """Retrying is not the same as having been dropped, and the colours differ.
-
-    Retrying is not a state either. It was WARNING amber here while the
-    DATA window's own strip painted the same socket dim grey, with its argument
-    written down beside its rule: "Connecting..." is an ABSENCE, and an absence
-    that borrows the green or the amber is a made-up answer. One socket, two
-    windows a reader has open side by side, two colours. The map is shared now
-    and the argument won.
-    """
+    """The startup chip uses the shared neutral colour before any successful connection."""
     from src.arcade.palette import TEXT_TERTIARY, WARNING, hex_str
 
     view = _host(_payload(), connected=False).get_agents_view(-1)
@@ -1423,24 +743,6 @@ def test_nothing_to_render_is_none_rather_than_an_empty_view():
     assert _host(None, connected=False).get_agents_view(-1) is None
 
 
-# --- The decision panel -----------------------------------------------------
-
-
-def test_orchestrator_view_uses_semantic_action_colour_and_keeps_decision_fields():
-    view = _host(_payload()).get_agents_view(-1)["orchestrator"]
-
-    assert view["action"] == "PIT NOW"
-    assert view["action_colour"] == "#a78bfa"
-    assert view["confidence_text"] == "71%"
-    assert view["confidence_colour"] == "#10b981", "0.71 is over the 0.66 green tier"
-    assert view["pace"] == "Pace: PUSH"
-    # Text colour, not DANGER: a posture is a setting somebody chose (#964).
-    assert view["pace_colour"] == "#d1d5db"
-    assert view["risk"] == "Risk: AGGRESSIVE"
-    assert view["risk_colour"] == "#d1d5db"
-    assert _plain_text(view["plan"]) == "Pit: L24 · Next: HARD · UCUT: RUS"
-
-
 def test_status_bar_distinguishes_startup_from_unavailable_strategy():
     from src.pitwall.agents_view.panels import build_status_bar
 
@@ -1450,371 +752,6 @@ def test_status_bar_distinguishes_startup_from_unavailable_strategy():
         "text": "Strategy unavailable",
         "transient": False,
     }
-
-
-def test_missing_confidence_is_distinct_from_an_explicit_zero():
-    from src.pitwall.agents_view.decision import build_orchestrator
-
-    latest = {"lap_number": 23, "action": "PIT_NOW", "plan_changed": True}
-    previous = {"lap_number": 22, "action": "STAY_OUT"}
-    missing = build_orchestrator(latest, [previous])
-    assert missing["confidence_text"] == "--"
-    assert missing["confidence"] is None
-    assert missing["changed"] == "was STAY OUT · L22"
-    zero = build_orchestrator(dict(latest, confidence=0), [dict(previous, confidence=0)])
-    assert zero["confidence_text"] == "0%"
-    assert zero["changed"] == "was STAY OUT (0.00) · L22"
-
-
-@pytest.mark.parametrize("lap", [23.0, "23", None, True])
-def test_previous_call_never_quotes_the_current_lap(lap):
-    from src.pitwall.agents_view.decision import build_orchestrator
-
-    latest = {"lap_number": lap, "action": "PIT_NOW", "plan_changed": True}
-    assert build_orchestrator(latest, [{"lap_number": 23, "action": "PIT_NOW"}])["changed"] == ""
-
-
-def test_pace_prediction_preceding_first_observation_stays_on_both_axes():
-    from src.pitwall.agents_view.builder import AgentsViewBuilder
-
-    builder = AgentsViewBuilder()
-    early = dict(_latest(8), lap_time_s=None)
-    builder.build(_payload(seq=1, lap=8, latest=early), "Connected")
-    charts = builder.build(_payload(seq=2, lap=9), "Connected")["charts"]
-    assert charts["pace"]["pred"][0][0] == 8
-    assert charts["pace"]["x_range"] == charts["tire"]["x_range"]
-    assert charts["pace"]["x_range"][0] <= 8
-
-
-def test_the_lap_the_call_moves_says_what_it_moved_from():
-    """The window's only first-class answer to "what changed" (#968).
-
-    Everything else on the surface overwrites in place ten times a
-    second, so a call flipping from STAY OUT to PIT NOW left no trace
-    outside a heading in a tab panel.
-
-    Read off `history_tail`, whose entries carry real `LapDecision`
-    fields. **Not parsed out of `memory_block`**: that is a multi-line LLM
-    prompt block, not the `lap 22: STAY_OUT (0.58)` line the design
-    proposal assumed, and building a rendered string out of free text is
-    how a surface starts lying the first time the text changes.
-
-    The tail's newest entry is the CURRENT lap - the producer appends to
-    history and sets `latest` in the same breath - so the search is for
-    the newest EARLIER lap, not for `tail[-2]`.
-    """
-    from src.pitwall.agents_view.decision import build_orchestrator
-
-    tail = [
-        {"lap_number": 21, "action": "STAY_OUT", "confidence": 0.61},
-        {"lap_number": 22, "action": "STAY_OUT", "confidence": 0.58},
-        {"lap_number": 23, "action": "PIT_NOW", "confidence": 0.71},
-    ]
-    moved = {"action": "PIT_NOW", "confidence": 0.71, "lap_number": 23, "plan_changed": True}
-    assert build_orchestrator(moved, tail)["changed"] == "was STAY OUT (0.58) · L22"
-
-    held = dict(moved, plan_changed=False)
-    assert build_orchestrator(held, tail)["changed"] == "", (
-        "a held call is not a change, and a chip on every lap is wallpaper"
-    )
-    assert build_orchestrator(moved, None)["changed"] == "", "no history, no claim about one"
-    first = {"action": "STAY_OUT", "lap_number": 1, "plan_changed": True}
-    assert build_orchestrator(first, [{"lap_number": 1, "action": "STAY_OUT"}])["changed"] == "", (
-        "the tail's newest entry is THIS lap; the first lap of a race has no previous call"
-    )
-
-
-def test_no_posture_wears_the_alarm_colour():
-    """DANGER means an alarm, and a posture is a setting somebody chose (#964).
-
-    The sprint-8 gate found that posture and alarm states shared DANGER. The
-    action badge is checked separately because PIT_NOW is also a strategy
-    instruction, not an alarm.
-
-    Every posture the two maps know plus an unknown one, because a table
-    half-migrated is this repo's most expensive defect shape.
-    """
-    from src.pitwall.agents_view.decision import _PACE_COLOURS, _RISK_COLOURS, build_orchestrator
-
-    danger = "#ef4444"
-    for mode in (*_PACE_COLOURS, "SOMETHING_NEW"):
-        built = build_orchestrator({"action": "STAY_OUT", "pace_mode": mode})
-        assert built["pace_colour"] != danger, f"pace {mode} wears the alarm colour"
-    for posture in (*_RISK_COLOURS, "SOMETHING_NEW"):
-        built = build_orchestrator({"action": "STAY_OUT", "risk_posture": posture})
-        assert built["risk_colour"] != danger, f"risk {posture} wears the alarm colour"
-
-    # PIT_NOW's action colour is pinned separately in
-    # test_pit_now_badge_uses_action_identity_not_alarm_colour.
-
-
-def test_the_confidence_tiers_are_the_three_qt_paints():
-    from src.pitwall.agents_view.decision import build_orchestrator
-
-    tiers = {
-        conf: build_orchestrator({"confidence": conf})["confidence_colour"]
-        for conf in (0.0, 0.32, 0.33, 0.65, 0.66, 1.0)
-    }
-
-    assert tiers == {
-        0.0: "#ef4444",
-        0.32: "#ef4444",
-        0.33: "#f59e0b",
-        0.65: "#f59e0b",
-        0.66: "#10b981",
-        1.0: "#10b981",
-    }
-
-
-def test_an_empty_plan_on_stay_out_says_the_stint_continues():
-    """Three "--" chips read as noise; the orchestrator leaves them blank on purpose."""
-    from src.pitwall.agents_view.decision import build_orchestrator
-
-    stay = build_orchestrator({"action": "STAY_OUT", "confidence": 0.5})
-    other = build_orchestrator({"action": "UNDERCUT", "confidence": 0.5})
-    idle = build_orchestrator(None)
-
-    assert stay["plan"] == "stint continues · no pit window yet"
-    assert other["plan"] == "Pit plan pending"
-    assert idle["plan"] == "Pit: -- · Next: -- · UCUT: --"
-    assert idle["action"] == "--"
-
-
-def test_the_window_renders_no_guardrail_line_because_nothing_can_fill_it():
-    """#974: a field typed, styled, documented and written by no producer.
-
-    The view used to carry `⚠ Guardrail: <reason>` from
-    `latest["guardrail_reason"]`. At the time #974 removed the render,
-    `run_lap` hardcoded that to None for the `rich` profile,
-    `strategy_pipeline` hardcoded `profile="rich"`, and `src/arcade/app.py`
-    built its request with a literal `no_llm=False`, so on every arcade path
-    the line was permanently blank. #1155 fixed the last two, so `--no-llm`
-    now reaches a profile that CAN produce a real reason; `build_orchestrator`
-    still drops the key regardless of profile, which is what this test pins.
-
-    Asserted as the KEY BEING ABSENT while a reason is supplied, not as an
-    empty string. An empty string is what the defect produced for its whole
-    life, so a test pinning `== ""` would have been green throughout and green
-    afterwards, which is the shape of guard this repo keeps paying for. The
-    key's absence is the only thing that changed.
-    """
-    from src.pitwall.agents_view.decision import build_orchestrator
-
-    supplied = build_orchestrator({"action": "STAY_OUT", "guardrail_reason": "min stint"})
-    idle = build_orchestrator(None)
-
-    assert "guardrail" not in supplied, "the view must not carry a line no producer can fill"
-    assert "guardrail" not in idle
-    assert "min stint" not in str(supplied), "and nothing may smuggle the reason into another field"
-
-
-def test_the_scenario_bars_normalise_across_scores_that_are_all_negative():
-    """The Monte Carlo scores are gains against STAY_OUT and are frequently all negative.
-
-    Shifting by the minimum before scaling is what keeps the widths valid.
-    Get it wrong and the winner is whichever row happens to be least
-    negative in absolute terms, which is a different scenario.
-    """
-    from src.pitwall.agents_view.decision import build_scenarios
-
-    rows = {
-        row["key"]: row
-        for row in build_scenarios(
-            {"STAY_OUT": -0.90, "PIT_NOW": -0.10, "UNDERCUT": -0.50, "OVERCUT": -1.30}
-        )
-    }
-
-    assert rows["PIT_NOW"]["fill"] == 1.0 and rows["PIT_NOW"]["is_winner"]
-    # The worst SCORED candidate keeps a floor rather than vanishing (#963);
-    # what it may not do is draw the same bar as a scenario nobody scored.
-    assert rows["OVERCUT"]["fill"] == 0.06
-    assert rows["UNDERCUT"]["fill"] == pytest.approx((-0.50 + 1.30) / 1.20)
-    assert rows["STAY_OUT"]["score"] == "-0.90"
-    assert rows["PIT_NOW"]["bar_colour"] == "#a78bfa", "the winner is the accent"
-    assert rows["STAY_OUT"]["bar_colour"] == "#d1d5db"
-
-
-def test_the_percentage_the_bar_actually_renders_is_on_the_0_to_100_scale():
-    """`fill_pct` is the number the stylesheet consumes, and nothing pinned it.
-
-    #876 moved this arithmetic out of TSX so it would be testable and then
-    tested `fill` instead, which no longer renders anything: regressing
-    `fill_pct` to `round(fill, 1)` left every Python test and the browser
-    smoke green while every bar drew at under one percent. The scale is
-    the whole point of the field, so it is what this asserts.
-    """
-    from src.pitwall.agents_view.decision import build_scenarios
-
-    rows = {
-        row["key"]: row
-        for row in build_scenarios(
-            {"STAY_OUT": -0.90, "PIT_NOW": -0.10, "UNDERCUT": -0.50, "OVERCUT": -1.30}
-        )
-    }
-
-    assert rows["PIT_NOW"]["fill_pct"] == 100.0, "the winner fills the bar, in percent"
-    assert rows["OVERCUT"]["fill_pct"] == 6.0
-    assert rows["UNDERCUT"]["fill_pct"] == pytest.approx(66.7, abs=0.05)
-    for row in rows.values():
-        assert row["fill_pct"] == pytest.approx(row["fill"] * 100, abs=0.05), (
-            "the two fields must agree; they are one number in two units"
-        )
-
-
-def test_a_scenario_the_orchestrator_did_not_score_draws_nothing_and_prints_dashes():
-    """Absent is not zero, and an empty bar with `--` is how the Qt row says so."""
-    from src.pitwall.agents_view.decision import build_scenarios
-
-    rows = {row["key"]: row for row in build_scenarios({"PIT_NOW": 0.7, "STAY_OUT": 0.2})}
-
-    assert rows["OVERCUT"]["score"] == "--"
-    assert rows["OVERCUT"]["fill"] == 0.0
-    assert rows["OVERCUT"]["is_winner"] is False
-    assert [row["key"] for row in build_scenarios(None)] == [
-        "STAY_OUT",
-        "PIT_NOW",
-        "UNDERCUT",
-        "OVERCUT",
-    ], "all four rows exist even with no scores at all"
-
-
-def test_a_scored_last_place_is_distinguishable_from_a_scenario_nobody_scored():
-    """The claim the docstring above made and the pixels denied (#963).
-
-    Min-max sends the worst scored candidate to zero BY CONSTRUCTION, and
-    an absent one drew zero too, so `--` and `+0.29` rendered the same
-    empty track - a pixel diff over the two bar strips of the live window
-    found nought differing pixels. Asserting each row's own fill in
-    isolation cannot see that: the defect is that TWO rows agree, so the
-    assertion has to be about the pair.
-
-    The worst case is n = 2, where min-max collapses the whole scale.
-    """
-    from src.pitwall.agents_view.decision import build_scenarios
-
-    rows = {row["key"]: row for row in build_scenarios({"PIT_NOW": 0.71, "STAY_OUT": 0.29})}
-    scored_last, never_scored = rows["STAY_OUT"], rows["UNDERCUT"]
-
-    assert scored_last["is_scored"] and not never_scored["is_scored"]
-    assert scored_last["fill_pct"] > never_scored["fill_pct"], (
-        "a candidate the simulation scored must draw ink a candidate it never considered does not"
-    )
-    assert scored_last["score"] == "+0.29" and never_scored["score"] == "--"
-
-
-def test_an_unenacted_winner_loses_the_crown_and_says_so():
-    """The sprint-8 gate's P0 (#962).
-
-    A guardrail can overrule the Monte Carlo winner, and the panel that
-    explains the call used to keep crowning the overruled plan in full
-    ACCENT while the badge one card up said the opposite. The two panels
-    disagreed about which strategy the system was executing.
-
-    What must NOT change is the winner's fill: the simulation really did
-    score it highest, and hiding that would replace one lie with another.
-    """
-    from src.pitwall.agents_view.decision import build_scenarios
-
-    rows = {
-        row["key"]: row
-        for row in build_scenarios({"PIT_NOW": 0.71, "STAY_OUT": 0.29}, enacted_action="STAY_OUT")
-    }
-
-    assert rows["PIT_NOW"]["is_winner"], "the simulation's preference is still reported honestly"
-    assert rows["PIT_NOW"]["fill_pct"] == 100.0, "and it keeps the width it earned"
-    # `NOT TAKEN`, not `VETOED`: a veto names a mechanism this code cannot
-    # see. `guardrail_reason` reaches the window from no producer (#974) and
-    # the enacted action can differ because the synthesis chose otherwise.
-    assert rows["PIT_NOW"]["note"] == "NOT TAKEN"
-    assert not rows["PIT_NOW"]["is_enacted"]
-    assert rows["STAY_OUT"]["is_enacted"], "the call the orchestrator published takes the highlight"
-    assert rows["STAY_OUT"]["label_colour"] == "#a78bfa"
-    assert rows["PIT_NOW"]["label_colour"] != "#a78bfa", "the vetoed plan loses the regalia"
-
-
-def test_an_action_outside_the_four_scenarios_crowns_none_of_them():
-    """Guards against the #962 misread walking back in.
-
-    `ALERT` is the fifth member of the orchestrator's own action Literal
-    and it is not a scenario. The highlight fell back to the Monte Carlo
-    winner through the door left open for the IDLE case, so the panel
-    announced `PIT` as the enacted call on a lap the car was doing
-    something else entirely.
-    """
-    from src.pitwall.agents_view.decision import build_scenarios
-
-    rows = {
-        row["key"]: row
-        for row in build_scenarios({"PIT_NOW": 0.71, "STAY_OUT": 0.29}, enacted_action="ALERT")
-    }
-    assert not any(row["is_enacted"] for row in rows.values()), (
-        "no scenario was enacted, so no row may wear the crown"
-    )
-    assert rows["PIT_NOW"]["is_winner"] and rows["PIT_NOW"]["note"] == "NOT TAKEN"
-
-
-def test_a_tie_has_no_winner_and_invents_no_veto():
-    """`max` picked whichever key it met first.
-
-    Two equal scores are not a leader and a loser. The arbitrary winner
-    then marked the other `NOT TAKEN` - a claim about a decision nobody
-    made - and min-max, with nothing to spread, floored BOTH of the joint
-    best to 6%, which says the opposite of what a tie means.
-    """
-    from src.pitwall.agents_view.decision import build_scenarios
-
-    rows = {
-        row["key"]: row
-        for row in build_scenarios({"PIT_NOW": 0.5, "STAY_OUT": 0.5}, enacted_action="STAY_OUT")
-    }
-    assert not any(row["is_winner"] for row in rows.values()), "a tie has no winner"
-    assert all(row["note"] == "" for row in rows.values()), "and nothing to mark as not taken"
-    assert rows["PIT_NOW"]["fill_pct"] == rows["STAY_OUT"]["fill_pct"] == 100.0, (
-        "joint best draws joint full, not joint floor"
-    )
-    assert rows["STAY_OUT"]["is_enacted"], "the published action still takes the highlight"
-
-
-def test_with_no_veto_the_winner_keeps_the_crown_and_nothing_is_marked():
-    """The unvetoed path is the common one and must be untouched by #962."""
-    from src.pitwall.agents_view.decision import build_scenarios
-
-    scores = {"PIT_NOW": 0.71, "STAY_OUT": 0.29}
-    for action in ("PIT_NOW", None):
-        rows = {row["key"]: row for row in build_scenarios(scores, enacted_action=action)}
-        assert rows["PIT_NOW"]["is_enacted"] and rows["PIT_NOW"]["label_colour"] == "#a78bfa"
-        assert all(row["note"] == "" for row in rows.values()), (
-            f"nothing is vetoed when the enacted action is {action!r}"
-        )
-
-
-def test_the_action_badge_comes_from_classify_action_and_is_not_a_second_table():
-    """A hand-copied twin of that table lived in theme.py until 2026-08-01 and drifted."""
-    from src.arcade.strategy import classify_action
-    from src.pitwall.agents_view.decision import build_orchestrator
-
-    for action in ("STAY_OUT", "PIT_NOW", "UNDERCUT", "OVERCUT", "DNF", "SOMETHING_NEW"):
-        colour, label = classify_action(action)
-        view = build_orchestrator({"action": action, "confidence": 0.5})
-        assert view["action"] == label
-        assert view["action_colour"] == "#{:02x}{:02x}{:02x}".format(*colour)
-
-
-def test_pit_now_badge_uses_action_identity_not_alarm_colour():
-    from src.arcade.palette import ACCENT, DANGER, hex_str
-    from src.arcade.strategy import classify_action
-    from src.pitwall.agents_view.decision import build_orchestrator
-
-    colour, label = classify_action("PIT_NOW")
-    view = build_orchestrator({"action": "PIT_NOW", "confidence": 0.71})
-
-    assert colour == ACCENT
-    assert colour != DANGER
-    assert label == "PIT NOW"
-    assert view["action_colour"] == hex_str(ACCENT)
-
-
-# --- The reasoning tabs -----------------------------------------------------
 
 
 def _joined(segments) -> str:
@@ -1888,7 +825,6 @@ def test_each_reasoning_body_is_exact_and_has_one_neutral_segment(key, metrics, 
     else:
         expected = f"{prose}\n\n{metrics}" if prose else metrics
     segments = tabs[key]["segments"]
-    assert _joined(segments) == expected
     assert segments == [{"text": expected, "colour": DEFAULT_COLOUR, "bold": False}]
 
 
@@ -1905,7 +841,7 @@ def test_without_a_decision_all_six_reasoning_tabs_have_no_body(latest):
         ("radio", "Radio"),
         ("pit", "Pit"),
     ]
-    assert all(tab["segments"] == [] and _joined(tab["segments"]) == "" for tab in tabs)
+    assert all(tab["segments"] == [] for tab in tabs)
 
 
 @pytest.mark.parametrize("block", [None, {}])
@@ -1922,28 +858,6 @@ def test_absent_agent_outputs_keep_all_six_fallback_bodies(block):
         expected = "— no reasoning —" if tab["key"] == "orchestrator" else "— agent idle —"
         assert _joined(tab["segments"]) == expected
         assert tab["segments"] == [{"text": expected, "colour": DEFAULT_COLOUR, "bold": False}]
-
-
-def test_the_memory_block_appears_only_on_a_lap_where_the_call_changed():
-    """Unconditional display was measured as wallpaper, and it is the load-bearing field.
-
-    DecisionMemory leaves no trace in `reasoning` even when it drives the
-    call, so this block is the only place the continuity is visible.
-    """
-    from src.pitwall.agents_view.reasoning import build_reasoning
-
-    def body(plan_changed: bool) -> str:
-        latest = {
-            "reasoning": "the undercut window opens now",
-            "memory_block": "lap 22: STAY_OUT (0.58)",
-            "plan_changed": plan_changed,
-        }
-        tabs = {tab["key"]: tab for tab in build_reasoning(latest)}
-        return _joined(tabs["orchestrator"]["segments"])
-
-    assert "why this call changed" in body(True)
-    assert "lap 22: STAY_OUT (0.58)" in body(True)
-    assert "why this call changed" not in body(False)
 
 
 def test_a_tab_with_no_reasoning_still_shows_the_agents_numbers():
@@ -1973,153 +887,18 @@ def test_a_tab_with_no_reasoning_still_shows_the_agents_numbers():
     ]
 
 
-# --- The two embedded charts ------------------------------------------------
-
-
-def test_a_stub_lap_time_never_reaches_a_chart():
-    """One value orders of magnitude off flattens the real series to a hairline.
-
-    The TCN emits them on the first laps of a stint, and the guard is the
-    30-200 s window both Qt charts apply before plotting anything.
-    """
-    from src.pitwall.agents_view.charts import build_pace_series, build_tire_series
-
-    pace = build_pace_series({1: {"actual": 4000.0}, 2: {"actual": 81.0}, 3: {"actual": 2.0}})
-    tire = build_tire_series(
-        [
-            {"lap": 1, "lap_time_s": 4000.0, "compound": "MEDIUM"},
-            {"lap": 2, "lap_time_s": 81.0, "compound": "MEDIUM"},
-        ],
-        current_lap=2,
-        tire_out=None,
-    )
-
-    assert pace["actual"] == [[2.0, 81.0]]
-    assert tire["stints"][0]["points"] == [[2.0, 81.0]]
-
-
-def test_the_compound_change_is_a_break_and_not_a_colour_change_on_one_line():
-    """A single line would be drawn through the in-lap and the out-lap.
-
-    Those are neither the same length as each other nor as a racing lap,
-    so the segment between them is a straight line through a number that
-    never happened. One series per stint is the fix, and the colour break
-    is where the compound changed.
-    """
-    from src.pitwall.agents_view.charts import build_tire_series
-
-    rows = [
-        {"lap": 1, "lap_time_s": 81.0, "compound": "MEDIUM"},
-        {"lap": 2, "lap_time_s": 81.4, "compound": "MEDIUM"},
-        {"lap": 3, "lap_time_s": 83.0, "compound": "HARD"},
-        {"lap": 4, "lap_time_s": 82.2, "compound": "HARD"},
-    ]
-
-    stints = build_tire_series(rows, current_lap=4, tire_out=None)["stints"]
-
-    assert [stint["compound"] for stint in stints] == ["MEDIUM", "HARD"]
-    assert [len(stint["points"]) for stint in stints] == [2, 2]
-    assert stints[0]["colour"] != stints[1]["colour"]
-
-
-def test_a_missing_lap_time_does_not_split_a_stint_and_a_missing_compound_inherits():
-    from src.pitwall.agents_view.charts import build_tire_series
-
-    rows = [
-        {"lap": 1, "lap_time_s": 81.0, "compound": "SOFT"},
-        {"lap": 2, "lap_time_s": None, "compound": "SOFT"},
-        {"lap": 3, "lap_time_s": 81.5, "compound": None},
-    ]
-
-    stints = build_tire_series(rows, current_lap=3, tire_out=None)["stints"]
-
-    assert len(stints) == 1, "a gap in the measurement is not a pit stop"
-    assert stints[0]["compound"] == "SOFT"
-    assert [point[0] for point in stints[0]["points"]] == [1.0, 3.0]
-
-
-def test_the_trend_is_a_three_lap_centred_mean_with_min_periods_one():
-    """Heavier smoothing lags visibly over a 30-lap window, which defeats it.
-
-    The edges average over whatever exists so the line starts at the first
-    lap rather than at `window // 2`.
-    """
-    from src.pitwall.agents_view.charts import _rolling_mean
-
-    assert _rolling_mean([1.0, 2.0, 3.0, 10.0]) == pytest.approx([1.5, 2.0, 5.0, 6.5])
-    assert _rolling_mean([]) == []
-    assert _rolling_mean([7.0]) == [7.0]
-
-
-def test_the_cliff_band_is_anchored_on_the_current_lap():
-    """The percentiles are laps REMAINING, so the band is `lap + p`, not `p`."""
-    from src.pitwall.agents_view.charts import build_tire_series
-
-    cliff = build_tire_series(
-        [{"lap": 23, "lap_time_s": 81.0, "compound": "MEDIUM"}],
-        current_lap=23,
-        tire_out={"laps_to_cliff_p10": 4.0, "laps_to_cliff_p50": 6.0, "laps_to_cliff_p90": 9.0},
-    )["cliff"]
-
-    assert cliff == {"lo": 27.0, "hi": 32.0, "p50": 29.0}
-
-
-def test_an_early_stint_projection_suppresses_the_whole_annotation():
-    """The MC Dropout samples return tens of thousands of laps on lap 1-3.
-
-    An unreadable band is worse than none, and a zero would be a lap
-    number the chart could plot.
-    """
-    from src.pitwall.agents_view.charts import build_tire_series
-
-    rows = [{"lap": 2, "lap_time_s": 81.0, "compound": "MEDIUM"}]
-    absurd = {"laps_to_cliff_p10": 40000.0, "laps_to_cliff_p50": -3.0, "laps_to_cliff_p90": 90000.0}
-
-    assert build_tire_series(rows, current_lap=2, tire_out=absurd)["cliff"] is None
-    assert build_tire_series(rows, current_lap=None, tire_out=absurd)["cliff"] is None
-    assert build_tire_series(rows, current_lap=2, tire_out=None)["cliff"] is None
-
-
-def test_the_lap_axis_stops_just_past_the_band_and_not_a_hundred_laps_later():
-    """The deliberate deviation from Qt, asserted so it cannot drift back.
-
-    `tire_chart.py` extends the axis by the whole 100-lap horizon whenever
-    a band is visible, which on lap 23 runs the axis to 123 and squeezes
-    the stint into eight per cent of the width. It fires on every normal
-    cliff, not just a bad one.
-    """
-    from src.pitwall.agents_view.charts import build_tire_series
-
-    series = build_tire_series(
-        [{"lap": lap, "lap_time_s": 81.0, "compound": "MEDIUM"} for lap in range(14, 24)],
-        current_lap=23,
-        tire_out={"laps_to_cliff_p10": 4.0, "laps_to_cliff_p50": 6.0, "laps_to_cliff_p90": 9.0},
-    )
-
-    assert series["x_range"] == [13.5, 35.0]
-
-
-def test_the_pace_series_are_independent_so_a_missing_prediction_draws_nothing():
-    """A lap with an actual and no prediction must not pull the dashed line to zero."""
-    from src.pitwall.agents_view.charts import build_pace_series
-
-    series = build_pace_series(
-        {
-            21: {"actual": 81.0},
-            22: {"actual": 81.2, "pred": 81.1, "ci_p10": 80.6, "ci_p90": 81.6},
-            23: {"pred": 81.3},
-        }
-    )
-
-    assert series["actual"] == [[21.0, 81.0], [22.0, 81.2]]
-    assert series["pred"] == [[22.0, 81.1], [23.0, 81.3]]
-    assert series["band"] == [[22.0, 80.6, 81.6]], "a band needs both bounds"
-
-
-@pytest.mark.parametrize("separator", ["\n", "\r\n", "\r"])
-@pytest.mark.parametrize("plan_changed", [False, True])
-@pytest.mark.parametrize("memory", [None, "", "lap 22: STAY_OUT (0.58)"])
-def test_reasoning_preserves_memory_text_and_line_breaks(separator, plan_changed, memory):
+@pytest.mark.parametrize("plan_changed", [False, True], ids=["held", "changed"])
+@pytest.mark.parametrize(
+    ("memory", "separator"),
+    [
+        pytest.param(None, None, id="absent"),
+        pytest.param("", None, id="empty"),
+        pytest.param("lap 22: STAY_OUT (0.58)", "\n", id="lf"),
+        pytest.param("lap 22: STAY_OUT (0.58)", "\r\n", id="crlf"),
+        pytest.param("lap 22: STAY_OUT (0.58)", "\r", id="cr"),
+    ],
+)
+def test_reasoning_preserves_memory_text_and_line_breaks(memory, separator, plan_changed):
     """Memory remains raw text, including whitespace and markup-like characters."""
     from src.pitwall.agents_view.reasoning import DEFAULT_COLOUR, build_reasoning
 
@@ -2138,285 +917,11 @@ def test_reasoning_preserves_memory_text_and_line_breaks(separator, plan_changed
     if plan_changed and memory:
         expected += "\n\n--- why this call changed ---\n" + memory_block
     segments = build_reasoning(latest)[0]["segments"]
-    assert _joined(segments) == expected
     assert segments == [{"text": expected, "colour": DEFAULT_COLOUR, "bold": False}]
 
 
-# --- A restarted producer must not leave the last race on the charts --------
-#
-# `host.get_tick` deliberately follows a restarted producer: relaunching the
-# arcade with the windows open must not leave them frozen on a dead race. Band
-# 4 evicts client-side because `FrameClock` sees the frame index jump
-# backwards. This accumulator lives in the HOST process, which does not
-# restart with the arcade, so nothing here ever heard about it - the twin that
-# never got the signal, and the fix for the frozen window is what armed it.
-
-
-def _other_race_payload(seq: int, lap: int) -> dict:
-    """A DIFFERENT race, as a relaunched arcade would send it."""
-    payload = _payload(seq=seq, lap=lap, latest=_latest(lap))
-    payload["arcade"]["gp_name"] = "Suzuka"
-    payload["strategy"]["start"] = {"gp": "Suzuka", "year": 2025, "driver": "NOR"}
-    return payload
-
-
-def test_a_different_race_does_not_inherit_the_last_ones_laps():
-    """Measured before the fix: a `Suzuka · 2025` header over Melbourne's
-    laps 14-23, with lap 20 reading Melbourne's pace."""
-    from src.pitwall.agents_view import AgentsViewBuilder
-
-    builder = AgentsViewBuilder()
-    for lap in range(14, 24):
-        builder.build(_payload(seq=lap, lap=lap), "Connected")
-    melbourne = builder.build(_payload(seq=30, lap=23), "Connected")
-    assert len(melbourne["history"]["pace"]) >= 9, "the fixture never accumulated anything"
-
-    suzuka = builder.build(_other_race_payload(seq=1, lap=3), "Connected")
-    laps = [row["lap"] for row in suzuka["history"]["pace"]]
-    assert laps == [3], f"the new race inherited {laps}"
-
-
-def test_the_same_race_relaunched_is_a_restart_too():
-    """`start` is identical, so only the sequence can tell.
-
-    It cannot be confused with a rewind: `seq` counts messages the producer
-    SENT, so within one run it only rises. A rewind moves the frame index and
-    must evict nothing - the case the test below pins.
-    """
-    from src.pitwall.agents_view import AgentsViewBuilder
-
-    builder = AgentsViewBuilder()
-    for lap in range(14, 24):
-        builder.build(_payload(seq=lap, lap=lap), "Connected")
-
-    relaunched = builder.build(_payload(seq=1, lap=2), "Connected")
-    laps = [row["lap"] for row in relaunched["history"]["pace"]]
-    assert laps == [2], f"the relaunched run inherited {laps}"
-
-
-def test_a_rewind_inside_one_run_still_evicts_nothing():
-    """The deliberate behaviour this fix must not break.
-
-    The laps ahead of a backwards seek are real, deterministic observations,
-    and the predictions among them are broadcast exactly once. A rewind moves
-    `frame_index`; the sequence keeps rising, which is what makes the two
-    events distinguishable at all.
-    """
-    from src.pitwall.agents_view import AgentsViewBuilder
-
-    builder = AgentsViewBuilder()
-    for lap in range(14, 24):
-        builder.build(_payload(seq=lap, lap=lap), "Connected")
-
-    rewound = _payload(seq=99, lap=15)
-    rewound["playback"]["frame_index"] = 10
-    view = builder.build(rewound, "Connected")
-    laps = [row["lap"] for row in view["history"]["pace"]]
-    assert max(laps) == 23, f"a rewind evicted the future: {laps}"
-
-
-def test_the_stale_lap_that_setdefault_would_have_made_permanent():
-    """The half of the defect that never self-corrected.
-
-    `seed_from_tail` uses `setdefault` on purpose, so a lap whose only carrier
-    in the NEW run is the history tail keeps whatever the DEAD run left there.
-    Asserting the VALUE, not the lap count: a store that still holds lap 18
-    at Melbourne's 81.18 under a Suzuka header is the actual damage.
-    """
-    from src.pitwall.agents_view import AgentsViewBuilder
-
-    builder = AgentsViewBuilder()
-    for lap in range(14, 24):
-        builder.build(_payload(seq=lap, lap=lap), "Connected")
-
-    fresh = _other_race_payload(seq=1, lap=3)
-    fresh["strategy"]["history_tail"] = [
-        {"lap_number": 18, "lap_time_s": 92.18, "tyre_life": 4, "compound": "MEDIUM"}
-    ]
-    view = builder.build(fresh, "Connected")
-    lap18 = next((row for row in view["history"]["pace"] if row["lap"] == 18), None)
-    assert lap18 is not None and lap18["actual"] == 92.18, (
-        f"lap 18 kept the dead race's number: {lap18}"
-    )
-
-
-def test_the_pace_chart_paints_the_own_car_in_its_own_team_colour():
-    """The actual line identifies a CAR, so it takes the car's colour off the wire.
-
-    The line was `palette.INFO` unconditionally, on a window whose sibling
-    already painted the same car in its team colour: the DATA tower, the track
-    ring and the race trace all render NOR papaya, and this chart rendered him
-    blue. `driver_colors` has been on every tick since the arcade published it;
-    nothing under `src/pitwall` read it.
-
-    Compared against the WIRE value rather than against membership of the
-    palette, because every team colour is in the palette and a membership check
-    cannot tell papaya from the blue it replaced.
-    """
-    payload = _payload()
-    payload["arcade"]["driver_colors"] = {"NOR": [255, 128, 0], "PIA": [255, 128, 0]}
-
-    view = _host(payload).get_agents_view(-1)
-
-    assert view["charts"]["pace"]["actual_colour"] == "#ff8000", (
-        "the actual line must be the main driver's team colour from the wire"
-    )
-    # The prediction is the MODEL's identity, not the car's, so it must not move
-    # with the driver. Asserted here rather than in its own test because the
-    # thing worth pinning is that the two did not become one colour.
-    assert view["charts"]["pace"]["pred_colour"] != "#ff8000"
-
-
-def test_the_pace_chart_degrades_when_the_wire_has_no_colour_for_the_car():
-    """Three absences, one answer, and it must not be a team's colour.
-
-    A driver missing from the map, an empty map, and a tick before the arcade
-    block carries either. The degrade is `palette.INFO`, which is also the boot
-    view's value, so the window has ONE no-wire colour rather than two - and it
-    sits far enough from every colour on the wire that a reader cannot mistake
-    it for a real answer.
-    """
-    from src.pitwall.agents_view.charts import ACTUAL_COLOUR
-
-    absent = _payload()
-    absent["arcade"]["driver_colors"] = {"PIA": [255, 128, 0]}
-    empty = _payload()
-    empty["arcade"]["driver_colors"] = {}
-
-    for name, payload in (("driver absent", absent), ("empty map", empty), ("no key", _payload())):
-        colour = _host(payload).get_agents_view(-1)["charts"]["pace"]["actual_colour"]
-        assert colour == ACTUAL_COLOUR, f"{name} must degrade, not raise or invent: {colour}"
-
-
-def test_a_contingency_reaches_the_window_with_the_orchestrators_own_action_label():
-    """`PIT_NOW` on the wire must read `PIT NOW` on the glass, as the badge does.
-
-    Through `classify_action`, never a hand-written table: a second copy of the
-    action labels is the twin this file's own module docstring warns about. The
-    COLOUR is deliberately not taken from it - a branch that is not happening
-    must not wear the live call's identity.
-    """
-    view = _host(_payload()).get_agents_view(-1)
-    rows = view["contingencies"]["rows"]
-
-    assert len(rows) == 2, f"the fixture's two branches must both arrive: {rows}"
-    assert rows[0]["switch_to"] == "PIT NOW", (
-        f"the wire's enum must reach the glass as the orchestrator's own label: {rows[0]}"
-    )
-    assert rows[1]["switch_to"] == "STAY OUT"
-    assert rows[0]["priority"] == "HIGH"
-    # Producer order, not sorted: the orchestrator owns the ordering signal.
-    assert [row["priority"] for row in rows] == ["HIGH", "MEDIUM"]
-    assert view["contingencies"]["empty"] is None, "rows and an empty sentence cannot coexist"
-    assert view["contingencies"]["risks"] == [
-        "rejoin into traffic",
-        "the cliff arrives before the stop",
-    ], "the risks reach the body as plain lines, not as a popup"
-
-
-def test_a_contingency_reaches_the_window_as_text_and_never_as_markup():
-    """LLM free text, rendered as a React text node, so nothing is escaped here.
-
-    Both halves matter and each catches the opposite mistake. Escaping in the
-    builder would put the characters `&lt;img` on the glass; a
-    `dangerouslySetInnerHTML` in the card would execute the tag. The card is
-    checked as SOURCE because no Python test can see the TSX.
-    """
-    hostile = _latest()
-    hostile["contingencies"] = [
-        {
-            "trigger": _HOSTILE,
-            "switch_to": "PIT_NOW",
-            "priority": "HIGH",
-            "rationale": _HOSTILE,
-        }
-    ]
-    hostile["key_risks"] = [_HOSTILE]
-
-    row = _host(_payload(latest=hostile)).get_agents_view(-1)["contingencies"]["rows"][0]
-
-    assert "<img" in row["trigger"], "the text arrives verbatim, as data"
-    assert "&lt;" not in row["trigger"], (
-        "escaped here it would render as the characters &lt;img on the glass"
-    )
-    assert "&lt;" not in row["rationale"]
-
-    card = (
-        Path(__file__).resolve().parents[2]
-        / "src/pitwall/ui/src/features/agents/ContingenciesCard.tsx"
-    ).read_text("utf-8")
-    assert "dangerouslySetInnerHTML" not in card, (
-        "the card renders text nodes; raw HTML here would execute what the LLM wrote"
-    )
-
-
-def test_two_kinds_of_empty_are_two_different_sentences():
-    """No call at all and a call that planned no branches are different facts.
-
-    The no-LLM profile emits `contingencies=[]` by construction, so the second is
-    routine rather than an error. Both branches carry the SAME key set, which is
-    the house empty-state rule: a renderer must never have to test for a missing
-    key.
-    """
-    no_call = _host(_payload(latest={})).get_agents_view(-1)["contingencies"]
-    no_branches = _latest()
-    no_branches["contingencies"] = []
-    no_branches["key_risks"] = []
-    planned_none = _host(_payload(latest=no_branches)).get_agents_view(-1)["contingencies"]
-
-    assert set(no_call) == set(planned_none) == {"rows", "risks", "empty"}
-    assert no_call["rows"] == planned_none["rows"] == []
-    assert no_call["empty"] and planned_none["empty"], "both branches say something"
-    assert no_call["empty"] != planned_none["empty"], (
-        f"one sentence for two facts: {no_call['empty']!r}"
-    )
-    assert planned_none["risks"] == [], "no risks means no block, not an empty heading"
-
-
-def test_every_rolling_per_lap_store_is_trimmed():
-    """The trim iterates a hardcoded tuple, so a new store is silently unbounded.
-
-    Introspected rather than listed, so the NEXT store cannot be forgotten
-    either. `_compound_by_lap` is the one named exception and it is exempt for a
-    reason the class docstring gives: the PLAN lane draws the whole race, so a
-    lap-1 stint must still be describable on lap 57.
-    """
-    from src.pitwall.agents_view.history import KEEP_LAPS, LapHistory
-
-    history = LapHistory()
-    for lap in range(1, KEEP_LAPS + 11):
-        history.ingest_latest(
-            {
-                "lap_number": lap,
-                "lap_time_s": 81.0,
-                "compound": "MEDIUM",
-            }
-        )
-
-    rolling = {
-        name: store
-        for name, store in vars(history).items()
-        if isinstance(store, dict) and store and all(isinstance(key, int) for key in store)
-    }
-    assert len(rolling) >= 3, f"the introspection found no stores to check: {list(rolling)}"
-    for name, store in rolling.items():
-        if name == "_compound_by_lap":
-            assert len(store) > KEEP_LAPS, "the compound map is deliberately unbounded"
-            continue
-        assert len(store) == KEEP_LAPS, (
-            f"{name} is a rolling store and is not being trimmed: {len(store)} laps"
-        )
-
-
 def test_the_routing_roster_is_the_routers_own_conditional_agents():
-    """`ROUTING_LANES` must name the same agents as the router's `activate.add(...)` calls.
-
-    `build_cards` gates the PIT and RAG cards on these ids and used to carry its
-    own copies of the strings. Parsed with `ast` rather than imported: importing
-    the orchestrator pulls the whole LLM stack, which is why the wire-contract
-    tests next door use the same technique. A router that learns a third
-    conditional agent must not leave a card permanently idle.
-    """
+    """Compare the card routing IDs with the router without cold-importing the model stack."""
     import ast
 
     source = (
@@ -2447,20 +952,7 @@ def test_the_routing_roster_is_the_routers_own_conditional_agents():
 
 
 def test_no_radio_body_line_can_outgrow_the_card():
-    """A body line is budgeted whole, prefix included, or it wraps into the charts.
-
-    The 70-character cap bounds the MESSAGE. Every line also carries a prefix
-    built from wire text (`RCM L23 {label}: `, `{driver} {intent}: "`), and
-    `_rcm_label` reads `flag` or `event_type` straight off the feed with no
-    bound at all. At two grid columns the slack hid it; at one column the
-    rendered line runs past the card, and `.agent-line` carries
-    `overflow-wrap: anywhere` over a content-sized grid row, so the overflow
-    comes out of the PACE and TIRE charts rather than out of the transcript.
-
-    The hostile strings here are the shape the wire can actually produce: an
-    `event_type` is a structured token nobody bounds, and the N21 intent is a
-    classifier label.
-    """
+    """Bound the entire formatter line and keep room for the message after a long prefix."""
     from src.pitwall.agent_formatters import BODY_LINE_LIMIT, format_radio
 
     block = {
@@ -2495,84 +987,3 @@ def test_no_radio_body_line_can_outgrow_the_card():
     for line in transcript:
         _, _, tail = line.partition(": ")
         assert len(tail.strip('"')) >= 20, f"the message keeps its floor: {line!r}"
-
-
-def _rejoin_payload(**over):
-    block = {
-        "slot": 3,
-        "from_position": 1,
-        "band": 0,
-        "ahead": {"driver": "VER", "gap_s": -4.5},
-        "behind": {"driver": "RUS", "gap_s": 4.1},
-        "rivals_used": 16,
-    }
-    block.update(over)
-    return block
-
-
-def test_the_pit_exit_card_stays_up_on_a_stay_out_lap():
-    """The readout is a hypothetical, and a stay-out lap is when it is asked.
-
-    The obvious #962 rule -- never assert a rejoin on a lap whose call is not a
-    stop -- was rejected during design: enforced literally it blanks the card on
-    exactly the laps a strategist is deciding whether to box. What keeps it
-    honest instead is the qualifier, which the builder emits as data because it
-    is the sentence that turns a forecast into a question.
-    """
-    from src.pitwall.agents_view.decision import build_pit_exit
-
-    view = build_pit_exit({"action": "STAY_OUT", "pit_exit": _rejoin_payload()})
-
-    assert view["state"] == "ready", f"the card idled on a stay-out lap: {view}"
-    assert view["qualifier"] == "if we box now"
-    assert view["headline"] == "P1 → P3"
-
-
-def test_the_pit_exit_card_says_why_it_has_nothing_to_show():
-    """Four absences, four sentences, and never a number-shaped placeholder.
-
-    They are different facts to a reader: no decision yet, a decision whose
-    scoring never ran the projection, an old host with no such field, and a lap
-    whose regime makes the green-flag rejoin the wrong thing to price.
-    """
-    from src.pitwall.agents_view.decision import build_pit_exit
-
-    states = {
-        "no call": build_pit_exit(None),
-        "alert": build_pit_exit({"action": "ALERT", "pit_exit": _rejoin_payload()}),
-        "legacy": build_pit_exit({"action": "STAY_OUT"}),
-        "neutralised": build_pit_exit(
-            {"action": "PIT_NOW", "pit_exit": _rejoin_payload()}, "SAFETY CAR"
-        ),
-    }
-
-    for name, view in states.items():
-        assert view["state"] == "idle", f"{name} rendered as data: {view}"
-        assert view["note"].strip(), f"{name} idled without saying why"
-        assert "headline" not in view, f"{name} carried a position anyway: {view}"
-
-    assert len({v["note"] for v in states.values()}) >= 3, (
-        f"the absences have to read differently: {[v['note'] for v in states.values()]}"
-    )
-
-
-def test_the_band_only_appears_when_the_draws_disagree():
-    """A ±0 on seven laps in ten teaches the eye to skip the ±2 that matters."""
-    from src.pitwall.agents_view.decision import build_pit_exit
-
-    firm = build_pit_exit({"action": "PIT_NOW", "pit_exit": _rejoin_payload(band=0)})
-    spread = build_pit_exit({"action": "PIT_NOW", "pit_exit": _rejoin_payload(band=2)})
-
-    assert firm["band"] == "", f"a settled slot draws no band: {firm}"
-    assert spread["band"] == "±2"
-
-
-def test_a_missing_neighbour_is_absent_rather_than_a_zero():
-    """Rejoining into the lead has no car ahead, and 0.0 s is a real gap."""
-    from src.pitwall.agents_view.decision import build_pit_exit
-
-    view = build_pit_exit({"action": "PIT_NOW", "pit_exit": _rejoin_payload(ahead=None)})
-
-    sides = [row["side"] for row in view["rows"]]
-    assert sides == ["behind"], f"an empty side must not render a row: {view['rows']}"
-    assert view["rows"][0]["gap"] == "4.1s", "the sign is spent on the word, not shown"

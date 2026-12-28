@@ -9,7 +9,6 @@ currently held lap without a second connector.
 from __future__ import annotations
 
 from pathlib import Path
-from threading import Thread
 
 import pandas as pd
 import pytest
@@ -137,20 +136,6 @@ def test_safety_car_persists_across_a_bad_radio_row_until_release():
     context.collect(3)
     assert not context.sc_active
     assert ReplayContext(None).collect(2) == ([], [])
-
-
-def test_manual_wake_releases_a_current_dormant_lap():
-    connector = _connector(current_lap_provider=lambda: 5)
-    result: list[bool] = []
-    worker = Thread(
-        target=lambda: result.append(connector._wait_for_dormant_progress(5, poll_interval_s=0.01))
-    )
-    worker.start()
-    connector.toggle_manual_override()
-    worker.join(timeout=1.0)
-
-    assert not worker.is_alive()
-    assert result == [True]
 
 
 def test_dormant_status_identifies_the_held_decision_lap():

@@ -1,37 +1,10 @@
-"""Hardening tests for the Pit Strategy Agent — #432, #450, #465 (F6), #476.
-
-No LLM calls, no ReAct invocation, no orchestrator run. Every test exercises a pure
-function or a private builder method directly:
-
-#432 — `_parse_tool_outputs` latched onto the FIRST `P(undercut_success)=` match and
-never tracked which driver it belonged to, so `undercut_target` was assembled from the
-POSITIONAL `rival_ahead` candidate instead of the rival N16 actually scored highest.
-`score_undercut_tool` now embeds `candidate=<driver_y>` in its return string so the
-parser can track the argmax (driver, prob) pair across every rival scored in one run.
-
-#476 — `predict_pit_duration_tool`, `score_undercut_tool` and `recommend_compound_tool`
-all accept free-text driver codes from the LLM with no guard against naming a car that
-is not (or no longer) on track. Applies the same `_live_drivers` refusal shape
-`score_undercut_tool` already used. `predict_pit_duration_tool`'s `under_sc` argument is
-also LLM free text; it is now cross-checked against `self.sc_currently_active`, the
-RCM-confirmed ground truth set for the duration of one real `_run_core` invocation.
-
-#450 — `_build_pit_duration_features` fed N15 two FROZEN constants: `tight_pit_box`
-was hardcoded 0 and `team_year_median` was always the 2.8s fallback, regardless of
-which circuit, team or year was actually asked about. Both are now real lookups:
-`tight_pit_box` checks the (slug-resolved) circuit against N15's trained Monaco/
-Singapore/Hungary set, and `team_year_median` is aggregated from the raw per-GP
-pitstops.parquet files at `PitAgentCFG.__post_init__` time.
-
-#465 (F6) — `run_from_state`'s `d.get('position', 20)` used a SEARCHABLE sentinel: a
-missing position silently became P20, and `driver_pos - 1 == 19` could then match a
-REAL P19 rival, inventing a rival-ahead relationship for a car whose position was
-actually unknown. The fix propagates `None` instead and skips the rival lookup.
-"""
+"""N28 tool parsing, live-driver guards and pit-duration features."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -42,25 +15,6 @@ _HAS_UNDERCUT_DATA = (
     ROOT / "data" / "processed" / "undercut_labeled" / "undercut_clean.parquet"
 ).exists()
 _HAS_RAW_PITSTOPS = any((ROOT / "data" / "raw").glob("*/*/pitstops.parquet"))
-
-# PitAgentCFG.__post_init__ loads the N15/N16 model bundles, the undercut training
-# parquet, and now scans data/raw/<year>/<GP>/pitstops.parquet too. All of that comes
-# from Hugging Face Hub on first run, not from git, so a CI runner without data/ skips
-# this whole module rather than failing on missing fixtures.
-pytestmark = pytest.mark.skipif(
-    not (_HAS_MODELS and _HAS_UNDERCUT_DATA and _HAS_RAW_PITSTOPS),
-    reason=(
-        "needs data/models/pit_prediction/, data/processed/undercut_labeled/, and "
-        "data/raw/<year>/<GP>/pitstops.parquet (data/ comes from HF, not git)"
-    ),
-)
-
-
-class _FakeToolMessage:
-    """Minimal stand-in for a LangChain ToolMessage — only `.content` is read."""
-
-    def __init__(self, content: str) -> None:
-        self.content = content
 
 
 def _one_row_laps_df(driver: str, lap_number: int) -> pd.DataFrame:
@@ -78,72 +32,40 @@ def _one_row_laps_df(driver: str, lap_number: int) -> pd.DataFrame:
 
 
 @pytest.fixture(scope="module")
-def pit_agent():
-    """A real PitStrategyAgent — real N15/N16 models, real aggregated lookups.
+def pit_config():
+    if not (_HAS_MODELS and _HAS_UNDERCUT_DATA and _HAS_RAW_PITSTOPS):
+        pytest.skip("requires local N15/N16 models, undercut labels and raw pit stops")
 
-    Module-scoped: constructing it loads several joblib model bundles and now also
-    scans every raw pitstops.parquet, so tests share one instance and only mutate the
-    per-call state (laps_df / session_meta / _live_drivers) each test needs.
-    """
-    from src.agents.pit_strategy_agent import PitStrategyAgent
+    from src.agents.pit_strategy_agent import PitAgentCFG
 
-    return PitStrategyAgent()
+    return PitAgentCFG()
 
 
-# ---------------------------------------------------------------------------
-# #432 — undercut_target must be the argmax-scored driver, not the first one seen
-# ---------------------------------------------------------------------------
+@pytest.fixture
+def pit_agent(pit_config, monkeypatch):
+    from src.agents import pit_strategy_agent as pit
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pit, "PitAgentCFG", lambda: pit_config)
+        return pit.PitStrategyAgent()
 
 
-def test_parse_tool_outputs_tracks_the_argmax_undercut_driver():
-    """Two rivals scored in one run: the HIGHER-probability driver must win.
-
-    Before #432, only the FIRST P(undercut_success) match was kept and the driver it
-    belonged to was never recorded at all — undercut_target came from the positional
-    rival_ahead candidate built for the prompt, which can name either rival depending
-    on race state, independent of which one N16 actually favoured.
-    """
+@pytest.mark.parametrize(
+    "candidates", [("SAI", "HAM"), ("HAM", "SAI")], ids=["best-last", "best-first"]
+)
+def test_parse_tool_outputs_tracks_the_argmax_undercut_driver(candidates):
     from src.agents.pit_strategy_agent import _parse_tool_outputs
 
+    scores = {"SAI": "0.310", "HAM": "0.680"}
     messages = [
-        _FakeToolMessage(
-            "candidate=SAI | P(undercut_success)=0.310 | threshold=0.522 | "
-            "pos_gap=2 | tyre_life_diff=+3 laps | verdict=NO"
-        ),
-        _FakeToolMessage(
-            "candidate=HAM | P(undercut_success)=0.680 | threshold=0.522 | "
-            "pos_gap=1 | tyre_life_diff=-2 laps | verdict=YES"
-        ),
+        SimpleNamespace(content=f"candidate={driver} | P(undercut_success)={scores[driver]}")
+        for driver in candidates
     ]
 
     parsed = _parse_tool_outputs(messages)
 
     assert parsed["undercut_target"] == "HAM"
     assert parsed["undercut_prob"] == pytest.approx(0.680)
-
-
-def test_parse_tool_outputs_argmax_is_order_independent():
-    """The SAME two candidates in reverse order must still pick the higher probability.
-
-    Guards against a regression that accidentally keeps "first seen" semantics instead
-    of a true argmax (e.g. `>` vs never updating after the first match).
-    """
-    from src.agents.pit_strategy_agent import _parse_tool_outputs
-
-    messages = [
-        _FakeToolMessage(
-            "candidate=HAM | P(undercut_success)=0.680 | threshold=0.522 | "
-            "pos_gap=1 | tyre_life_diff=-2 laps | verdict=YES"
-        ),
-        _FakeToolMessage(
-            "candidate=SAI | P(undercut_success)=0.310 | threshold=0.522 | "
-            "pos_gap=2 | tyre_life_diff=+3 laps | verdict=NO"
-        ),
-    ]
-
-    parsed = _parse_tool_outputs(messages)
-
-    assert parsed["undercut_target"] == "HAM"
 
 
 def test_validate_undercut_target_drops_a_car_not_on_track(pit_agent):
@@ -223,8 +145,7 @@ def test_a_live_driver_is_not_refused_by_the_guard(pit_agent):
         }
     )
 
-    assert "REFUSED" not in result
-    assert "physical_stop" in result
+    assert result.startswith("physical_stop:")
 
 
 def test_predict_pit_duration_tool_trusts_the_rcm_over_the_llm(pit_agent, monkeypatch):
@@ -311,8 +232,6 @@ def test_team_year_median_is_aggregated_from_real_pit_data(pit_agent):
     actually vary the feature with the input.
     """
     cfg = pit_agent.cfg
-    assert cfg.team_year_median, "aggregation must find at least one real (team, year) combo"
-
     ferrari_2024 = cfg.team_year_median.get(("Ferrari", 2024))
     assert ferrari_2024 is not None, "Ferrari raced in 2024; raw pit data must cover it"
     assert ferrari_2024 != pytest.approx(cfg.team_year_median_fallback)
@@ -330,57 +249,31 @@ def test_team_year_median_is_aggregated_from_real_pit_data(pit_agent):
 # ---------------------------------------------------------------------------
 
 
-def _stub_run_core(monkeypatch, captured: dict) -> None:
-    """Replace PitStrategyAgent._run_core with a recorder, so run_from_state can be
-    exercised end-to-end up to (and including) the rival_ahead computation without
-    ever reaching the LangGraph ReAct agent or an LLM endpoint.
+@pytest.mark.parametrize(
+    ("driver_state", "rival_position", "expected_rival"),
+    [
+        pytest.param({"compound": "MEDIUM"}, 19, "no rival in range", id="missing-position"),
+        pytest.param({"compound": "MEDIUM", "position": 5}, 4, "HAM", id="known-position"),
+    ],
+)
+def test_run_from_state_selects_a_rival_only_for_known_position(
+    pit_agent, monkeypatch, driver_state, rival_position, expected_rival
+):
+    from langchain_core.messages import AIMessage
 
-    Args:
-        monkeypatch: The pytest monkeypatch fixture.
-        captured: Dict the fake _run_core writes its `rival` argument into.
-    """
-    from src.agents.pit_strategy_agent import PitStrategyAgent, PitStrategyOutput
+    from src.agents.pit_strategy_agent import PitStrategyOutput
 
-    def fake_run_core(
-        self,
-        driver,
-        lap_number,
-        compound,
-        rival,
-        sc_prob,
-        laps_cliff,
-        sc_currently_active=False,
-        vsc_active=False,
-    ):
-        captured["rival"] = rival
-        return PitStrategyOutput(
-            action="STAY_OUT",
-            recommended_lap=None,
-            compound_recommendation="MEDIUM",
-            stop_duration_p05=0.0,
-            stop_duration_p50=0.0,
-            stop_duration_p95=0.0,
-            undercut_prob=None,
-            undercut_target=None,
-            sc_reactive=False,
-            reasoning="",
-        )
+    def invoke(payload):
+        prompt = payload["messages"][0].content
+        race_data = json.loads(prompt.rsplit("\n", 1)[-1])
+        assert race_data["rival_ahead"] == expected_rival
+        return {"messages": [AIMessage(content="ACTION: PIT_NOW\nCOMPOUND: HARD")]}
 
-    monkeypatch.setattr(PitStrategyAgent, "_run_core", fake_run_core)
-
-
-def test_run_from_state_rival_ahead_is_none_when_position_is_missing(pit_agent, monkeypatch):
-    """A driver with no known position must not resolve rival_ahead via a fake P20.
-
-    Before the fix, `d.get('position', 20)` handed a REAL P19 rival a rival-ahead
-    relationship it never earned, purely because 20 - 1 happens to equal 19.
-    """
-    captured: dict = {}
-    _stub_run_core(monkeypatch, captured)
-
-    laps_df = pd.DataFrame([{"Driver": "NOR", "LapNumber": 30}])
+    monkeypatch.setattr(pit_agent, "get_react_agent", lambda: SimpleNamespace(invoke=invoke))
+    # Keep positional evidence in lap_state so the frame cannot supply a fallback rival.
+    laps = pd.DataFrame([{"Driver": "NOR", "LapNumber": 30, "Position": None}])
     lap_state = {
-        "driver": {"compound": "MEDIUM"},  # no 'position' key at all
+        "driver": driver_state,
         "session_meta": {
             "driver": "NOR",
             "gp_name": "Budapest",
@@ -389,40 +282,12 @@ def test_run_from_state_rival_ahead_is_none_when_position_is_missing(pit_agent, 
             "team": "McLaren",
         },
         "lap_number": 30,
-        # A real rival at P19 — this must NOT be picked as "the car ahead" just
-        # because the dead default made driver_pos - 1 equal 19.
-        "rivals": [{"driver": "HAM", "position": 19, "team": "Mercedes"}],
+        "rivals": [{"driver": "HAM", "position": rival_position, "team": "Mercedes"}],
     }
 
-    pit_agent.run_from_state(lap_state, laps_df)
+    result = pit_agent.run_from_state(lap_state, laps)
 
-    assert captured["rival"] is None, (
-        "a missing position must not invent a rival-ahead via the old fake P20 default"
-    )
-
-
-def test_run_from_state_rival_ahead_resolves_when_position_is_known(pit_agent, monkeypatch):
-    """Regression guard: a KNOWN position must still resolve the real rival ahead.
-
-    The #465/F6 fix must not overcorrect into never finding a rival at all.
-    """
-    captured: dict = {}
-    _stub_run_core(monkeypatch, captured)
-
-    laps_df = pd.DataFrame([{"Driver": "NOR", "LapNumber": 30}])
-    lap_state = {
-        "driver": {"compound": "MEDIUM", "position": 5},
-        "session_meta": {
-            "driver": "NOR",
-            "gp_name": "Budapest",
-            "total_laps": 70,
-            "year": 2024,
-            "team": "McLaren",
-        },
-        "lap_number": 30,
-        "rivals": [{"driver": "HAM", "position": 4, "team": "Mercedes"}],
-    }
-
-    pit_agent.run_from_state(lap_state, laps_df)
-
-    assert captured["rival"] == "HAM"
+    assert isinstance(result, PitStrategyOutput)
+    assert result.action == "PIT_NOW"
+    assert result.recommended_lap == 30
+    assert result.compound_recommendation == "HARD"

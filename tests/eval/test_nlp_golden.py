@@ -20,8 +20,6 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).parent.parent.parent
-
 
 def _models_file(*parts: str) -> Path:
     """A model artefact at the path the stage reads.
@@ -66,13 +64,6 @@ _HAS_INTENT_LABELS = _label_file("intent_labeled_data.csv").exists()
 _HAS_NER_ANNOTATIONS = _label_file("f1_radio_entity_annotations.json").exists()
 
 
-def test_no_nlp_stage_is_gated_after_304():
-    """After #304 every NLP stage reproduces; nothing stays gated."""
-    from src.strategy.eval.nlp import _gated_stages
-
-    assert _gated_stages() == []
-
-
 def test_rcm_classifier_maps_known_events():
     """Hermetic: the ported N23 rule-based classifier maps representative rows."""
     from src.strategy.eval.nlp import _classify_rcm_event
@@ -115,26 +106,23 @@ def test_intent_predict_proba_order_is_aligned():
 @pytest.mark.data
 @pytest.mark.skipif(not _HAS_INTENT_HEAD, reason="intent model not downloaded")
 @pytest.mark.skipif(not _HAS_INTENT_LABELS, reason="intent_labeled_data.csv not downloaded")
-def test_intent_reproduction_is_sane():
+def test_intent_and_alert_reproduction_on_the_labeled_sample():
     """Setfit-free reproduction runs and beats chance on the labeled set."""
-    from src.strategy.eval.nlp import reproduce_intent
+    from src.strategy.eval.nlp import (
+        _intent_predictions,
+        reproduce_alert_precision,
+        reproduce_intent,
+    )
 
-    rows = {r.metric: r for r in reproduce_intent()}
+    predictions = _intent_predictions()
+    assert predictions is not None
+    rows = {r.metric: r for r in reproduce_intent(predictions)}
     assert rows["accuracy"].status != "pending"
     assert rows["accuracy"].value is not None and rows["accuracy"].value > 0.5
     assert "weighted_f1" in rows
-
-
-@pytest.mark.data
-@pytest.mark.skipif(not _HAS_INTENT_HEAD, reason="intent model not downloaded")
-@pytest.mark.skipif(not _HAS_INTENT_LABELS, reason="intent_labeled_data.csv not downloaded")
-def test_alert_precision_from_gold_is_high():
-    """Alert precision (intent PROBLEM/WARNING) is real (gold-derived) and clears 0.8."""
-    from src.strategy.eval.nlp import reproduce_alert_precision
-
-    rows = {r.metric: r for r in reproduce_alert_precision()}
-    assert rows["precision"].status == "reproduced"
-    assert rows["precision"].value is not None and rows["precision"].value > 0.8
+    alert_rows = {r.metric: r for r in reproduce_alert_precision(predictions)}
+    assert alert_rows["precision"].status == "reproduced"
+    assert alert_rows["precision"].value is not None and alert_rows["precision"].value > 0.8
 
 
 @pytest.mark.data

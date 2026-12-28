@@ -17,10 +17,10 @@ that would have caught it skips with a reason naming the weights.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
+from huggingface_hub.utils import filter_repo_objects
 
 ROOT = Path(__file__).parent.parent
 _AGENTS = ROOT / "src" / "agents"
@@ -74,26 +74,16 @@ _EVAL_READS = {
 }
 
 
-def _patterns() -> tuple[str, ...]:
+def _downloadable(artefact: str) -> list[str]:
     from src.f1_strat_manager.data_cache import _DEFAULT_MODEL_PATTERNS
 
-    return tuple(_DEFAULT_MODEL_PATTERNS)
-
-
-def _covers(patterns, path: str) -> bool:
-    """True when some glob pattern would pull `path` in a snapshot_download."""
-    for pattern in patterns:
-        regex = re.escape(pattern).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
-        if re.fullmatch(regex, path):
-            return True
-    return False
+    return list(filter_repo_objects([artefact], allow_patterns=list(_DEFAULT_MODEL_PATTERNS)))
 
 
 @pytest.mark.parametrize(("module", "artefact"), sorted(_CONSTRUCTION_READS.items()))
 def test_a_construction_time_artefact_is_pulled_by_the_downloader(module, artefact):
     """The download list must cover what construction reads, or a clean install cannot run."""
-    patterns = _patterns()
-    assert _covers(patterns, artefact), (
+    assert _downloadable(artefact) == [artefact], (
         f"{module} reads {artefact} while building the agent, but no pattern in "
         f"_DEFAULT_MODEL_PATTERNS pulls it. A clean install will raise FileNotFoundError "
         f"before the agent exists."
@@ -124,8 +114,7 @@ _EVAL_CASES = sorted(
 @pytest.mark.parametrize(("module", "artefact", "needle"), _EVAL_CASES)
 def test_an_eval_artefact_is_pulled_by_the_downloader(module, artefact, needle):
     """The download list must cover what the eval stages read, or the report loses a row."""
-    patterns = _patterns()
-    assert _covers(patterns, artefact), (
+    assert _downloadable(artefact) == [artefact], (
         f"src/strategy/eval/{module} scores against {artefact}, but no pattern in "
         f"_DEFAULT_MODEL_PATTERNS pulls it. A clean install will report a `pending` row "
         f"instead of the measurement, and the golden test will skip rather than fail."
@@ -141,12 +130,3 @@ def test_the_eval_module_still_reads_the_artefact_this_test_claims(module, artef
         f"reads {artefact}: either the read moved and this entry is stale, or the list "
         f"needs whatever replaced it."
     )
-
-
-def test_the_coverage_helper_actually_discriminates():
-    """A matcher that says yes to everything would make the tests above vacuous."""
-    patterns = ("data/processed/undercut_labeled/**", "data/models/lap_time/**")
-
-    assert _covers(patterns, "data/processed/undercut_labeled/undercut_clean.parquet")
-    assert not _covers(patterns, "data/processed/overtake_labeled/overtake.parquet")
-    assert not _covers(patterns, "data/raw/2025/Lusail/laps.parquet")

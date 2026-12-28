@@ -21,7 +21,6 @@ import pytest
 
 from src.strategy.eval.stint_lengths import (
     _MIN_STINT_LAPS,
-    _PERCENTILE_POINTS,
     CompoundStints,
     StintLengthSample,
     _bound_for,
@@ -45,28 +44,21 @@ def _stints(compound: str, lengths: list[float], threshold: int) -> CompoundStin
 
 
 def test_summary_matches_numpy_percentile_directly():
-    """The report's own percentile points must agree with numpy, point for point."""
+    """Keep the published percentile labels, interpolation and sample extremes."""
     lengths = [3, 5, 8, 9, 11, 14, 15, 18, 22, 30]
     stats = _stints("MEDIUM", lengths, threshold=12)
-    summary = stats.summary()
-    for label, q in _PERCENTILE_POINTS:
-        assert summary[label] == pytest.approx(float(np.percentile(lengths, q))), label
-
-
-def test_min_and_max_are_the_extremes_of_the_sample():
-    stats = _stints("HARD", [15, 20, 40, 9], threshold=15)
-    summary = stats.summary()
-    assert summary["min"] == 9.0
-    assert summary["max"] == 40.0
+    labels = ("min", "p1", "p5", "p10", "p25", "median", "p75", "max")
+    values = np.percentile(lengths, [0, 1, 5, 10, 25, 50, 75, 100])
+    assert stats.summary() == pytest.approx(dict(zip(labels, values, strict=True)))
 
 
 def test_percentile_over_an_empty_sample_is_zero_not_nan():
     """An empty compound must read as 'no data' via sample_size, never as NaN."""
     stats = _stints("SOFT", [], threshold=8)
+    summary = stats.summary()
     assert stats.sample_size == 0
-    for value in stats.summary().values():
-        assert value == 0.0
-        assert not np.isnan(value)
+    assert set(summary.values()) == {0.0}
+    assert stats.share_below_threshold == 0.0
 
 
 # --- the headline: share strictly shorter than the guard rail's bound -------
@@ -87,11 +79,6 @@ def test_share_below_threshold_is_zero_when_nothing_runs_that_short():
 def test_share_below_threshold_is_one_when_every_stint_undercuts_the_rail():
     stats = _stints("MEDIUM", [3, 4, 5], threshold=12)
     assert stats.share_below_threshold == 1.0
-
-
-def test_share_below_threshold_over_an_empty_sample_is_zero():
-    stats = _stints("SOFT", [], threshold=8)
-    assert stats.share_below_threshold == 0.0
 
 
 # --- classifying a raw Compound reading --------------------------------------
@@ -170,19 +157,6 @@ def test_render_reports_the_headline_share_and_the_drop_counts():
     assert "25.0%" in body
     assert "dropped" in body
     assert "2" in body
-
-
-def test_render_states_the_field_it_measures():
-    """The 'not race laps, TyreLife' choice is part of the artifact, not a comment."""
-    sample = _sample(
-        {
-            "SOFT": _stints("SOFT", [10], threshold=8),
-            "MEDIUM": _stints("MEDIUM", [], threshold=12),
-            "HARD": _stints("HARD", [], threshold=15),
-            "WET": _stints("WET", [], threshold=10),
-        }
-    )
-    body = _render_table(sample)
     assert "TyreLife" in body
     assert "PitInTime" in body
 

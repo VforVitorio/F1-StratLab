@@ -1,25 +1,10 @@
-"""The circuit gets the space the panels actually leave (#1103).
-
-`MARGIN_LEFT` reserved 340 px for a left column 320 px wide and `TRACK_PADDING`
-took another 5% off each side, so the trace drew 612 px wide in a 1280 px window
-while the free band between the panels was 700. The circuit is the reason this
-window exists and it was the smallest it could be.
-
-**Asserted on pure functions, not on a rendered frame.** `update_scaling` runs
-between GL calls, so a check on the drawn result needs a display and a check
-that needs a display does not run in CI. `legend_mode` (#1096) and
-`_weather_rows` (#1087) were split out for the same reason.
-
-The numbers pinned in `test_the_usable_width_matches_what_was_measured_on_screen`
-were read off the projected polylines of a real track on a hidden window, so if
-the arithmetic here drifts from what is drawn, it fails there rather than
-silently changing what everything else is about. The track is SUZUKA 2025, round
-3; it was recorded as Melbourne because the probe asked for
-`(2025, 3, "Melbourne")` and the loader named its cache by label while fetching
-by round (#1119).
-"""
+"""Circuit viewport clearance and usable scale at real window dimensions."""
 
 from __future__ import annotations
+
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -31,8 +16,6 @@ from src.arcade.config import (
     LEFT_PANEL_X,
     PROGRESS_BAR_BOTTOM,
     PROGRESS_BAR_HEIGHT,
-    SCREEN_HEIGHT,
-    SCREEN_WIDTH,
     WEATHER_WIDTH,
 )
 from src.arcade.track import track_inset, track_viewport
@@ -129,7 +112,9 @@ def test_a_bigger_window_draws_a_bigger_circuit() -> None:
     assert widths[-1] > widths[0] * 2
 
 
-def test_the_usable_width_matches_what_was_measured_on_screen() -> None:
+def test_the_usable_width_matches_what_was_measured_on_screen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Pins this file's arithmetic to the trace's real drawn bounds.
 
     A pure test of a duplicated formula is the shape where the test and the code
@@ -138,19 +123,21 @@ def test_the_usable_width_matches_what_was_measured_on_screen() -> None:
     The trace is limited by the viewport's WIDTH at every size here, so its drawn
     width is the usable width exactly.
     """
-    assert _usable(1280, 720)[0] == 646
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    from src.arcade import main as launcher
+
+    window = Mock()
+    monkeypatch.setitem(sys.modules, "arcade", SimpleNamespace(Window=window, run=Mock()))
+    monkeypatch.setattr(sys, "argv", ["f1-arcade"])
+    monkeypatch.setenv("PYGLET_AUDIO", "silent")
+    monkeypatch.setattr(launcher, "_show_menu", Mock())
+
+    launcher.main()
+
+    window.assert_called_once()
+    width, height, *_ = window.call_args.args
+    assert _usable(width, height)[0] == 646
     assert _usable(1920, 1080)[0] == pytest.approx(1276.6, abs=0.5)
-
-
-def test_the_default_window_gained_what_the_fix_claims() -> None:
-    """612 px before, 646 after, in the window the arcade opens at.
-
-    Both halves stated so the claim is checkable rather than remembered: 10 px
-    from the margin that reserved space no panel used, and 24 from the padding
-    fraction, which is what the clearance floor then gives 22 of back.
-    """
-    assert (SCREEN_WIDTH, SCREEN_HEIGHT) == (1280, 720)
-    assert _usable(SCREEN_WIDTH, SCREEN_HEIGHT)[0] - 612 == 34
 
 
 def test_the_circuit_sits_in_the_middle_of_the_band_the_panels_leave() -> None:

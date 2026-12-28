@@ -1,21 +1,6 @@
-"""#788 — the present-``None`` guard on the agents' raw-lap_state weather reads.
-
-The canonical builder (#784) protects the ``RaceState``. These tests protect the layer
-BELOW it: the agents that re-read the raw ``lap_state`` dict and build their own
-``session_meta`` from it. That distinction is the whole reason these tests exist —
-#788 was declared fixed once when only the builder had been fixed, and an adversarial
-gate found ``/recommend`` still returning 422 because the crash had simply moved down
-here.
-
-The producers emit an unmeasured reading as the key PRESENT holding ``None``
-(``_safe_none`` in the telemetry backend, ``get_weather_state`` in the RSM), which is
-exactly what ``dict.get(key, default)`` does not catch. Every 2025 laps parquet ships
-without weather columns, so this is the shape those agents actually receive today.
-"""
+"""Fall back on missing weather while preserving real readings, including zero."""
 
 from __future__ import annotations
-
-import math
 
 import pytest
 
@@ -32,24 +17,16 @@ PRODUCER_WEATHER_2025 = {
 }
 
 
-def test_present_none_falls_back_where_two_arg_get_does_not():
-    """The bug in one assertion: .get's default does not fire, the helper's does."""
-    assert PRODUCER_WEATHER_2025.get("air_temp", 28.0) is None
-    assert reading_or_default(PRODUCER_WEATHER_2025, "air_temp", 28.0) == 28.0
-
-
 def test_absent_key_also_falls_back():
     assert reading_or_default({}, "track_temp", 38.0) == 38.0
 
 
 @pytest.mark.parametrize("value", [0.0, 0, False])
 def test_a_legitimate_falsy_reading_survives(value):
-    """Not an ``or`` fallback: a real 0.0 is a measurement, not an absence.
-
-    Rewriting 0.0 to a default is the #633 conflation — a different bug, and the one
-    an ``or`` would have introduced here.
-    """
-    assert reading_or_default({"track_temp": value}, "track_temp", 38.0) == value
+    """Not an ``or`` fallback: a real 0.0 is a measurement, not an absence."""
+    reading = reading_or_default({"track_temp": value}, "track_temp", 38.0)
+    assert reading == value
+    assert type(reading) is type(value)
 
 
 def test_a_real_reading_passes_through():
@@ -57,10 +34,6 @@ def test_a_real_reading_passes_through():
 
 
 def test_the_producer_shape_never_reaches_float_as_none():
-    """float() over every weather key of a real producer payload must not raise.
-
-    ``float(None)`` is the exact TypeError that 422'd /recommend on every 2025 lap.
-    """
+    """float() over every weather key of a real producer payload must not raise."""
     for key, default in (("air_temp", 28.0), ("track_temp", 38.0), ("humidity", 50.0)):
-        value = float(reading_or_default(PRODUCER_WEATHER_2025, key, default))
-        assert math.isfinite(value)
+        assert float(reading_or_default(PRODUCER_WEATHER_2025, key, default)) == default, key

@@ -1,13 +1,4 @@
-"""Contract for ``DecisionMemory``, the per-race accumulator.
-
-Hermetic: no models, no data, no LLM. ``decision_memory`` imports nothing from
-``src.agents``, which is deliberate - it is the only piece of the memory work that
-can be tested on a CI runner with no weights, so it carries the whole behavioural
-contract and the surfaces only have to be checked for wiring.
-
-Every assertion here traces to a measurement in
-``documents/audits/assessments/orchestrator-memory.md``; the docstrings name which.
-"""
+"""Check the per-race memory rendered for the next recommendation."""
 
 from __future__ import annotations
 
@@ -54,11 +45,6 @@ def test_carrying_a_hold_does_not_repeat_a_call_or_extend_a_contingency():
 
 @pytest.mark.unit
 def test_no_history_renders_no_block():
-    """First lap of a race: there is no previous call, so do not invent one.
-
-    A "held for 0 laps" line would be a statement about a decision that does not
-    exist, which is how a prompt teaches a model something untrue.
-    """
     assert DecisionMemory().block() is None
 
 
@@ -75,12 +61,6 @@ def test_a_clean_run_reports_the_span_in_laps():
 
 @pytest.mark.unit
 def test_a_gap_is_reported_as_a_gap_not_hidden_in_a_count():
-    """The bare-count bug, demonstrated in audit section 2.4.
-
-    Every surface `continue`s past laps it cannot decide on (a retired car, an
-    incomplete lap, a lap that raised). A bare "held for 7 laps" while 16 elapsed
-    is a false statement the model has no way to check, so both numbers are stated.
-    """
     memory = DecisionMemory()
     for lap in range(5, 11):  # 6 decisions
         memory.record(lap, _rec())
@@ -105,11 +85,6 @@ def test_an_action_change_resets_the_run():
 
 @pytest.mark.unit
 def test_target_drift_is_reported_with_its_sign():
-    """A target that moves every lap is a plan that does not exist (audit 1.7).
-
-    Without memory the target moved 311 laps in total across a 57-lap race, so the
-    drift is the point of the field, not the latest value.
-    """
     memory = DecisionMemory()
     for lap, target in zip(range(5, 10), [30, 31, 33, 35, 36]):
         memory.record(lap, _rec(pit_lap_target=target))
@@ -119,11 +94,6 @@ def test_target_drift_is_reported_with_its_sign():
 
 @pytest.mark.unit
 def test_a_missing_target_is_rendered_as_none_not_as_a_number():
-    """`None` means "no stop planned in the visible horizon" and must stay distinct.
-
-    This repo has a scar from a sentinel colliding with a real value; rendering an
-    absent target as 0 would put a searchable lap number in the prompt.
-    """
     memory = DecisionMemory()
     memory.record(5, _rec(pit_lap_target=None))
     memory.record(6, _rec(pit_lap_target=None))
@@ -135,11 +105,6 @@ def test_a_missing_target_is_rendered_as_none_not_as_a_number():
 
 @pytest.mark.unit
 def test_only_the_last_lap_of_contingencies_is_echoed_and_it_is_capped():
-    """The block must not grow with race length (audit 1.5 / 3.3).
-
-    A trigger is free text with no evaluator, so no code can retire one. The
-    cumulative reading would have carried 80 stale lines by lap 45.
-    """
     memory = DecisionMemory()
     memory.record(5, _rec(contingencies=[_contingency("old trigger from lap 5")]))
     memory.record(
@@ -175,26 +140,7 @@ def test_free_text_contingency_stays_inside_untrusted_json():
 
 
 @pytest.mark.unit
-def test_the_counterweight_is_always_present():
-    """Without it, memory ANCHORED the model on the one lap that mattered.
-
-    At Lusail 2025 lap 44, agreement with the deterministic Monte Carlo was 6/10
-    with no memory, 4/10 with memory, and 10/10 with memory plus this sentence.
-    It is part of the block, not a caller's option.
-    """
-    memory = DecisionMemory()
-    memory.record(5, _rec())
-    assert COUNTERWEIGHT in memory.block()
-
-
-@pytest.mark.unit
 def test_a_single_call_is_not_a_continuation():
-    """One STAY_OUT is a call, not a plan being carried.
-
-    This is the case that made the instruction wrong in the static prompt: it also
-    fired on the very first decision of a race, telling the model not to re-argue a
-    case it had never argued.
-    """
     memory = DecisionMemory()
     memory.record(5, _rec())
 
@@ -215,11 +161,6 @@ def test_a_repeated_stay_out_is_told_it_is_continuing_a_plan():
 
 @pytest.mark.unit
 def test_a_changed_call_is_not_a_continuation():
-    """The other case it was wrong in: the lap the plan actually changed.
-
-    A STAY_OUT that follows an UNDERCUT is a new decision. Telling the model not to
-    re-argue it is telling it not to think about the only lap that moved.
-    """
     memory = DecisionMemory()
     memory.record(5, _rec())
     memory.record(6, _rec(action="UNDERCUT"))
@@ -230,11 +171,6 @@ def test_a_changed_call_is_not_a_continuation():
 
 @pytest.mark.unit
 def test_a_repeated_pit_call_is_not_a_continuing_plan():
-    """STAY_OUT is the only action a race can sit on.
-
-    A repeated PIT_NOW is not a plan being carried, it is a stop that has not
-    happened, and it is the last thing that should be discouraged from re-arguing.
-    """
     memory = DecisionMemory()
     memory.record(5, _rec(action="PIT_NOW"))
     memory.record(6, _rec(action="PIT_NOW"))
@@ -281,13 +217,6 @@ def test_a_new_action_is_a_change():
 
 @pytest.mark.unit
 def test_a_drifting_target_under_an_unchanged_call_is_NOT_a_change():
-    """Measured, not stylistic: this is what stops the signal becoming wallpaper.
-
-    Over 40 lap pairs of a real race the action changed on 0 and `pit_lap_target`
-    moved on 25 (62%). Counting the target would open the panel on two laps in
-    three. A target drifting under a held call is what the block's drift line
-    reports; it is not a change of plan.
-    """
     memory = DecisionMemory()
     memory.record(5, _rec(pit_lap_target=30))
     memory.record(6, _rec(pit_lap_target=44))

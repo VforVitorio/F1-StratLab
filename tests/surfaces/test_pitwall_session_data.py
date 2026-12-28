@@ -23,6 +23,7 @@ import pytest
 from src.f1_strat_manager.data_cache import get_data_root
 from src.pitwall.host import PitwallHost
 from src.pitwall.session_data import SessionLaps, race_dir, unavailable
+from tests.surfaces.fake_stream_client import FakeStreamClient as _FakeClient
 
 # A location that is not a Grand Prix, so the "nothing on disk" branch is reached
 # by construction rather than by what happens to be installed. These three checks
@@ -37,7 +38,9 @@ NO_SUCH_RACE = "Not A Circuit"
 MELBOURNE = (2025, "Melbourne")
 
 
-def _session_or_skip() -> SessionLaps:
+@pytest.fixture(scope="module")
+def session() -> SessionLaps:
+    """Read the real Melbourne rows once for the read-only view tests."""
     session = SessionLaps.load(get_data_root(), *MELBOURNE)
     if session is None:
         pytest.skip("2025/Melbourne is not in this install's curated data set")
@@ -46,20 +49,6 @@ def _session_or_skip() -> SessionLaps:
 
 def _all_revealed(session: SessionLaps) -> dict[str, int]:
     return {code: session.total_laps for code in session.masked_view({}, 0.0)["drivers"]}
-
-
-class _FakeClient:
-    """The socket stands still so the host's own logic is what is measured."""
-
-    def __init__(self, payload=None):
-        self.latest = payload
-        self.connected = True
-
-    def start(self):
-        pass
-
-    def stop(self):
-        pass
 
 
 def _tick(reveal: dict[str, int], year: int = 2025, location: str = "Melbourne") -> dict:
@@ -73,14 +62,13 @@ def _tick(reveal: dict[str, int], year: int = 2025, location: str = "Melbourne")
 # --- The reveal, which is the window's load-bearing invariant ----------------
 
 
-def test_the_reveal_is_per_driver_not_one_shared_cut():
+def test_the_reveal_is_per_driver_not_one_shared_cut(session: SessionLaps):
     """A single cut at the main driver's lap is wrong in both directions at once.
 
     At 96% of instants the running field spans two or three different laps.
     Masking everyone at one number therefore lags the leaders by a lap AND
     leaks one to two laps of look-ahead for the cars behind, simultaneously.
     """
-    session = _session_or_skip()
     codes = sorted(session.masked_view({}, 0.0)["drivers"])
     leader, backmarker = codes[0], codes[1]
 
@@ -93,7 +81,7 @@ def test_the_reveal_is_per_driver_not_one_shared_cut():
     assert all(row["lap"] <= 28 for row in view["drivers"][backmarker]["laps"])
 
 
-def test_the_reveal_is_strict_so_the_lap_in_progress_stays_hidden():
+def test_the_reveal_is_strict_so_the_lap_in_progress_stays_hidden(session: SessionLaps):
     """`L <= laps_completed`, never `<`, and never the lap being driven.
 
     The carrier was the tick's `lap`, which was measured non-monotone
@@ -103,7 +91,6 @@ def test_the_reveal_is_strict_so_the_lap_in_progress_stays_hidden():
     Melbourne 2025). `laps_completed` still comes off the crossing map, because a per
     driver carrier is what a twenty car mask needs.
     """
-    session = _session_or_skip()
     code = sorted(session.masked_view({}, 0.0)["drivers"])[0]
 
     revealed = session.masked_view({code: 10}, 0.0)["drivers"][code]["laps"]
@@ -112,23 +99,21 @@ def test_the_reveal_is_strict_so_the_lap_in_progress_stays_hidden():
     assert 11 not in [row["lap"] for row in revealed]
 
 
-def test_a_driver_the_tick_never_mentions_reveals_nothing():
+def test_a_driver_the_tick_never_mentions_reveals_nothing(session: SessionLaps):
     """A car with no position data (#886) is not a car whose whole race shows."""
-    session = _session_or_skip()
 
     view = session.masked_view({}, 0.0)
 
     assert all(driver["laps"] == [] for driver in view["drivers"].values())
 
 
-def test_a_rewind_un_reveals(tmp_path):
+def test_a_rewind_un_reveals(session: SessionLaps):
     """Seek to the end, then rewind: the rows must GO AWAY.
 
     The failure this forbids is not subtle - a grow-only reveal shows the
     final classification and the session's purple times on a screen whose
     clock reads lap 10. It is the race result, on a fidelity surface.
     """
-    session = _session_or_skip()
     code = sorted(session.masked_view({}, 0.0)["drivers"])[0]
 
     at_the_end = session.masked_view({code: session.total_laps}, 0.0)
@@ -138,14 +123,13 @@ def test_a_rewind_un_reveals(tmp_path):
     assert rewound["drivers"][code]["laps"][-1]["lap"] == 10
 
 
-def test_the_best_falls_back_when_the_clock_does():
+def test_the_best_falls_back_when_the_clock_does(session: SessionLaps):
     """The bests panel is recomputed, so a rewind must un-set a purple time too.
 
     An accumulated `Math.min` on the client would survive the rewind and keep
     showing a lap-43 time at lap 10. Recomputing from the revealed subset is
     what makes that impossible rather than merely unlikely.
     """
-    session = _session_or_skip()
     code = sorted(session.masked_view({}, 0.0)["drivers"])[0]
 
     late = session.masked_view({code: session.total_laps}, 0.0)["drivers"][code]["best"]
@@ -159,7 +143,7 @@ def test_the_best_falls_back_when_the_clock_does():
 # --- The rows FastF1 invents, which poison every naive statistic -------------
 
 
-def test_generated_rows_are_rendered_but_never_counted():
+def test_generated_rows_are_rendered_but_never_counted(session: SessionLaps):
     """The 6 rows FastF1 synthesises for cars that did not finish a lap.
 
     Their `Time` stamps sort BEFORE the real field, so a naive ranking puts
@@ -167,7 +151,6 @@ def test_generated_rows_are_rendered_but_never_counted():
     the top three for 172 seconds of replay. They stay as rows - the table
     still has to show the car - and they enter no crossing and no best.
     """
-    session = _session_or_skip()
     view = session.masked_view(_all_revealed(session), 0.0)
 
     rows = [row for driver in view["drivers"].values() for row in driver["laps"]]
@@ -180,19 +163,15 @@ def test_generated_rows_are_rendered_but_never_counted():
 
 
 def test_a_generated_row_never_becomes_a_best():
-    """They carry NaN times, so a min() that saw them would return None or NaN."""
-    session = _session_or_skip()
-    view = session.masked_view(_all_revealed(session), 0.0)
+    # A missing lap time would be filtered even if the generated flag were ignored.
+    rows = _frame(lap_times=[92.0, 80.0, 91.0], deleted=[False, False, False])
+    rows[1]["generated"] = True
+    session = SessionLaps(2025, "Nowhere", {"NOR": rows}, {"NOR": "4"})
 
-    for code, driver in view["drivers"].items():
-        real_times = [
-            row["lap_time"]
-            for row in driver["laps"]
-            if row["lap_time"] is not None and not row["generated"] and not row["deleted"]
-        ]
-        if not real_times:
-            continue
-        assert driver["best"]["lap_time"] == min(real_times), code
+    driver = session.masked_view({"NOR": 3}, 0.0)["drivers"]["NOR"]
+
+    assert driver["best"]["lap_time"] == 91.0
+    assert driver["best"]["lap"] == 3
 
 
 def test_a_deleted_lap_is_shown_but_cannot_be_a_best():
@@ -221,14 +200,13 @@ def test_a_deleted_lap_is_shown_but_cannot_be_a_best():
 # --- The sentinel rule, and the serialiser that enforces it ------------------
 
 
-def test_the_whole_race_crosses_the_bridge_that_forbids_nan():
+def test_the_whole_race_crosses_the_bridge_that_forbids_nan(session: SessionLaps):
     """`webserver._send_json` uses `allow_nan=False`; the parquet is full of NaN.
 
     Measured on the real race: 137 NaN floats in a naive payload, and the
     dump raises `ValueError` - a 500 and a blank window. Sampling the first
     few rows hides it completely, which is how it would have shipped.
     """
-    session = _session_or_skip()
     view = session.masked_view(_all_revealed(session), 0.0)
 
     body = json.dumps(view, allow_nan=False)
@@ -236,11 +214,10 @@ def test_the_whole_race_crosses_the_bridge_that_forbids_nan():
     assert len(body) > 100_000, "the whole race, not a slice"
 
 
-def test_a_missing_value_is_none_and_never_a_number():
+def test_a_missing_value_is_none_and_never_a_number(session: SessionLaps):
     """This repo has a scar: a NaN `Position` became 0, and the leader then
     "found" the car that had just crashed at `position == pos - 1`. A default
     must never be a value the code also searches for."""
-    session = _session_or_skip()
     view = session.masked_view(_all_revealed(session), 0.0)
 
     positions = [row["position"] for driver in view["drivers"].values() for row in driver["laps"]]
@@ -248,9 +225,8 @@ def test_a_missing_value_is_none_and_never_a_number():
     assert 0 not in positions
 
 
-def test_lap_one_has_no_first_sector_and_that_is_not_a_zero():
+def test_lap_one_has_no_first_sector_and_that_is_not_a_zero(session: SessionLaps):
     """Construction, not corruption - and a zero would win every S1 ranking."""
-    session = _session_or_skip()
     view = session.masked_view({code: 1 for code in _all_revealed(session)}, 0.0)
 
     for code, driver in view["drivers"].items():
@@ -393,7 +369,7 @@ def test_a_stringified_missing_compound_is_not_evidence_of_a_tyre_change():
     assert session.masked_view({"NOR": 6}, 0.0)["drivers"]["NOR"]["stops"] == 0
 
 
-def test_the_real_race_never_reports_a_stop_nobody_made():
+def test_the_real_race_never_reports_a_stop_nobody_made(session: SessionLaps):
     """The effect on the race that ships, not the mechanism.
 
     Melbourne 2025: the safety car led the field through the pit lane on laps 2,
@@ -405,7 +381,6 @@ def test_the_real_race_never_reports_a_stop_nobody_made():
     `tyre_stint_repair`, so every car is exact here and the field total is the 31 real
     stops rather than 36.
     """
-    session = _session_or_skip()
     reveal = _all_revealed(session)
 
     early = session.masked_view({code: 24 for code in reveal}, 0.0)["drivers"]
@@ -414,9 +389,6 @@ def test_the_real_race_never_reports_a_stop_nobody_made():
     assert len(early) == 20, "the whole grid should be in the view"
     for code, driver in early.items():
         assert driver["stops"] == 0, f"{code} at lap 24"
-    # Counting in-laps gave the field 51 here, on a lap where nobody has stopped.
-    assert sum(driver["stops"] for driver in early.values()) == 0
-
     final = session.masked_view(reveal, 0.0)["drivers"]
     # Melbourne 2025 was wet-dry-wet, so every real stop is a compound change.
     assert final["NOR"]["stops"] == 2
@@ -534,12 +506,9 @@ def test_a_restarted_host_reaches_a_window_holding_a_high_revision():
     assert served["rev"] < 999
 
 
+@pytest.mark.usefixtures("session")
 def test_the_host_serves_fewer_rows_after_a_rewind():
-    """The effect, not the revision counter: the rows themselves must shrink."""
-    session = SessionLaps.load(get_data_root(), *MELBOURNE)
-    if session is None:
-        pytest.skip("2025/Melbourne is not in this install's curated data set")
-
+    """The host reloads the race through its own bulk entry point."""
     client = _FakeClient(_tick({"NOR": 30}))
     host = PitwallHost(client, window_count=1)
     late = host.get_bulk(-1)
@@ -550,18 +519,25 @@ def test_the_host_serves_fewer_rows_after_a_rewind():
     assert len(early["drivers"]["NOR"]["laps"]) < len(late["drivers"]["NOR"]["laps"])
 
 
-def test_pointing_the_arcade_at_another_race_replaces_the_laps():
-    """The stale-state class #904 already paid for once on the AGENTS history:
-    a producer restart left the dead race's numbers on screen permanently."""
-    client = _FakeClient(_tick({"NOR": 20}))
-    host = PitwallHost(client, window_count=1)
-    host.get_bulk(-1)
+def test_pointing_the_arcade_at_another_race_replaces_the_laps(monkeypatch):
+    known = SessionLaps(2025, "Melbourne", {"NOR": _frame([92.0], [False])}, {"NOR": "4"})
 
-    client.latest = _tick({"NOR": 20}, year=2025, location="Interlagos")
-    other = host.get_bulk(-1)
+    def load(_root, year, location):
+        return known if (year, location) == MELBOURNE else None
+
+    monkeypatch.setattr(SessionLaps, "load", load)
+    monkeypatch.setattr("src.pitwall.host.RadioCorpus.load", lambda *_: None)
+    client = _FakeClient(_tick({"NOR": 1}))
+    host = PitwallHost(client, window_count=1)
+    first = host.get_bulk(-1)
+    assert first["available"] and first["drivers"]["NOR"]["laps"]
+
+    # A real race would be present on a full install.
+    client.latest = _tick({"NOR": 20}, location=NO_SUCH_RACE)
+    other = host.get_bulk(first["rev"])
 
     assert other["available"] is False
-    assert other["race"]["location"] == "Interlagos"
+    assert other["race"]["location"] == NO_SUCH_RACE
 
 
 def test_no_tick_means_no_bulk():
@@ -575,7 +551,7 @@ def test_no_tick_means_no_bulk():
 # --- The lap in progress: sectors revealed at the moment they were crossed ----
 
 
-def test_a_sector_of_this_lap_is_not_served_before_its_crossing():
+def test_a_sector_of_this_lap_is_not_served_before_its_crossing(session: SessionLaps):
     """The reveal rule at a finer coordinate, on the real race.
 
     `masked_view`'s `L <= laps_completed` is the rule for lap ROWS, which only
@@ -588,7 +564,6 @@ def test_a_sector_of_this_lap_is_not_served_before_its_crossing():
     show is lap 22's, flagged as not-this-lap. A tenth of a second later it
     holds 31.865 and the 266 km/h measured at that trap, flagged as fresh.
     """
-    session = _session_or_skip()
     global_t_min = 4260.355
     row = next(r for r in session._by_driver["NOR"] if r["lap"] == 23)
     earlier = next(r for r in session._by_driver["NOR"] if r["lap"] == 22)
@@ -610,7 +585,7 @@ def test_a_sector_of_this_lap_is_not_served_before_its_crossing():
     assert after["s2"] != row["s2"], "the sectors after it are still the previous lap's"
 
 
-def test_a_rewind_takes_this_laps_sectors_back():
+def test_a_rewind_takes_this_laps_sectors_back(session: SessionLaps):
     """The clock going back must UNDO a cell, not leave this lap's time in it.
 
     A cache that only ever filled would leave a number on screen for track the
@@ -619,7 +594,6 @@ def test_a_rewind_takes_this_laps_sectors_back():
     PREVIOUS lap's value, which the car really did set before this clock, and
     the flag says it is not from the lap in progress.
     """
-    session = _session_or_skip()
     global_t_min = 4260.355
     row = next(r for r in session._by_driver["NOR"] if r["lap"] == 23)
     earlier = next(r for r in session._by_driver["NOR"] if r["lap"] == 22)
@@ -638,27 +612,25 @@ def test_a_rewind_takes_this_laps_sectors_back():
     assert not any(rewound[f"{s}_fresh"] for s in ("s1", "s2", "s3"))
 
 
-def test_a_car_with_no_lap_in_progress_is_absent_rather_than_empty():
+def test_a_car_with_no_lap_in_progress_is_absent_rather_than_empty(session: SessionLaps):
     """Retired, finished, or never completed one - all three mean the same here.
 
     SAI's only rows on this race are `FastF1Generated`, which carry no times
     at all, so serving one as "the lap in progress" would put a row of nulls
     on screen that looks like a car waiting to cross a sector it never will.
     """
-    session = _session_or_skip()
     live = session.live_lap({"SAI": 0, "NOR": 22}, 3000.0, 4260.355)
 
     assert "SAI" not in live, "a generated-only driver has no lap in progress"
     assert "NOR" in live, "and the fixture is not simply empty"
 
 
-def test_the_sector_crossing_instants_stay_off_the_bulk_payload():
+def test_the_sector_crossing_instants_stay_off_the_bulk_payload(session: SessionLaps):
     """They exist for `live_lap`; the tower never reads them from a lap row.
 
     Three more floats on each of 927 rows is a field nobody consumes riding on
     the channel that already carries the whole race.
     """
-    session = _session_or_skip()
     view = session.masked_view(_all_revealed(session), 0.0)
     row = view["drivers"]["NOR"]["laps"][0]
 
@@ -666,7 +638,7 @@ def test_the_sector_crossing_instants_stay_off_the_bulk_payload():
         assert key not in row, f"{key} leaked onto the bulk payload"
 
 
-def test_a_best_speed_is_the_fastest_and_not_the_slowest():
+def test_a_best_speed_is_the_fastest_and_not_the_slowest(session: SessionLaps):
     """The two tuples are two KINDS of quantity, and one loop treated them as one.
 
     A best lap time is the smallest value in the column; a best trap speed is
@@ -678,7 +650,6 @@ def test_a_best_speed_is_the_fastest_and_not_the_slowest():
     Asserted against the maximum RECOMPUTED from the rows the same view
     served, so this cannot pass by agreeing with a constant somebody typed.
     """
-    session = _session_or_skip()
     view = session.masked_view(_all_revealed(session), 0.0)
 
     checked = 0
@@ -697,14 +668,13 @@ def test_a_best_speed_is_the_fastest_and_not_the_slowest():
     assert checked >= 60, f"only {checked} speed bests compared; the fixture proves nothing"
 
 
-def test_a_best_lap_time_is_still_the_smallest():
+def test_a_best_lap_time_is_still_the_smallest(session: SessionLaps):
     """The twin of the case above, so the fix cannot swing the other way.
 
     Separating the two loops is exactly the kind of change that fixes one
     direction and breaks the other, and a test that only pinned the speeds
     would be green through it.
     """
-    session = _session_or_skip()
     view = session.masked_view(_all_revealed(session), 0.0)
 
     checked = 0
@@ -722,7 +692,7 @@ def test_a_best_lap_time_is_still_the_smallest():
     assert checked >= 60, f"only {checked} time bests compared; the fixture proves nothing"
 
 
-def test_every_sector_column_actually_shows_numbers_over_the_race():
+def test_every_sector_column_actually_shows_numbers_over_the_race(session: SessionLaps):
     """The check that would have caught the S3 column being permanently empty.
 
     The first version of `live_lap` served only the lap in progress, which is
@@ -737,7 +707,6 @@ def test_every_sector_column_actually_shows_numbers_over_the_race():
     other and neither agreed with the race. This one samples the REAL clock
     across the REAL race and asks what a strategist would actually see.
     """
-    session = _session_or_skip()
     global_t_min = 4260.355
     crossings = {
         code: {row["lap"]: row["time_s"] for row in rows if row["time_s"] is not None}
@@ -770,7 +739,7 @@ def test_every_sector_column_actually_shows_numbers_over_the_race():
         )
 
 
-def test_a_carried_over_sector_says_it_is_not_from_this_lap():
+def test_a_carried_over_sector_says_it_is_not_from_this_lap(session: SessionLaps):
     """Rolling the value is honest; passing it off as the current lap is not.
 
     Right after the line the freshest S3 a car has is the one that ENDED the
@@ -779,7 +748,6 @@ def test_a_carried_over_sector_says_it_is_not_from_this_lap():
     would be a stale number wearing a live one's clothes, on a fidelity
     surface.
     """
-    session = _session_or_skip()
     global_t_min = 4260.355
     lap23 = next(r for r in session._by_driver["NOR"] if r["lap"] == 23)
     lap24 = next(r for r in session._by_driver["NOR"] if r["lap"] == 24)
@@ -798,7 +766,7 @@ def test_a_carried_over_sector_says_it_is_not_from_this_lap():
     assert later["s3"] == lap23["s3"] and later["s3_fresh"] is False
 
 
-def test_a_rewind_onto_the_same_open_sector_pattern_is_still_served():
+def test_a_rewind_onto_the_same_open_sector_pattern_is_still_served(session: SessionLaps):
     """The collision the old revision signature could not see (#934).
 
     `get_live_lap` used to key its revision on WHICH cells were filled. A
@@ -814,7 +782,6 @@ def test_a_rewind_onto_the_same_open_sector_pattern_is_still_served():
     the real race, so it asserts the effect - what the second call returns -
     rather than re-implementing the comparison and checking its own arithmetic.
     """
-    session = _session_or_skip()
     global_t_min = 4260.355
     crossings = {
         code: {row["lap"]: row["time_s"] for row in rows if row["time_s"] is not None}
@@ -885,7 +852,7 @@ def test_a_rewind_onto_the_same_open_sector_pattern_is_still_served():
     assert rewound["drivers"] != forward["drivers"], "and it must serve the earlier numbers"
 
 
-def test_no_sector_is_served_before_its_own_crossing_even_on_an_early_wire():
+def test_no_sector_is_served_before_its_own_crossing_even_on_an_early_wire(session: SessionLaps):
     """The invariant measured on the clock the WINDOW serves, not the tests' one.
 
     The carried-over branch first checked only that the previous lap HAD a
@@ -903,7 +870,6 @@ def test_no_sector_is_served_before_its_own_crossing_even_on_an_early_wire():
     shape, so this one checks the rule itself: every value on screen has a
     stamp the clock has already passed.
     """
-    session = _session_or_skip()
     global_t_min = 4260.355
     wire_lead = 0.6  # comfortably beyond the measured 0.463 s worst case
 

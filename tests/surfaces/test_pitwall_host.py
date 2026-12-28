@@ -89,7 +89,6 @@ def test_two_windows_polling_independently_never_disagree():
 
     assert seen["data"] == list(range(1, 31))
     assert seen["agents"] == list(range(1, 31))
-    assert seen["data"] == seen["agents"], "the two windows must not diverge"
 
 
 def test_nothing_received_yet_is_none_rather_than_an_empty_tick():
@@ -331,33 +330,16 @@ def test_the_signal_log_dies_with_the_connection():
 # --- Trap 2: closing one window must not stop the shared client --------------
 
 
-def test_closing_one_window_leaves_the_other_one_live():
-    """The single place this property can regress, and it regresses silently.
-
-    The client belongs to the host, not to a window. If a window's `closed`
-    event were wired to `client.stop`, closing DATA would blind AGENTS with
-    nothing in any log.
-    """
+def test_the_client_stops_only_when_the_last_window_closes():
     client = _FakeClient(_tick(4))
     host = PitwallHost(client, window_count=2)
     host.start()
 
-    remaining = host.release_window()
+    assert host.release_window() == 1
+    assert client.stopped is False
+    assert host.get_tick(since_seq=-1) == _tick(4)
 
-    assert remaining == 1
-    assert client.stopped is False, "one window closing must not stop the client"
-    assert host.get_tick(since_seq=-1) == _tick(4), "the surviving window still gets ticks"
-
-
-def test_the_last_window_closing_does_stop_the_client():
-    client = _FakeClient(_tick(4))
-    host = PitwallHost(client, window_count=2)
-    host.start()
-
-    host.release_window()
-    remaining = host.release_window()
-
-    assert remaining == 0
+    assert host.release_window() == 0
     assert client.stopped is True
 
 
@@ -623,41 +605,25 @@ def test_no_harness_measures_a_surface_larger_than_the_product_has():
 
 
 _NEW_PAGE = re.compile(r"(?:const|let)\s+(\w+)\s*=\s*await\s+\w+\.newPage\(\)")
-_WATCHED = re.compile(r"watchPage\((\w+),")
 
 
 def test_every_harness_page_is_watched_for_console_errors():
-    """The invariant that makes a missing bridge stub visible at all.
-
-    `bridge.ts` calls `window.pywebview.api.<method>` when the shell provides
-    one and falls back to `fetch("/api/...")` when it does not, and the
-    fallback swallows a bad status on purpose (`if (!response.ok) return
-    null`) because in the product that is a server restarting. So a stub
-    missing a method throws nothing and fails no assertion: the window renders
-    the unknown state and chromium logs one console error.
-
-    Four stubs had drifted that way and **18 of the 22 pages
-    across the four harnesses had no console listener**, so none of them could
-    have reported it. Watching every page is what turns the whole class from
-    silent into loud, which is why this asserts the listener rather than any
-    particular method: the next hook to be wired will be some other method.
-
-    Counts the pages first, so it cannot pass by finding none.
-    """
+    """Each page must report bridge fallback errors before navigating."""
     scripts = Path(__file__).resolve().parents[2] / "src" / "pitwall" / "ui" / "scripts"
-
-    pages = 0
     unwatched: list[str] = []
     for name in _HARNESSES:
         source = (scripts / name).read_text(encoding="utf-8")
-        watched = set(_WATCHED.findall(source))
-        for variable in _NEW_PAGE.findall(source):
-            pages += 1
-            if variable not in watched:
-                unwatched.append(f"{name}:{variable}")
+        creations = list(_NEW_PAGE.finditer(source))
+        assert creations, f"{name}: no page creation found"
+        for index, creation in enumerate(creations):
+            variable = creation.group(1)
+            end = creations[index + 1].start() if index + 1 < len(creations) else len(source)
+            setup = source[creation.end() : end].split(f"{variable}.goto(", 1)[0]
+            if not re.search(rf"\bwatchPage\(\s*{variable}\s*,", setup):
+                line = source.count("\n", 0, creation.start()) + 1
+                unwatched.append(f"{name}:{line} ({variable})")
 
-    assert pages >= len(_HARNESSES), f"only {pages} pages found across {_HARNESSES}"
-    assert not unwatched, f"pages with no console listener: {unwatched}"
+    assert not unwatched, f"pages with no console listener before navigation: {unwatched}"
 
 
 def test_both_windows_hand_the_page_the_same_client_area():
@@ -715,24 +681,16 @@ def test_the_socket_state_has_one_colour_across_both_windows():
 
     # And every state the host can report has an entry, so a fourth word cannot
     # arrive and be coloured by a `.get(..., default)` nobody notices.
-    host = PitwallHost(_ConnectableClient(_tick(1), connected=True), window_count=1)
+    host = PitwallHost(_FakeClient(_tick(1), connected=True), window_count=1)
     reported = {host.get_connection()["label"]}
     host._client.connected = False
     reported.add(host.get_connection()["label"])
-    fresh = PitwallHost(_ConnectableClient(None, connected=False), window_count=1)
+    fresh = PitwallHost(_FakeClient(None, connected=False), window_count=1)
     reported.add(fresh.get_connection()["label"])
     assert reported == set(CONNECTION_COLOURS), f"the host reports {reported}"
 
 
 # --- The connection label, which band 1 renders ------------------------------
-
-
-class _ConnectableClient(_FakeClient):
-    """A fake that can also be up or down, which the base one cannot."""
-
-    def __init__(self, payload=None, connected: bool = True):
-        super().__init__(payload)
-        self.connected = connected
 
 
 def test_the_data_window_alone_still_learns_that_the_producer_died():
@@ -744,7 +702,7 @@ def test_the_data_window_alone_still_learns_that_the_producer_died():
     "Connecting..." forever, which is a lie about which direction the
     session is going in.
     """
-    client = _ConnectableClient(_tick(3), connected=True)
+    client = _FakeClient(_tick(3), connected=True)
     host = PitwallHost(client, window_count=1)
 
     assert host.get_connection()["label"] == "Connected"
@@ -758,7 +716,7 @@ def test_the_data_window_alone_still_learns_that_the_producer_died():
 
 def test_before_the_socket_has_ever_been_up_the_word_is_connecting():
     """Retrying is not the same as having been dropped."""
-    host = PitwallHost(_ConnectableClient(None, connected=False), window_count=1)
+    host = PitwallHost(_FakeClient(None, connected=False), window_count=1)
 
     assert host.get_connection()["label"] == "Connecting..."
 
@@ -770,7 +728,7 @@ def test_both_windows_read_the_same_label_from_the_same_memory():
     labels disagreeing about whether the arcade is alive is the visible form
     of the twin defect this repo keeps paying for.
     """
-    client = _ConnectableClient(_tick(1), connected=True)
+    client = _FakeClient(_tick(1), connected=True)
     host = PitwallHost(client, window_count=2)
     host.get_agents_view(-1)
 
@@ -792,12 +750,13 @@ def test_a_second_agents_consumer_also_learns_the_producer_died():
     Both callers here hold "Connected" and neither has a newer tick, which is
     exactly the state a dead producer leaves. Both must be served.
     """
-    client = _ConnectableClient(_tick(1), connected=True)
+    client = _FakeClient(_tick(1), connected=True)
     host = PitwallHost(client, window_count=2)
     first = host.get_agents_view(-1)
     second = host.get_agents_view(-1)
     held = first["header"]["connection"]
     assert held == second["header"]["connection"] == "Connected"
+    assert host.get_agents_view(first["seq"], held) is None
 
     client.connected = False
 
@@ -809,20 +768,6 @@ def test_a_second_agents_consumer_also_learns_the_producer_died():
     assert window is not None, "the first consumer was not told the producer died"
     assert browser is not None, "the SECOND consumer was not told - #950"
     assert window["header"]["connection"] == "Disconnected"
-    assert browser["header"]["connection"] == "Disconnected"
-
-
-def test_a_caller_that_already_rendered_the_state_is_told_nothing_changed():
-    """The other half: `since_connection` must still SUPPRESS a repeat.
-
-    Without this the view would be rebuilt on every poll of a dead race, which
-    is the cost the single host field was buying and the reason it existed.
-    """
-    client = _ConnectableClient(_tick(1), connected=True)
-    host = PitwallHost(client, window_count=2)
-    view = host.get_agents_view(-1)
-
-    client.connected = False
-    host.get_agents_view(view["seq"], "Connected")
-
-    assert host.get_agents_view(view["seq"], "Disconnected") is None
+    assert window["header"]["connection_colour"] == "#ef4444"
+    assert browser["header"] == window["header"]
+    assert host.get_agents_view(first["seq"], "Disconnected") is None

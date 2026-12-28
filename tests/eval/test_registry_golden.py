@@ -24,17 +24,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).parent.parent.parent
 _HAS_MODELS = (ROOT / "data" / "models" / "overtake_probability" / "model_config.json").exists()
 
-pytestmark = [
-    pytest.mark.data,
-    pytest.mark.skipif(not _HAS_MODELS, reason="data/models/ absent (CI runner without weights)"),
-]
+requires_models = pytest.mark.skipif(not _HAS_MODELS, reason="model config absent")
 
 
+@pytest.mark.data
+@requires_models
 def test_registry_reconciles_pace_divergence():
     """The registry pins pace canonical = 0.4104 and keeps 0.392 as superseded."""
     from src.strategy.eval.registry import collect_entries
@@ -49,6 +49,8 @@ def test_registry_reconciles_pace_divergence():
 
 
 @pytest.mark.slow
+@pytest.mark.data
+@requires_models
 def test_calibration_flags_pit_coverage_drift():
     """The pit P05-P95 coverage surfaces and is flagged as drift.
 
@@ -79,6 +81,8 @@ def test_calibration_flags_pit_coverage_drift():
 
 
 @pytest.mark.slow
+@pytest.mark.data
+@requires_models
 def test_reproduction_matches_overtake_auc_pr():
     """Overtake AUC-PR re-derives to the published 0.5491 within tolerance."""
     from src.strategy.eval.reproduce import _overtake_auc_pr
@@ -88,23 +92,35 @@ def test_reproduction_matches_overtake_auc_pr():
     assert result.reproduced == pytest.approx(0.5491, abs=0.01)
 
 
-def test_calibration_collection_preserves_component_wiring(monkeypatch):
+def test_calibration_collection_reports_scores_under_the_correct_model(monkeypatch):
     from src.strategy.eval import calibration
 
-    pieces = [
-        [calibration.CalibrationResult("overtake", "ece", 0.1, None, "ok", "stub")],
-        [calibration.CalibrationResult("safety_car", "ece", 0.2, None, "ok", "stub")],
-        [calibration.CalibrationResult("undercut", "ece", 0.3, None, "ok", "stub")],
-        [calibration.CalibrationResult("pit_duration", "coverage", 0.4, None, "ok", "stub")],
-        [calibration.CalibrationResult("tire_degradation", "sigma", 0.5, None, "ok", "stub")],
-    ]
-    monkeypatch.setattr(calibration, "_overtake_calibration", lambda: pieces[0])
     monkeypatch.setattr(
-        calibration,
-        "_classifier_calibration",
-        lambda model, loader: pieces[1 if model == "safety_car" else 2],
+        calibration, "load_sc_predictions", lambda: (np.array([1]), None, np.array([0.75]))
     )
-    monkeypatch.setattr(calibration, "_pit_quantile_coverage", lambda: pieces[3])
-    monkeypatch.setattr(calibration, "_tcn_mc_sigma", lambda: pieces[4])
+    monkeypatch.setattr(
+        calibration, "load_undercut_predictions", lambda: (np.array([1]), None, np.array([0.5]))
+    )
+    for stage, model, metric in [
+        ("_overtake_calibration", "overtake", "ece"),
+        ("_pit_quantile_coverage", "pit_duration", "coverage"),
+        ("_tcn_mc_sigma", "tire_degradation", "sigma"),
+    ]:
+        row = calibration.CalibrationResult(model, metric, None, None, "pending", "no data")
+        monkeypatch.setattr(calibration, stage, lambda row=row: [row])
 
-    assert calibration.collect_results() == [result for piece in pieces for result in piece]
+    results = calibration.collect_results()
+
+    assert [row.model for row in results] == [
+        "overtake",
+        "safety_car",
+        "safety_car",
+        "undercut",
+        "undercut",
+        "pit_duration",
+        "tire_degradation",
+    ]
+    assert {row.model: row.value for row in results if row.metric == "brier_calibrated"} == {
+        "safety_car": pytest.approx(0.0625),
+        "undercut": pytest.approx(0.25),
+    }

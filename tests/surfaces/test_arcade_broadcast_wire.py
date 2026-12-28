@@ -1,19 +1,4 @@
-"""Contract tests for the arcade TCP broadcast payload (`src/arcade/app.py`).
-
-The broadcast is the only channel between the replay process and every
-downstream surface, so the shape of the dict it puts on the wire is a
-contract, not an implementation detail. These tests pin the fields whose
-absence caused, or would cause, a downstream surface to render something
-false.
-
-**Why the tests build a stand-in for the view instead of an `F1ArcadeView`.**
-Constructing the real view needs an `arcade.Window`, which needs a GL
-context, which CI does not have. The payload builders read exactly four
-attributes off `self`, so the tests call them as plain functions with a
-namespace carrying those four. That is deliberate: if a builder starts
-reading a fifth attribute, these tests fail loudly with `AttributeError`
-rather than passing against a mock that grew a new field.
-"""
+"""Replay snapshot values as consumed by the timing tower and per-driver charts."""
 
 from __future__ import annotations
 
@@ -85,20 +70,7 @@ def _retired_car(n_frames: int, last_live_index: int) -> list[FrameData]:
 
 
 def _car_without_position_data(n_frames: int) -> list[FrameData]:
-    """A car FastF1 gives no position channel for, built the way the LOADER builds it.
-
-    Not hypothetical: on Melbourne 2025 this is HAD. Hand-setting `rel_dist`
-    to NaN would test what FastF1 used to deliver, which the loader can no
-    longer produce: since the derivation moved to `_lap_fraction_from_distance`
-    over the driver's own distance, a car that never moves comes out
-    **finite 0.0** on every frame - measured, one unique value across all
-    154,173 of his.
-
-    Therefore, the fixture runs a flat distance through the real derivation. A
-    hand-set NaN would keep the guard green while asserting about an input
-    production cannot emit, and the value that production DOES emit means
-    "at the line" (#856).
-    """
+    """Use the loader's finite zero fraction for a driver whose distance never advances."""
     dist = np.zeros(n_frames)
     lap_numbers = np.ones(n_frames, dtype=int)
     rel_dist = _lap_fraction_from_distance(dist, lap_numbers, CIRCUIT_LENGTH_M)
@@ -157,29 +129,12 @@ def _snapshot(
 # --- #842: the four scalars the wire used to drop ---------------------------
 
 
-def test_every_car_carries_active_and_rel_dist():
-    """A consumer iterating `drivers` must be able to place and qualify each car."""
-    wire = _snapshot(_session(), frame_idx=3)
-
-    assert set(wire["drivers"]) == {MAIN, "SAI", "HAD"}
-    for code, car in wire["drivers"].items():
-        assert "active" in car, f"{code} has no liveness flag"
-        assert "rel_dist" in car, f"{code} cannot be placed around the lap"
-        if car["rel_dist"] is not None:
-            assert 0.0 <= car["rel_dist"] <= 1.0
-
-
 def test_a_retired_car_is_flagged_while_its_other_fields_stay_frozen():
-    """The exact failure #842 describes: a DNF broadcasting as if it were racing.
-
-    `lap`, `dist` and `speed` are identical before and after the car
-    stops, because `np.interp` clamps. `active` is the only field that
-    changes, so it is the only one a timing tower or a track ring can
-    key off.
-    """
+    """A consumer needs explicit liveness when interpolation clamps the final sample."""
     session = _session()
     live = _snapshot(session, frame_idx=5)["drivers"]["SAI"]
-    dead = _snapshot(session, frame_idx=30)["drivers"]["SAI"]
+    late = _snapshot(session, frame_idx=30)["drivers"]
+    dead = late["SAI"]
 
     assert live["active"] is True
     assert dead["active"] is False
@@ -188,89 +143,48 @@ def test_a_retired_car_is_flagged_while_its_other_fields_stay_frozen():
     assert dead["dist"] == live["dist"]
     assert dead["speed"] == live["speed"]
     # The car the fixture keeps running must not be caught by the same net.
-    assert _snapshot(session, frame_idx=30)["drivers"][MAIN]["active"] is True
+    assert late[MAIN]["active"] is True
+    assert late["HAD"]["active"] is True  # Missing position alone does not retire the car.
 
 
 def test_global_t_min_turns_the_frame_clock_back_into_session_time():
-    """`t` alone is `frame_index * DT`; only `t + global_t_min` is joinable.
-
-    FastF1 session time is what `laps.parquet` (`Time`, `LapStartTime`,
-    `Sector*SessionTime`) and `weather.parquet` are keyed on, so this sum
-    is the join key that did not exist before.
-    """
+    """Join the replay time to the FastF1 lap and weather clocks."""
     frame_idx = 17
     wire = _snapshot(_session(), frame_idx)
 
-    assert wire["t"] == pytest.approx(frame_idx * DT)
-    assert wire["global_t_min"] == pytest.approx(GLOBAL_T_MIN)
-    assert wire["t"] + wire["global_t_min"] == pytest.approx(GLOBAL_T_MIN + frame_idx * DT)
+    assert (wire["t"], wire["global_t_min"]) == pytest.approx((frame_idx * DT, GLOBAL_T_MIN))
 
 
 def test_a_car_with_no_position_data_is_unknown_rather_than_at_the_line():
-    """The value the loader produces for such a car means something, and must not ship.
-
-    The old guard was against `min(1.0, nan) == 1.0`. That input is gone:
-    the loader derives the fraction from the driver's own distance, and a
-    car that never moves comes out finite **0.0**, which is not a clamp
-    but is still a position, "at the line", and on Melbourne 2025 it rides
-    the wire on 100% of HAD's frames with `active` true for 2,935 of them.
-
-    The fixture is built by the real derivation, so this asserts about a
-    state production can actually reach.
-    """
+    """A driver without position needs null in both the driver row and telemetry span."""
     session = _session()
     had_frames = session.frames_by_driver["HAD"]
     assert had_frames[3].rel_dist == 0.0, "the premise: the loader emits a finite at-the-line 0.0"
 
     wire = _snapshot(session, frame_idx=3)
 
+    assert set(wire["drivers"]) == {MAIN, "SAI", "HAD"}
     assert wire["drivers"]["HAD"]["rel_dist"] is None
-    assert wire["drivers"][MAIN]["rel_dist"] is not None
+    for code in (MAIN, "SAI"):
+        assert 0.0 <= wire["drivers"][code]["rel_dist"] <= 1.0
     # The telemetry block takes the same route, so it must agree. It did not:
     # `has_position` was read for the drivers block only, so the same car read
     # "no position" in one half of the payload and sat in distance bucket 0 in
     # the other. Since #1048 the block carries a span per driver, so the read
     # has to be right for every car rather than for the two that were pinned,
     # and HAD is asserted here WITHOUT being the rival.
-    spans = _snapshot(_session(), frame_idx=3)["telemetry"]["drivers"]
+    spans = wire["telemetry"]["drivers"]
     assert spans["HAD"][0]["dist"] is None
     assert spans[MAIN][0]["dist"] is not None
-
-
-def test_the_arcade_block_carries_nothing_non_finite():
-    """`json.dumps` writes a bare `NaN`, which no strict parser accepts.
-
-    Scoped to the `arcade` block on purpose, and named for it: claiming to
-    cover "the payload" while building only this sub-dict would pass while
-    the `strategy` block put NaN on the wire unguarded. The whole-payload
-    guarantee is enforced at the
-    encoder and tested in `test_arcade_wire_contract.py`.
-    """
-    wire = _snapshot(_session(), frame_idx=3, rival="HAD")
-
-    encoded = json.dumps(wire)
-    assert "NaN" not in encoded
-    assert "Infinity" not in encoded
-    # `parse_constant` fires on exactly the tokens a strict parser rejects.
-    json.loads(encoded, parse_constant=_reject_non_finite)
-
-
-def _reject_non_finite(token: str) -> float:
-    raise AssertionError(f"non-finite token on the wire: {token}")
+    json.dumps(wire, allow_nan=False)
 
 
 def test_location_is_published_and_can_genuinely_disagree_with_the_label():
-    """`location` exists because the label CAN name a different race.
-
-    Hand-setting the two fields to differ in the fixture and then asserting
-    they differed would only verify that a dict copy copies two keys. This
-    one exercises the real resolver for years without a dedicated calendar.
-    Their fallback can disagree with the actual location from FastF1.
-    """
+    """Display labels and raw data folders are independent fields."""
     from src.arcade.config import get_gp_names
 
     wire = _snapshot(_session(), frame_idx=0)
-    assert wire["location"], "the folder-resolving field must be on the wire"
+    assert (wire["gp_name"], wire["location"]) == ("Australia", "Melbourne")
 
     canonical = get_gp_names(2025)
     fallback = get_gp_names(1999)  # no such calendar -> the hardcoded table
@@ -281,14 +195,7 @@ def test_location_is_published_and_can_genuinely_disagree_with_the_label():
 
 
 def test_the_pedal_scale_is_not_decided_by_which_driver_sorts_first():
-    """`max()` keeps a NaN that arrives FIRST, because every `x > nan` is False.
-
-    One driver whose whole throttle channel is NaN, sorting ahead of the
-    others, therefore flipped the session multiplier from 1.0 to 100.0:
-    every pedal reading above 1% published as 100.0, for all twenty cars,
-    on nothing but driver order. Not triggered on Melbourne 2025, where
-    HAD's pedal channels are real; silent and global when it is.
-    """
+    """A NaN-only channel cannot make the rest of the field saturate at 100%."""
     from src.arcade.data import _pedal_multiplier
 
     all_nan = {"data": {"throttle": np.full(5, np.nan)}}
