@@ -49,16 +49,17 @@ GitHub still inserts the branch-specific Markdown PR templates. Area labels are 
 
 ### `.github/workflows/ci.yml`
 
-Triggered on push to `main` and on pull requests targeting `main` or `dev`. Six jobs are defined on `ubuntu-latest`:
+The workflow runs on pushes to `main` and on pull requests targeting `main` or `dev`.
 
-- `test` publishes the stable CI result after the test matrix succeeds.
-- `test_matrix` runs the path-filtered pytest suite. Pull requests use Python 3.12; pushes to `main` use Python 3.11 and 3.12. The Python 3.12 leg also checks the CPU-only install. Its JUnit floor checks both collected and executed cases against 90% of the recorded 1,876-collected / 1,528-executed baseline. The 12 model-import probes are data-marked, leaving 1,864 fast-gate cases.
+- `test` publishes the branch result only when the Python matrix and the independent CPU installation both succeed.
+- `test_matrix` runs pytest with coverage on Python 3.12 for pull requests and on Python 3.11 and 3.12 for pushes to `main`. Its logs show the 40 slowest phases and skips by area. Each active run must collect at least 2,358 cases and execute at least 2,071. These floors retain 95% of the counts at `9e60525d`.
+- `cpu_install` installs the proposed Git revision on Python 3.12 in parallel with pytest. It checks both CLI entry points, the installed packages and real CPU operations.
 - `lint` always runs Ruff checks and formatting, without syncing the ML/torch dependencies.
 - `typecheck` runs `mypy src/rag/` when Python files or stubs under `src/` or `scripts/`, dependency configuration, or the workflow change. Markdown and UI-only changes skip this job.
-- `pitwall-ui` checks the UI when PITWALL or Arcade paths change. TypeScript, the Vite build, and the browser smoke are advisory.
+- `pitwall-ui` builds the UI and checks the pages and assets before running AGENTS and DATA concurrently. Both browser processes must succeed for the smoke step to pass. The UI job remains advisory.
 - `pip-audit` exports the locked Python dependencies and checks them with the pinned tool. The job is advisory while baselining.
 
-The jobs are deliberately decoupled. A red `lint` does not stop `test` from running. `test` and `typecheck` both checkout with `fetch-depth: 0` **before** the paths-filter step, because the filter falls back to `git diff` on `push` events and needs full history.
+The Python matrix and CPU installation share one path filter. Documentation inputs such as `README.md`, `INSTALL.md`, `docs/`, evaluation reports and diagrams keep their checks. Changes confined to OpenSpec proposals or unrelated Markdown skip both expensive steps. Pushes use full checkout history for the file comparison.
 
 ### Test tiers
 
