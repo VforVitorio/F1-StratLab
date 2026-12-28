@@ -90,7 +90,8 @@ def lusail_worn_tyre():
 
     replay = RaceReplayEngine(RACE_DIR, driver_code="NOR", team="McLaren", interval_seconds=0.0)
     lap_state = next(islice(replay.replay(), _DEMONSTRATOR_LAP - 1, _DEMONSTRATOR_LAP))
-    laps = augment_featured_laps(pd.read_parquet(FEATURED), 2025)
+    lusail = pd.read_parquet(FEATURED, filters=[("GP_Name", "==", "Lusail")])
+    laps = augment_featured_laps(lusail, 2025)
     return lap_state, _scope_laps_to_gp(laps, lap_state)
 
 
@@ -115,12 +116,16 @@ def test_the_seed_is_what_makes_it_repeatable(lusail_worn_tyre, monkeypatch):
 
     lap_state, laps = lusail_worn_tyre
     cfg = _get_tire_agent().cfg
-    outputs = []
+    baseline = None
     for seed in range(6):
         monkeypatch.setattr(cfg, "mc_seed", seed)
-        outputs.append(_tire_no_llm(lap_state, laps))
+        output = _tire_no_llm(lap_state, laps)
+        if baseline is None:
+            baseline = output
+        elif output != baseline:
+            return
 
-    assert any(o != outputs[0] for o in outputs[1:]), (
+    pytest.fail(
         "MC Dropout with six different seeds produced identical outputs, so this lap cannot "
         "demonstrate the property. The usual cause is a SATURATED projection: on a fresh "
         "tyre the cliff pins to the race distance and the quantiles have no spread left to "

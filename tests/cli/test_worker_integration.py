@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from argparse import Namespace
 from io import StringIO
@@ -51,7 +52,7 @@ def _result(
     )
 
 
-def _configure_single(monkeypatch, *, output: StringIO, worker: _Worker) -> None:
+def _configure_menu(monkeypatch, *, output: StringIO, provider: str = "openai") -> None:
     monkeypatch.setattr(runner, "console", Console(file=output, width=120, force_terminal=False))
     monkeypatch.setattr(runner, "_pick_prepared_race", lambda _races: Path("raw/2025/Melbourne"))
     monkeypatch.setattr(runner, "pick_driver", lambda *_args, **_kwargs: ("NOR", "McLaren"))
@@ -61,15 +62,33 @@ def _configure_single(monkeypatch, *, output: StringIO, worker: _Worker) -> None
         lambda *_args, **_kwargs: {"NOR": ("McLaren", frozenset({5, 6}))},
     )
     monkeypatch.setattr(runner, "pick_laps", lambda *_args: "5-6")
-    monkeypatch.setattr(runner, "pick_provider", lambda _dotenv_path: "openai")
+    monkeypatch.setattr(runner, "pick_provider", lambda _dotenv_path: provider)
     monkeypatch.setattr(time, "perf_counter_ns", lambda: 100)
 
 
-def test_single_driver_preflights_before_dispatch(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("provider", "rival"),
+    [("openai", None), ("no-llm", None), ("no-llm", "VER")],
+    ids=["rich-single", "offline-single", "offline-h2h"],
+)
+def test_menu_preflights_exact_fallback_command_before_dispatch(
+    monkeypatch, tmp_path: Path, provider: str, rival: str | None
+) -> None:
     output = StringIO()
     worker = _Worker(_result(counts={"OK": 2, "ERROR": 0, "DNF": 0, "INCOMPLETE": 0}))
-    _configure_single(monkeypatch, output=output, worker=worker)
-    validated = Namespace(no_llm=False, provider="openai", gp_name="Melbourne", driver="NOR")
+    _configure_menu(monkeypatch, output=output, provider=provider)
+    monkeypatch.setattr(runner, "pick_rival_code", lambda *_args, **_kwargs: rival)
+    monkeypatch.setattr(
+        runner, "run_subprocess", lambda *_args: pytest.fail("valid run bypassed the worker")
+    )
+    no_llm = provider == "no-llm"
+    validated = Namespace(
+        no_llm=no_llm,
+        provider=None if no_llm else provider,
+        gp_name="Melbourne",
+        driver="NOR",
+        rival=rival,
+    )
     calls = []
 
     def preflight(argv: list[str], *, prog: str) -> Namespace:
@@ -78,22 +97,28 @@ def test_single_driver_preflights_before_dispatch(monkeypatch, tmp_path: Path) -
 
     monkeypatch.setattr("scripts.f1_sim.parse_and_validate", preflight)
 
-    runner.run_single(["Melbourne"], tmp_path, tmp_path / "scripts", worker)
+    script_dir = tmp_path / "scripts"
+    launch = runner.run_h2h if rival else runner.run_single
+    launch(["Melbourne"], tmp_path, script_dir, worker)
 
-    assert len(calls) == 1
-    assert calls[0][1] == "f1-strat"
-    assert calls[0][0][:3] == ["Melbourne", "NOR", "McLaren"]
-    args, fallback_cmd, request_id, t0_ns = worker.calls[0]
+    expected = [sys.executable, str(script_dir / "f1_sim.py"), "Melbourne", "NOR", "McLaren"]
+    expected.extend(["--year", "2025"])
+    expected.extend(["--no-llm"] if no_llm else ["--provider", "openai"])
+    expected.extend(["--laps", "5-6"])
+    if rival:
+        expected.extend(["--rival", rival])
+    expected.extend(["--raw-dir", str(Path("raw/2025")), "--no-first-run"])
+    assert calls == [(expected[2:], "f1-strat")]
+    [(args, fallback_cmd, request_id, t0_ns)] = worker.calls
     assert args is validated
-    assert Path(fallback_cmd[1]).name == "f1_sim.py"
-    assert "--no-llm" not in fallback_cmd
+    assert fallback_cmd == expected
     assert request_id and t0_ns == 100
 
 
 def test_invalid_preflight_never_dispatches_worker(monkeypatch, tmp_path: Path) -> None:
     output = StringIO()
     worker = _Worker(_result())
-    _configure_single(monkeypatch, output=output, worker=worker)
+    _configure_menu(monkeypatch, output=output)
 
     def reject(*_args, **_kwargs):
         raise SystemExit(2)
@@ -110,7 +135,7 @@ def test_status_zero_with_lap_errors_is_not_reported_as_clean(monkeypatch, tmp_p
     worker = _Worker(
         _result(counts={"OK": 1, "ERROR": 1, "DNF": 0, "INCOMPLETE": 0}, process_status=0)
     )
-    _configure_single(monkeypatch, output=output, worker=worker)
+    _configure_menu(monkeypatch, output=output)
     monkeypatch.setattr(runner, "pick_rival_code", lambda *_args, **_kwargs: "VER")
     monkeypatch.setattr(
         "scripts.f1_sim.parse_and_validate",
@@ -130,7 +155,7 @@ def test_status_zero_with_lap_errors_is_not_reported_as_clean(monkeypatch, tmp_p
 def test_fallback_exit_zero_is_not_reported_as_clean(monkeypatch, tmp_path: Path) -> None:
     output = StringIO()
     worker = _Worker(_result(used_fallback=True, fallback_started=True, process_status=0))
-    _configure_single(monkeypatch, output=output, worker=worker)
+    _configure_menu(monkeypatch, output=output)
     monkeypatch.setattr(runner, "pick_rival_code", lambda *_args, **_kwargs: "VER")
     monkeypatch.setattr(
         "scripts.f1_sim.parse_and_validate",
@@ -150,7 +175,7 @@ def test_fallback_exit_zero_is_not_reported_as_clean(monkeypatch, tmp_path: Path
 def test_fallback_launch_failure_reports_no_run(monkeypatch, tmp_path: Path) -> None:
     output = StringIO()
     worker = _Worker(_result(used_fallback=True, process_status=1))
-    _configure_single(monkeypatch, output=output, worker=worker)
+    _configure_menu(monkeypatch, output=output)
     monkeypatch.setattr(runner, "pick_rival_code", lambda *_args, **_kwargs: "VER")
     monkeypatch.setattr(
         "scripts.f1_sim.parse_and_validate",
@@ -177,7 +202,7 @@ def test_worker_exception_preserves_partial_result_diagnostic(monkeypatch, tmp_p
             error_type="RuntimeError",
         )
     )
-    _configure_single(monkeypatch, output=output, worker=worker)
+    _configure_menu(monkeypatch, output=output)
     monkeypatch.setattr(
         "scripts.f1_sim.parse_and_validate",
         lambda *_args, **_kwargs: Namespace(

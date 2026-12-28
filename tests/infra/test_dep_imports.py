@@ -28,8 +28,6 @@ import importlib
 import io
 import subprocess
 import sys
-import tempfile
-from pathlib import Path
 
 import pytest
 import requests
@@ -63,14 +61,13 @@ def test_pandas_parquet_roundtrip():
     the pyarrow link the project relies on for ``laps_featured_*.parquet``.
     """
     import pandas as pd
-    import pyarrow  # noqa: F401
 
     df = pd.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
     buf = io.BytesIO()
-    df.to_parquet(buf)
+    df.to_parquet(buf, engine="pyarrow")
     buf.seek(0)
-    restored = pd.read_parquet(buf)
-    assert restored["a"].sum() == 6
+    restored = pd.read_parquet(buf, engine="pyarrow")
+    pd.testing.assert_frame_equal(restored, df)
     assert len(df.merge(df, on="a")) == 3
     grouped = df.groupby("a")["b"].sum()
     assert grouped.loc[1] == 4
@@ -116,7 +113,7 @@ def test_sklearn_pipeline_smoke():
     assert set(preds.tolist()).issubset({0, 1})
 
 
-def test_lightgbm_fit_and_joblib_roundtrip():
+def test_lightgbm_fit_and_joblib_roundtrip(tmp_path):
     """LGBMClassifier fits + persists through joblib (N12 / N16 export path).
 
     Both pit-prediction and overtake-probability models are saved with
@@ -132,15 +129,14 @@ def test_lightgbm_fit_and_joblib_roundtrip():
     rng = np.random.default_rng(0)
     X = rng.random((40, 3))
     y = (X.sum(axis=1) > 1.5).astype(int)
-    model = lgb.LGBMClassifier(n_estimators=5, verbose=-1).fit(X, y)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "model.joblib"
-        joblib.dump(model, path)
-        restored = joblib.load(path)
+    model = lgb.LGBMClassifier(n_estimators=5, verbose=-1, n_jobs=1).fit(X, y)
+    path = tmp_path / "model.joblib"
+    joblib.dump(model, path)
+    restored = joblib.load(path)
 
     preds = restored.predict(X)
     assert preds.shape == (40,)
+    np.testing.assert_array_equal(preds, model.predict(X))
 
 
 def test_xgboost_fit():
@@ -375,7 +371,7 @@ else:
     raise AssertionError("the deliberately missing local checkpoint unexpectedly loaded")
 """
     result = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, check=True
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60, check=True
     )
     assert "SetFit imported through RadioAgentCFG's supported loader" in result.stdout
 
@@ -424,21 +420,6 @@ def test_langchain_core_message_imports():
 
     assert HumanMessage(content="x").content == "x"
     assert AIMessage(content="y").content == "y"
-
-
-def test_pyarrow_parquet_engine_available():
-    """pyarrow.parquet exposes the read/write entry points pandas uses.
-
-    pandas delegates to ``pyarrow.parquet.read_table`` /
-    ``write_table`` under the hood; if a future pyarrow refactor moves
-    or renames them, the laps parquet load path silently falls back to
-    the (much slower) fastparquet engine when present, or raises when
-    not. This pins both symbols at the canonical location.
-    """
-    import pyarrow.parquet as pq
-
-    assert callable(getattr(pq, "read_table", None))
-    assert callable(getattr(pq, "write_table", None))
 
 
 def test_dropped_deps_absent():

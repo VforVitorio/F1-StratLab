@@ -11,8 +11,9 @@ import pytest
 from src.f1_strat_manager import laps_augment
 
 
-@pytest.fixture
-def stint_race(tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def stint_race(tmp_path_factory):
+    root = tmp_path_factory.mktemp("stint_race")
     raw = pd.DataFrame(
         {
             "Driver": "LEC",
@@ -32,17 +33,22 @@ def stint_race(tmp_path, monkeypatch):
         GP_Name="Miami", Year=2025, Team="Ferrari"
     )
     other_gp = featured.assign(GP_Name="Lusail", TyreLife=42)
-    race_dir = tmp_path / "raw" / "2025" / "Miami_Gardens"
+    race_dir = root / "raw" / "2025" / "Miami_Gardens"
     race_dir.mkdir(parents=True)
     raw_path = race_dir / "laps.parquet"
-    raw_path.touch()
+    season = pd.concat([featured, other_gp], ignore_index=True)
 
     def augment(source):
-        monkeypatch.setattr(pd, "read_parquet", lambda path: source if path == raw_path else None)
-        season = pd.concat([featured, other_gp], ignore_index=True)
-        return laps_augment.augment_featured_laps(season, 2025, data_root=tmp_path)
+        source.to_parquet(raw_path)
+        return laps_augment.augment_featured_laps(season, 2025, data_root=root)
 
     return raw, augment
+
+
+@pytest.fixture(scope="module")
+def augmented_stint_race(stint_race):
+    raw, augment = stint_race
+    return augment(raw)
 
 
 def test_stint_repair_matches_observed_prefix_after_later_seek(stint_race, monkeypatch):
@@ -82,11 +88,11 @@ def test_stint_repair_matches_observed_prefix_after_later_seek(stint_race, monke
 @pytest.mark.parametrize("profile", ["rich", "fast", "no-llm"])
 @pytest.mark.parametrize("cutoff", [1, 5])
 @pytest.mark.usefixtures("plan_agent_artifacts")
-def test_stint_availability_before_profile_dispatch(stint_race, monkeypatch, profile, cutoff):
+def test_stint_availability_before_profile_dispatch(
+    augmented_stint_race, monkeypatch, profile, cutoff
+):
     from src.strategy.inference import engine, no_llm
 
-    raw, augment = stint_race
-    laps = augment(raw)
     state = SimpleNamespace(lap=cutoff, driver="LEC", rcm_events=[], total_laps=57)
     lap_state = {"session_meta": {"gp_name": "Miami_Gardens", "year": 2025, "total_laps": 57}}
     sentinel = object()
@@ -103,7 +109,7 @@ def test_stint_availability_before_profile_dispatch(stint_race, monkeypatch, pro
     monkeypatch.setattr(engine, "provider_session", nullcontext)
     monkeypatch.setattr(engine, "_run_rich", capture)
     monkeypatch.setattr(no_llm, "run_no_llm_lap", capture)
-    assert engine.run_lap(state, laps, lap_state, profile=profile) is sentinel
+    assert engine.run_lap(state, augmented_stint_race, lap_state, profile=profile) is sentinel
 
 
 @pytest.mark.usefixtures("plan_agent_artifacts")
@@ -138,14 +144,11 @@ def test_empty_stint_prefix_keeps_known_session_metadata(stint_race, monkeypatch
     assert engine.run_lap(state, laps, profile="no-llm") is True
 
 
-def test_stint_windows_roundtrip_and_are_bound_to_the_source_year(
-    stint_race, tmp_path, monkeypatch
-):
+def test_stint_windows_roundtrip_and_are_bound_to_the_source_year(stint_race, tmp_path):
     raw, augment = stint_race
     laps = augment(raw).query('GP_Name == "Miami"')
     path = tmp_path / "augmented.parquet"
     laps.to_parquet(path)
-    monkeypatch.undo()
     restored = pd.read_parquet(path)
 
     before_boundary = laps_augment.decision_laps_at(restored, 5, year=2025)

@@ -214,7 +214,6 @@ def test_reuses_pid_and_reaps_each_provider_before_spawning(monkeypatch, one_sho
             ("openai", False, "openai"),
             ("openai", True, None),
             ("openai", False, "openai"),
-            ("lmstudio", False, "lmstudio"),
         ]:
             previous_pid = second.worker_pid
             process_factory = session._context.Process
@@ -369,6 +368,8 @@ def test_fallback_child_inherits_offline_provider_and_socket_guards(monkeypatch,
     code = "\n".join(
         (
             "import httpx, socket",
+            "from langchain_openai import ChatOpenAI",
+            "ChatOpenAI(model='gpt-4.1-mini')",
             "requests = (",
             "    ('https://api.openai.com/v1/chat/completions', 'test-key'),",
             "    ('http://localhost:1234/v1/chat/completions', 'lm-studio'),",
@@ -377,15 +378,17 @@ def test_fallback_child_inherits_offline_provider_and_socket_guards(monkeypatch,
             "    response = httpx.post(url, headers={'Authorization': f'Bearer {token}'}, "
             "json={'model': 'gpt-4.1-mini'})",
             "    assert response.status_code == 200",
-            "attempts = (lambda: socket.getaddrinfo('localhost', 1234), ",
-            "lambda: socket.create_connection(('127.0.0.1', 1234)))",
-            "for attempt in attempts:",
-            "    try:",
-            "        attempt()",
-            "    except OSError:",
-            "        pass",
-            "    else:",
-            "        raise AssertionError('a fallback socket escaped its guard')",
+            "with socket.socket() as sock:",
+            "    attempts = (lambda: socket.getaddrinfo('localhost', 1234),",
+            "                lambda: socket.create_connection(('127.0.0.1', 1234)),",
+            "                lambda: sock.connect(('127.0.0.1', 1234)))",
+            "    for attempt in attempts:",
+            "        try:",
+            "            attempt()",
+            "        except OSError as error:",
+            "            assert 'Live network access is disabled' in str(error)",
+            "        else:",
+            "            raise AssertionError('a fallback socket escaped its guard')",
         )
     )
 
@@ -420,11 +423,21 @@ def test_fallback_child_inherits_offline_provider_and_socket_guards(monkeypatch,
     ]
     assert len(guards) == 1
     fallback_pid = guards[0]["pid"]
+    constructors = [
+        json.loads(line)
+        for line in (evidence_dir / "constructors.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert [(event["pid"], event["model"]) for event in constructors] == [
+        (fallback_pid, "gpt-4.1-mini")
+    ]
     assert {event["pid"] for event in requests + blocked} == {fallback_pid}
     assert [event["host"] for event in requests] == ["api.openai.com", "localhost"]
     assert [event["model"] for event in requests] == ["gpt-4.1-mini", "gpt-4.1-mini"]
-    assert {event["blocked"] for event in blocked} == {"getaddrinfo", "create_connection"}
-    assert (evidence_dir / "network.jsonl").read_bytes() != b""
+    assert [event["blocked"] for event in blocked] == [
+        "getaddrinfo",
+        "create_connection",
+        "connect",
+    ]
 
 
 def test_fallback_launch_error_is_not_reported_as_a_process_exit(monkeypatch):

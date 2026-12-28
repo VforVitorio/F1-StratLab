@@ -1,14 +1,4 @@
-"""The tire agent serves the TCN the frame it was trained on (W-F8/F9/F10/F11).
-
-Four columns of the serving frame were a different quantity from the trained one, and the
-TCN's output moved by a mean of 0.42 s and up to 4.99 s against cliff thresholds of ~2 s.
-
-The one that needed the most digging was `lap_time_vs_cluster_mean`. N07 builds
-`laps_tiredeg` by reading the COMBINED `laps_featured.parquet` and inheriting its cluster
-columns (`.nb_py/N07_tiredeg_eda.py:92`), so the TCN trained on the POOLED clustering. The
-serving frame kept the 2025 family's delta next to the pooled family's `Cluster`, a mix
-neither model ever saw.
-"""
+"""Match N26's cluster, predecessor, degradation and timing features to their training definitions."""
 
 from __future__ import annotations
 
@@ -47,12 +37,7 @@ def _constants() -> dict[int, float]:
 @pytest.mark.data
 @pytest.mark.skipif(not _TIREDEG.exists(), reason="laps_tiredeg absent")
 def test_the_cluster_means_are_the_ones_n04_subtracted():
-    """A hardcoded constant is a claim about the artefact; this re-derives it.
-
-    Recovered as `LapTime_s - lap_time_vs_cluster_mean`, which must come out to ONE
-    value per cluster. If it does not, the feature is not what this code believes and
-    the constants are meaningless rather than merely stale.
-    """
+    """A hardcoded constant is a claim about the artefact; this re-derives it."""
     laps = pd.read_parquet(
         _TIREDEG, columns=["Cluster", "LapTime_s", "lap_time_vs_cluster_mean"]
     ).dropna()
@@ -88,16 +73,17 @@ def test_the_served_cluster_delta_reproduces_the_trained_column_exactly():
 
 @pytest.mark.data
 @pytest.mark.skipif(
-    not (_CLUSTERS / "circuit_clusters_k4.parquet").exists() or not _TIREDEG.exists(),
+    not (
+        _TIREDEG.is_file()
+        and (_CLUSTERS / "circuit_clusters_k4.parquet").is_file()
+        and (_CLUSTERS / "circuit_clusters_k4_2025.parquet").is_file()
+    ),
     reason="cluster artefacts absent",
 )
 def test_the_agent_reads_the_cluster_family_the_tcn_trained_on():
-    """Pooled, not 2025. The two disagree, and the disagreement is the bug.
+    """Pooled, not 2025. The two disagree, and the disagreement is the bug."""
+    from src.agents.tire_agent import CFG
 
-    Asserting the agreement with the pooled map alone would pass if someone repointed the
-    loader at the 2025 map on a day both happened to agree, so this also asserts that the
-    two maps genuinely differ.
-    """
     trained = (
         pd.read_parquet(_TIREDEG, columns=["GP_Name", "Year", "Cluster"])
         .query("Year == 2025")
@@ -113,6 +99,9 @@ def test_the_agent_reads_the_cluster_family_the_tcn_trained_on():
     against_pooled = trained.merge(pooled, on="GP_Name", suffixes=("_t", "_m"))
     against_season = trained.merge(season, on="GP_Name", suffixes=("_t", "_m"))
 
+    assert len(against_pooled) == len(against_season) == len(trained) > 0
+    for gp, cluster in trained.itertuples(index=False):
+        assert CFG.cluster_for(gp) == cluster, gp
     assert (against_pooled["Cluster_t"] == against_pooled["Cluster_m"]).all(), (
         "the pooled map no longer matches what the TCN trained on"
     )
@@ -126,12 +115,7 @@ def test_the_agent_reads_the_cluster_family_the_tcn_trained_on():
 
 
 def test_degradation_follows_n04s_conventions():
-    """Unshifted, NaN where training had none, and clipped. All three, on one frame.
-
-    The shift removal alone was not enough and briefly made one row worse: N04 starts both
-    arrays as NaN and writes the acceleration only when BOTH neighbours exist, so index 1
-    is always NaN there. Serving `deg[1] - 0` put `deg[1]` itself on 326 of 327 real stints.
-    """
+    """Unshifted, NaN where training had none, and clipped. All three, on one frame."""
     from src.agents.tire_agent import _add_degradation_rate
 
     frame = pd.DataFrame(
@@ -182,14 +166,7 @@ def test_a_missing_predecessor_stays_missing():
 
 
 def test_an_existing_laps_since_pit_is_not_overwritten_by_tyre_life():
-    """They are different quantities and the artefacts carry the real one.
-
-    Pointed at `_add_timing_cols`, which is where the guard lives. A first version called
-    `_add_session_cols`, which never touches the column, so the assertion held under ANY
-    behaviour of the fixed code: restoring the unconditional alias left it green while the
-    real chain served TyreLife. That is the `a guard that asserts nothing` class, and it
-    means W-F11 shipped with no effective regression guard at all until this was corrected.
-    """
+    """They are different quantities and the artefacts carry the real one."""
     from src.agents.tire_agent import _add_timing_cols
 
     frame = pd.DataFrame(
@@ -210,15 +187,7 @@ def test_an_existing_laps_since_pit_is_not_overwritten_by_tyre_life():
 @pytest.mark.data
 @pytest.mark.skipif(not _TIREDEG.exists(), reason="laps_tiredeg absent")
 def test_both_degradation_columns_reproduce_the_trained_artefact():
-    """The test whose ABSENCE let three defects ship at once.
-
-    `lap_time_vs_cluster_mean` had a data-tier diff against `laps_tiredeg` and came out
-    exact. The degradation pair had none, so removing its shift looked correct while it
-    still missed N04's NaN initialisation, its both-neighbours guard and its clip. This is
-    the same diff, for the columns that lacked one.
-
-    Per stint, because that is the unit N04 groups by.
-    """
+    """The test whose ABSENCE let three defects ship at once."""
     from src.agents.tire_agent import _add_degradation_rate
 
     laps = pd.read_parquet(
@@ -248,12 +217,11 @@ def test_both_degradation_columns_reproduce_the_trained_artefact():
         for column in ("DegradationRate", "DegAcceleration"):
             ours = served[column].to_numpy(dtype=float)
             trained = stint[column].to_numpy(dtype=float)
-            both_nan = np.isnan(ours) & np.isnan(trained)
             equal = np.isclose(ours, trained, atol=1e-9, equal_nan=True)
-            bad = np.where(~(equal | both_nan))[0]
+            bad = np.count_nonzero(~equal)
             compared += len(ours)
-            if bad.size:
-                mismatches.append(f"{keys} {column}: {bad.size} rows")
+            if bad:
+                mismatches.append(f"{keys} {column}: {bad} rows")
 
     assert compared > 0, "nothing compared"
     assert mismatches == [], f"{len(mismatches)} stint/column pairs diverge: {mismatches[:5]}"

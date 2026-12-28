@@ -1,20 +1,13 @@
 """Exercise rich cadence policy and its Arcade replay path offline."""
 
 from dataclasses import replace
-from itertools import islice
-from pathlib import Path
 from types import SimpleNamespace
 
-import pandas as pd
 import pytest
 
 from src.strategy.inference import rich_cadence
 from src.strategy.inference.decision_memory import DecisionMemory
 from tests.conftest import HAS_TIRE_MODELS
-
-_DATA = Path(__file__).resolve().parents[2] / "data"
-_RACE = _DATA / "raw" / "2025" / "Lusail"
-_FEATURED = _DATA / "processed" / "laps_featured_2025.parquet"
 
 
 def _hold(**changes):
@@ -173,21 +166,6 @@ def test_pace_target_must_fit_the_current_pace_interval():
     assert rich_cadence.reusable_synthesis(previous, current, 4, None) is None
 
 
-@pytest.fixture(scope="module")
-def replay_laps():
-    if not (HAS_TIRE_MODELS and (_RACE / "laps.parquet").exists() and _FEATURED.exists()):
-        pytest.skip("requires local Lusail replay data and specialist model weights")
-
-    from src.f1_strat_manager.laps_augment import augment_featured_laps
-    from src.simulation.replay_engine import RaceReplayEngine
-    from src.strategy.inference.scoping import _scope_laps_to_gp
-
-    replay = RaceReplayEngine(_RACE, driver_code="NOR", team="McLaren", interval_seconds=0.0)
-    states = list(islice(replay.replay(), 18))
-    featured = augment_featured_laps(pd.read_parquet(_FEATURED), 2025)
-    return states, _scope_laps_to_gp(featured, states[11])
-
-
 @pytest.fixture
 def providers(monkeypatch):
     from src.agents.strategy_orchestrator import _LLMSynthesis
@@ -234,10 +212,11 @@ def providers(monkeypatch):
 
 
 @pytest.fixture
-def replay_step(replay_laps):
+def replay_step(request):
+    if not HAS_TIRE_MODELS:
+        pytest.skip("requires specialist model weights")
+    states, laps = request.getfixturevalue("replay_laps")
     from src.arcade.strategy_context import race_state_for_lap
-
-    states, laps = replay_laps
 
     def step(lap):
         lap_state = states[lap - 1]

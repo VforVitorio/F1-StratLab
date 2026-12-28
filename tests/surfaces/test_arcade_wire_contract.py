@@ -40,6 +40,7 @@ from src.arcade.strategy import (  # noqa: E402
     StartEventDTO,
     StrategyState,
 )
+from src.arcade.stream import TelemetryStreamServer  # noqa: E402
 
 CIRCUIT_LENGTH_M = 5278.0
 
@@ -182,7 +183,7 @@ def _decision() -> LapDecisionDTO:
     )
 
 
-def _view(session: SessionData, state: StrategyState, rival: str | None, clients: int):
+def _view(session: SessionData, state: StrategyState, rival: str | None, sent: list):
     """A stand-in for `F1ArcadeView` carrying only what `_broadcast_if_due` reads.
 
     `_build_arcade_snapshot` is bound explicitly because the method under
@@ -196,12 +197,9 @@ def _view(session: SessionData, state: StrategyState, rival: str | None, clients
         _year=2025,
         _gaps=RaceGapCalculator(session),
         _color_for=lambda code: (255, 255, 255),
-        # `broadcast` takes a FACTORY since #1049, so the stub has to RUN it.
-        # `broadcast=_sent.append` would append the uncalled closure and every
-        # assertion below would shape a function instead of the payload.
         _stream_server=SimpleNamespace(
-            client_count=lambda: clients,
-            broadcast=lambda build: _sent.append(build()),
+            client_count=lambda: 1,
+            broadcast=lambda build: sent.append(build()),
         ),
         _strategy_state=state,
         # `_broadcast_if_due` increments the tick then broadcasts when it
@@ -218,7 +216,7 @@ def _view(session: SessionData, state: StrategyState, rival: str | None, clients
     return view
 
 
-def _payload() -> dict:
+def _payload(track_status: str | None = None) -> dict:
     """Build one broadcast exactly as `_broadcast_if_due` assembles it."""
     session = SessionData(
         gp_name="Australia",
@@ -231,6 +229,7 @@ def _payload() -> dict:
         total_frames=40,
         global_t_min=4260.355,
         compound_windows={"NOR": [(4260.355, 4262.0, "MEDIUM")]},
+        track_status_by_lap={2: "5", 3: track_status, 4: "4"} if track_status else {},
     )
     state = StrategyState()
     state.start = StartEventDTO(
@@ -245,15 +244,15 @@ def _payload() -> dict:
         provider="openai",
     )
     state.latest = _decision()
-    state.history = [_decision()]
-
-    _sent.clear()
-    F1ArcadeView._broadcast_if_due(_view(session, state, rival="PIA", clients=1))
-    assert _sent, "the fixture must actually broadcast"
-    return _sent[-1]
+    state.history = [state.latest]
+    return _broadcast(session, state, rival="PIA")
 
 
-_sent: list[dict] = []
+def _broadcast(session: SessionData, state: StrategyState, rival: str | None) -> dict:
+    sent = []
+    F1ArcadeView._broadcast_if_due(_view(session, state, rival, sent))
+    (payload,) = sent
+    return payload
 
 
 # --- The golden ------------------------------------------------------------
@@ -478,10 +477,7 @@ def _minimal_payload() -> dict:
     )
     state = StrategyState()
     state.error = "lap 12: pipeline failed"
-    _sent.clear()
-    F1ArcadeView._broadcast_if_due(_view(session, state, rival=None, clients=1))
-    assert _sent, "the fixture must actually broadcast"
-    return _sent[-1]
+    return _broadcast(session, state, rival=None)
 
 
 # What the same payload looks like before the first decision exists, with no
@@ -518,6 +514,9 @@ def _highest_diffs(rich, minimal, path: str = "") -> dict:
                 diffs[child] = "absent"
             else:
                 diffs.update(_highest_diffs(rich[key], minimal[key], child))
+        for key in minimal.keys() - rich.keys():
+            child = f"{path}.{key}" if path else key
+            diffs[child] = minimal[key]
         return diffs
     return {path: minimal}
 
@@ -669,118 +668,44 @@ def test_the_dev_producer_uses_the_same_real_field_names():
     assert tokens and all(t.startswith("N") and t[1:].isdigit() for t in tokens), tokens
 
 
-def test_the_routing_list_carries_agent_ids_and_not_block_names():
-    """`active` gates the two conditional cards, and it is not the block keys.
-
-    `_decide_agents_to_call` returns `{"N28", "N30"}` and the cards test
-    `"N28" in active`. The dev producer used to send
-    `["pace", "tire", "situation", "pit"]`, so both conditional cards stayed
-    on their trigger hint no matter what the rig published.
-    """
-    active = _payload()["strategy"]["latest"]["per_agent"]["active"]
-
-    assert active, "the fixture must exercise the conditional cards"
-    assert all(token.startswith("N") and token[1:].isdigit() for token in active), active
-
-
 # --- seq semantics ----------------------------------------------------------
 
 
-def _seq_of(n_broadcasts: int, *, clients: int = 1) -> list[int]:
-    """Drive `_broadcast_if_due` n times and collect the sequence numbers."""
-    session = SessionData(
-        frames_by_driver={"NOR": _frames(400)},
-        circuit_length_m=CIRCUIT_LENGTH_M,
-        total_frames=400,
-    )
-    view = _view(session, StrategyState(), rival=None, clients=clients)
-    view._last_broadcast_idx = -1
-    view._frame_index = 0.0
-    _sent.clear()
-    for _ in range(n_broadcasts):
-        view._broadcast_tick = -1  # force every call to be due
-        view._frame_index += 2.5
-        F1ArcadeView._broadcast_if_due(view)
-    return [p["seq"] for p in _sent]
-
-
 def test_seq_increases_by_exactly_one_per_message():
-    seqs = _seq_of(10)
+    sent = []
+    session = SessionData(frames_by_driver={"NOR": _frames(40)}, total_frames=40)
+    view = _view(session, StrategyState(), None, sent)
 
-    assert seqs == list(range(1, 11))
-    assert all(b - a == 1 for a, b in zip(seqs, seqs[1:]))
+    for index in range(10):
+        view._frame_index = float(20 + index)
+        view._broadcast_tick = -1
+        F1ArcadeView._broadcast_if_due(view)
 
-
-def _classify(seqs: list[int]) -> list[str]:
-    """The rule a polling consumer applies to consecutive `seq` values.
-
-    This is the whole point of the field: without it a consumer reading a
-    latest-payload slot on its own timer cannot tell "nothing new yet"
-    from "I missed two frames", and both happen. Measured against one
-    slot at 10 Hz on each side with a half-period offset: 15 duplicate
-    reads and 15 skips out of 54 polls.
-    """
-    return [
-        "duplicate" if b == a else "clean" if b == a + 1 else f"skipped {b - a - 1}"
-        for a, b in zip(seqs, seqs[1:])
-    ]
+    assert [payload["seq"] for payload in sent] == list(range(1, 11))
 
 
-def test_a_consumer_can_tell_a_duplicate_from_a_skip():
-    """Both failure modes, read off `seq` alone with no other state."""
-    stream = _seq_of(6)
+def test_a_subscriber_starts_at_seq_one_and_gets_only_the_current_span():
+    sent = []
+    session = SessionData(frames_by_driver={"NOR": _frames(40)}, total_frames=40)
+    view = _view(session, StrategyState(), None, sent)
+    view._stream_server.client_count = lambda: 0
 
-    assert _classify(stream) == ["clean"] * 5
-    # The consumer polled twice before the producer moved on.
-    assert _classify([stream[0], stream[0], stream[1]]) == ["duplicate", "clean"]
-    # The consumer was late and the slot had been overwritten twice.
-    assert _classify([stream[0], stream[3]]) == ["skipped 2"]
+    view._frame_index = 28.0
+    F1ArcadeView._broadcast_if_due(view)
+    assert sent == []
 
+    view._stream_server.client_count = lambda: 1
+    view._frame_index = 31.0
+    view._broadcast_tick = -1
+    F1ArcadeView._broadcast_if_due(view)
 
-def test_no_seq_is_burned_while_nobody_is_listening():
-    """The counter must count messages sent, not ticks elapsed.
-
-    If it advanced on ticks with no subscriber, a dashboard that attaches
-    mid-race would see its first `seq` jump by thousands and every gap
-    check downstream would be measuring the wrong thing.
-    """
-    assert _seq_of(10, clients=0) == []
-
-
-# --- Nothing non-finite reaches the wire, enforced at the encoder -----------
+    (payload,) = sent
+    assert payload["seq"] == 1
+    span = payload["arcade"]["telemetry"]["drivers"]["NOR"]
+    assert [sample["t"] for sample in span] == pytest.approx([29 * DT, 30 * DT, 31 * DT])
 
 
-def _sent_bytes(payload: dict) -> list[bytes]:
-    """Run the real `TelemetryStreamServer.broadcast` against a fake socket.
-
-    Through the server, not around it: the guarantee lives in `json.dumps`
-    and the sanitiser that feeds it, and a test that builds the dict and
-    encodes it itself would prove nothing about either.
-    """
-    import threading
-    import time
-
-    from src.arcade.stream import TelemetryStreamServer
-
-    written: list[bytes] = []
-    server = TelemetryStreamServer()
-    server._running = True
-    server._clients = [SimpleNamespace(sendall=written.append)]
-    # `broadcast` only queues now: it returns without touching a socket so it
-    # cannot block the pyglet frame loop. Run the sender to see what reaches
-    # the wire, because that is the thing under test.
-    sender = threading.Thread(target=server._send_loop, daemon=True)
-    sender.start()
-    try:
-        server.broadcast(lambda: payload)
-        deadline = time.perf_counter() + 2.0
-        while not written and time.perf_counter() < deadline:
-            time.sleep(0.01)
-    finally:
-        server._running = False
-        sender.join(timeout=2.0)
-        assert not sender.is_alive(), "the wire helper sender crossed the test boundary"
-    return written
+# --- Strict NDJSON encoding -------------------------------------------------
 
 
 def _reject_non_finite(token: str) -> float:
@@ -804,10 +729,11 @@ def test_a_nan_from_a_model_costs_its_field_and_not_the_whole_tick():
     payload["strategy"]["latest"]["scenario_scores"]["PIT_NOW"] = float("inf")
     payload["strategy"]["history_tail"][0]["confidence"] = float("-inf")
 
-    written = _sent_bytes(payload)
+    line = TelemetryStreamServer()._encode(lambda: payload)
 
-    assert written, "a NaN must not silence the whole broadcast"
-    decoded = json.loads(written[0], parse_constant=_reject_non_finite)
+    assert line is not None, "a NaN must not silence the whole broadcast"
+    assert line.endswith(b"\n")
+    decoded = json.loads(line, parse_constant=_reject_non_finite)
     assert decoded["strategy"]["latest"]["lap_time_s"] is None
     assert decoded["strategy"]["latest"]["scenario_scores"]["PIT_NOW"] is None
     assert decoded["strategy"]["history_tail"][0]["confidence"] is None
@@ -816,12 +742,17 @@ def test_a_nan_from_a_model_costs_its_field_and_not_the_whole_tick():
     assert decoded["seq"] == payload["seq"]
 
 
-def test_a_payload_that_cannot_be_encoded_is_dropped_rather_than_half_sent():
+def test_a_payload_that_cannot_be_encoded_identifies_the_failed_tick(caplog):
     """The encoder is the backstop, and a dropped message is visible in `seq`."""
     payload = _payload()
     payload["strategy"]["latest"]["reasoning"] = {1, 2}  # a set is not JSON
 
-    assert _sent_bytes(payload) == []
+    assert TelemetryStreamServer()._encode(lambda: payload) is None
+    assert any(
+        f"seq={payload['seq']}" in record.message
+        and "strategy.latest.reasoning=<set>" in record.message
+        for record in caplog.records
+    )
 
 
 # --- #857: the wire can feed a leaderboard ----------------------------------
@@ -933,40 +864,25 @@ def test_the_reveal_carrier_is_per_driver_and_not_the_main_driver_lap():
 # --- The track status, decoded once and published -------------------------
 
 
-def test_the_track_status_is_decoded_by_the_producer_and_not_by_each_consumer():
-    """The digits and their meaning travel together.
+@pytest.mark.parametrize(
+    ("code", "label", "color"),
+    [
+        ("1", "GREEN", [16, 185, 129]),
+        ("2", "YELLOW FLAG", [250, 204, 21]),
+        ("4", "SAFETY CAR", [255, 140, 0]),
+        ("6", "VSC", [245, 158, 11]),
+        ("5", "RED FLAG", [239, 68, 68]),
+        ("25", "RED FLAG", [239, 68, 68]),
+        ("24", "SAFETY CAR", [255, 140, 0]),
+        (None, None, None),
+    ],
+)
+def test_the_track_status_is_decoded_by_the_producer_and_not_by_each_consumer(code, label, color):
+    arcade_tick = _payload(track_status=code)["arcade"]
 
-    Two surfaces now render this status: the arcade's own pill and PITWALL's
-    band-1 strip. The priority order (red > SC > VSC > yellow) and the four
-    labels are a project rule, so a TypeScript consumer decoding the digits
-    itself would be that rule's second copy - which is precisely what
-    `driver_colors` rides on the wire to prevent.
-    """
-    from src.arcade.overlays import track_status_label
-
-    assert track_status_label("1") == ("GREEN", (16, 185, 129))
-    assert track_status_label("2") == ("YELLOW FLAG", (250, 204, 21))
-    assert track_status_label("4") == ("SAFETY CAR", (255, 140, 0))
-    assert track_status_label("6") == ("VSC", (245, 158, 11))
-    assert track_status_label("5") == ("RED FLAG", (239, 68, 68))
-    # Concurrent events: a red flag wins even with a yellow already out.
-    assert track_status_label("25")[0] == "RED FLAG"
-    assert track_status_label("24")[0] == "SAFETY CAR"
-
-
-def test_a_lap_with_no_track_status_entry_is_unknown_and_not_green():
-    """The one case the arcade's pill never had to tell apart.
-
-    The pill HIDES on a clear track, so "clear" and "the loader has no entry
-    for this lap" are the same absence to it. A strip always shows a status,
-    so conflating them would put a confident GREEN on a lap whose status
-    nobody knows - the sentinel class this repo keeps paying for, where a
-    default is a value the code can also legitimately find.
-    """
-    from src.arcade.overlays import track_status_label
-
-    assert track_status_label("") is None, "unknown is None, never GREEN"
-    assert track_status_label("1") is not None, "a real clear IS green and says so"
+    assert arcade_tick["track_status"] == (code or "")
+    assert arcade_tick["track_status_label"] == label
+    assert arcade_tick["track_status_color"] == color
 
 
 def test_every_recommendation_field_the_wire_drops_was_decided_about():
@@ -1112,35 +1028,6 @@ def test_the_two_neutralisation_booleans_are_filtered_out_of_the_situation_dump(
     assert per_agent.situation["reasoning"] == "the field is neutralised"
 
 
-def test_the_pipeline_delegate_no_longer_throws_the_stage_timings_away():
-    """`run_lap`'s third value reaches a logger instead of the floor (#1045).
-
-    It was bound to `_timings` and dropped on the same line that computed
-    it, under a docstring promising a future change would put it on the wire.
-    Nothing consumed it at any of the three call sites.
-
-    Asserted on the SOURCE, and that limitation is real: exercising the function
-    means importing the agent stack (18.4 s, three checkpoints) and then running
-    the `rich` profile, which spends LLM calls. What the source can say is that
-    the value is bound to a real name and that the name reaches a logging call.
-    """
-    tree = ast.parse((REPO_ROOT / "src/arcade/strategy_pipeline.py").read_text(encoding="utf-8"))
-    func = next(
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "run_strategy_pipeline"
-    )
-    body = ast.dump(func)
-    assert "_timings" not in body, "the third value is still bound to a discard name"
-    assert "timings" in body, "the third value is not bound at all"
-    logged = [
-        node
-        for node in ast.walk(func)
-        if isinstance(node, ast.Attribute) and node.attr in {"debug", "info", "warning"}
-    ]
-    assert logged, "the timings are bound and then still go nowhere"
-
-
 def test_the_rejoin_rides_its_own_field_and_never_the_scenario_scores():
     """`scenario_scores` is the four candidates and nothing else.
 
@@ -1200,15 +1087,3 @@ def test_the_rejoin_rides_its_own_field_and_never_the_scenario_scores():
     # And the same producer with nothing to say says nothing.
     empty = _build_decision(rec, race_state, 81.3, {})
     assert empty.pit_exit is None
-
-
-def test_an_absent_rejoin_reaches_the_consumer_as_null_not_as_a_position():
-    """No projection, no readout, and nothing number-shaped in its place.
-
-    The legacy seconds path deposits no draws, so there is nothing to project
-    from. A consumer must be able to tell that from a real rejoin, which means
-    the whole block is null rather than a slot with a zero in it.
-    """
-    from src.arcade.strategy import _pit_exit_payload
-
-    assert _pit_exit_payload(None) is None

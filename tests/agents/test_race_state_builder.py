@@ -1,17 +1,4 @@
-"""#784 — the canonical RaceState builder replaces three drifted per-surface copies.
-
-Two tiers, split by what each test needs to import. The pure-helper tests and the
-leaf-module guard import only ``src.agents.race_state_builder`` (cheap by
-contract) and run everywhere, including CI without ``data/models`` and without the
-``src/telemetry`` submodule. The tests that CALL ``build_race_state`` construct a
-real ``RaceState``, whose lazy import pulls in ``strategy_orchestrator`` and
-therefore model artefacts, so they carry the same models-present guard as the
-sibling agent tests.
-
-Every canonical literal asserted here is asserted against the module's own
-constant, never a restated number, so a deliberate future change to a default
-fails exactly one definition away from this file.
-"""
+"""Build RaceState consistently while distinguishing missing, unknown and measured gaps."""
 
 from __future__ import annotations
 
@@ -41,12 +28,7 @@ needs_models = pytest.mark.skipif(
 
 
 def _lap_state(**overrides):
-    """A minimal-but-complete lap_state shaped like RaceStateManager emits it.
-
-    Our driver is P3; VER sits one position ahead with a measured interval and a
-    same-lap time, so both the gap and the #750 pace delta have known expected
-    values (gap 1.8, pace 92.5 - 92.1 = +0.4). Overrides replace TOP-LEVEL keys.
-    """
+    """A minimal-but-complete lap_state shaped like RaceStateManager emits it."""
     state = {
         "lap_number": 30,
         "driver": {
@@ -75,14 +57,7 @@ def _lap_state(**overrides):
 
 @pytest.mark.parametrize("raw", ["", "nan", "None", "NaN", "NONE", "  ", None])
 def test_missing_compound_spellings_normalise_to_unknown(raw):
-    """Every spelling of "no compound" folds into the one honest marker.
-
-    race_state_manager.py emits `str(r.get("Compound", ""))`, so a stored NaN
-    reaches the builder as the STRING "nan" with the key present — a dict.get
-    default never fires on it. This normalisation is the substantive half of the
-    "UNKNOWN" decision; without it the canonical default is a choice about an
-    almost-unreachable branch.
-    """
+    """Every spelling of "no compound" folds into the one honest marker."""
     assert normalise_compound(raw) == UNKNOWN_COMPOUND
 
 
@@ -92,15 +67,7 @@ def test_real_compound_passes_through_untouched(real):
 
 
 def test_module_import_is_a_leaf_and_never_drags_langchain():
-    """The guard that keeps every surface's boot cheap.
-
-    ``build_race_state`` imports ``RaceState`` lazily because
-    ``strategy_orchestrator`` drags LangChain/LangGraph and model artefacts. A
-    future editor hoisting that import to module level would slow the CLI, the
-    arcade and the backend at once — this subprocess check (a fresh interpreter,
-    so no module already cached by other tests can mask the leak) fails the
-    moment that happens.
-    """
+    """Probe the shared builder in a cold interpreter."""
     probe = (
         "import sys; import src.agents.race_state_builder; "
         "leaked = sorted(m for m in sys.modules "
@@ -112,6 +79,7 @@ def test_module_import_is_a_leaf_and_never_drags_langchain():
         cwd=str(ROOT),
         capture_output=True,
         text=True,
+        timeout=15,
     )
     assert result.returncode == 0, result.stderr
 
@@ -178,14 +146,7 @@ def test_compound_nan_string_is_normalised_end_to_end():
 
 @needs_models
 def test_present_but_none_weather_lands_on_defaults_without_crashing():
-    """A NaN weather row emits keys whose VALUE is None (race_state_manager.py).
-
-    All three pre-#784 builders crashed here, though not by the same mechanism: the
-    arcade and backend copies wrapped the read in float(), so they raised TypeError,
-    while the CLI passed the None straight to Pydantic, which rejected it; the canonical
-    builder treats present-but-None as missing, identical behaviour on every lap
-    that worked before.
-    """
+    """A NaN weather row emits keys whose VALUE is None (race_state_manager.py)."""
     state = _lap_state(weather={"air_temp": None, "track_temp": None, "rainfall": None})
     rs = build_race_state(state)
     assert rs.air_temp == RACE_STATE_DEFAULT_AIR_TEMP_C
@@ -204,13 +165,7 @@ def test_position_none_raises_value_error():
 
 @needs_models
 def test_gap_is_none_when_there_is_no_car_ahead():
-    """P1 with no rival at position 0: leading, and the gap is an ABSENCE.
-
-    This test used to assert `== 0.0` and its docstring called that
-    "honest" (#878). It was the green test defending the defect: 0.0 is
-    also what two cars side by side measure, and a falsy `or` downstream
-    turned it into a fabricated 2.0 rival for the race leader.
-    """
+    """P1 with no rival at position 0: leading, and the gap is an ABSENCE."""
     state = _lap_state()
     state["driver"]["position"] = 1
     rs = build_race_state(state)
@@ -228,15 +183,10 @@ def test_gap_falls_back_when_the_interval_is_unmeasured():
 
 
 @needs_models
-def test_gap_is_the_absolute_measured_interval():
-    rs = build_race_state(_lap_state())
-    assert rs.gap_ahead_s == pytest.approx(1.8)
-
-
-@needs_models
 def test_pace_delta_is_rival_relative_same_lap():
     """The #750 contract: our lap time minus the car ahead's SAME-lap time."""
     rs = build_race_state(_lap_state())
+    assert rs.gap_ahead_s == pytest.approx(1.8)
     assert rs.pace_delta_s == pytest.approx(92.5 - 92.1)
 
 
@@ -259,12 +209,7 @@ def test_pace_delta_is_neutral_zero_when_our_lap_time_is_unknown():
 
 @needs_models
 def test_explicit_gap_and_pace_override_the_internal_computation():
-    """None-means-compute is what keeps the backend call sites byte-compatible.
-
-    /recommend forwards the client's gap_ahead_s and mcp_tools substitutes its
-    own fallback; both must land unchanged even when rivals are present and the
-    internal computation would produce different numbers (1.8 / +0.4 here).
-    """
+    """None-means-compute is what keeps the backend call sites byte-compatible."""
     rs = build_race_state(_lap_state(), gap_ahead_s=7.7, pace_delta_s=-0.3)
     assert rs.gap_ahead_s == 7.7
     assert rs.pace_delta_s == -0.3
@@ -307,14 +252,7 @@ def test_radio_and_rcm_parameters_land_on_the_state():
 
 
 def test_no_car_ahead_is_none_and_a_measured_zero_survives():
-    """The three claims the old 0.0 collapsed into one number.
-
-    `_gap_to_car_ahead` returned 0.0 for "nobody ahead" and called it honest.
-    It is not: 0.0 is also what two cars side by side measure - the served
-    2025 season has four such laps - and a falsy `or` downstream turned the
-    leader's 0.0 into a fabricated 2.0 rival on 1,262 laps. Absent, measured
-    and unmeasured are three different claims and must look different.
-    """
+    """The three claims the old 0.0 collapsed into one number."""
     from src.agents.race_state_builder import _gap_to_car_ahead
 
     assert _gap_to_car_ahead(None) is None, "nobody ahead is an absence"
@@ -328,13 +266,7 @@ def test_no_car_ahead_is_none_and_a_measured_zero_survives():
 
 
 def test_rival_targeting_survives_a_none_positional_fallback():
-    """The coercion twin that nearly shipped inside this fix.
-
-    With no car ahead the positional fallback is now None, and the old body
-    did `round(gap_ahead_s, 3)` unconditionally on the way out - `round(None)`
-    raises. The call site coerced with `float(gap_ahead_s)`, which raises too.
-    Both had to move; the design gate's own first draft moved one.
-    """
+    """Avoid rounding a missing interval on the targeted-rival path."""
     from src.agents.race_state_builder import _targeting_against_rival
 
     lap_state = {
@@ -351,43 +283,18 @@ def test_rival_targeting_survives_a_none_positional_fallback():
     assert _targeting_against_rival(lap_state, "HAM", 2.0, 0.0)[0] == 2.0, "a float still passes"
 
 
+@pytest.mark.usefixtures("plan_agent_artifacts")
 def test_the_prompt_says_leading_instead_of_printing_a_gap_that_is_not_there():
-    """What the LLM actually reads, which is the only live consumer.
+    from types import SimpleNamespace
 
-    Exactly three places in the repo read `race_state.gap_ahead_s`: this
-    prompt line and two wire boundaries. No model consumes it - N27 computes
-    its own pair gap from laps_df - so this string IS the behaviour, and it
-    used to say "Gap ahead: 0.00s" to a driver leading the race.
+    from src.agents.strategy_orchestrator import _gap_ahead_context_line
 
-    Extracted with `ast` rather than imported: the module reaches
-    `race_situation_agent` at import time and a parquet the curated download
-    omits, which is exactly how this surface stayed untested.
-    """
-    import ast
+    def render(gap, position):
+        return _gap_ahead_context_line(SimpleNamespace(gap_ahead_s=gap, position=position))
 
-    source = (
-        Path(__file__).resolve().parents[2] / "src" / "agents" / "strategy_orchestrator.py"
-    ).read_text(encoding="utf-8")
-    node = next(
-        n
-        for n in ast.parse(source).body
-        if isinstance(n, ast.FunctionDef) and n.name == "_gap_ahead_context_line"
-    )
-    node.args.args[0].annotation = None
-    node.returns = None
-    namespace: dict = {}
-    exec(
-        compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), "<t>", "exec"),
-        namespace,
-    )
-    render = namespace["_gap_ahead_context_line"]
-
-    class _State:
-        def __init__(self, gap, position):
-            self.gap_ahead_s, self.position = gap, position
-
-    assert render(_State(1.42, 4)) == "Gap ahead: 1.42s"
-    assert render(_State(0.0, 7)) == "Gap ahead: 0.00s", "a measured zero is still printed"
-    assert "LEADING" in render(_State(None, 1)), "the leader is told they are leading"
-    assert "0.00" not in render(_State(None, 1)) and "2.00" not in render(_State(None, 1))
-    assert "no car classified" in render(_State(None, 5)), "P5 with a gap-less pos-4 car"
+    assert render(1.42, 4) == "Gap ahead: 1.42s"
+    assert render(0.0, 7) == "Gap ahead: 0.00s"
+    leading = render(None, 1)
+    assert "LEADING" in leading
+    assert "0.00" not in leading and "2.00" not in leading
+    assert "no car classified" in render(None, 5)

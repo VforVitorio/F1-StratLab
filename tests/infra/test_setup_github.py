@@ -7,7 +7,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import uuid
 from pathlib import Path
 
 import pytest
@@ -19,33 +18,23 @@ BASH = str(GIT_BASH) if GIT_BASH.is_file() else shutil.which("bash")
 pytestmark = pytest.mark.skipif(BASH is None, reason="Bash is required for the setup script")
 
 
-@pytest.fixture
-def local_tmp():
-    path = ROOT / f".tmp-setup-github-{uuid.uuid4().hex}"
-    path.mkdir()
-    try:
-        yield path
-    finally:
-        shutil.rmtree(path)
-
-
-def _function_source(local_tmp: Path) -> str:
+def _function_source(tmp_path: Path) -> str:
     text = SCRIPT.read_text(encoding="utf-8")
     start = text.index("required_contexts() {")
     end = text.index("tmp=$(mktemp", start)
-    source = local_tmp / "setup-functions.sh"
+    source = tmp_path / "setup-functions.sh"
     source.write_bytes(text[start:end].encode("utf-8"))
-    return source.relative_to(ROOT).as_posix()
+    return source.name
 
 
-def _run_shell(local_tmp: Path, shell: str, env: dict[str, str] | None = None):
+def _run_shell(tmp_path: Path, shell: str, env: dict[str, str] | None = None):
     python_path = Path(sys.executable).as_posix()
     if sys.platform == "win32":
         python_path = f"/{python_path[0].lower()}{python_path[2:]}"
     variables = {
         "PYTHON": python_path,
         "REPO": "VforVitorio/F1-StratLab",
-        "FUNCTIONS_FILE": _function_source(local_tmp),
+        "FUNCTIONS_FILE": _function_source(tmp_path),
     }
     if env:
         variables.update(env)
@@ -54,18 +43,22 @@ def _run_shell(local_tmp: Path, shell: str, env: dict[str, str] | None = None):
         [
             BASH or "bash",
             "-c",
-            exports + '\nsource "$FUNCTIONS_FILE"\n' + shell,
+            exports
+            + '\ngh() { echo "Unexpected GitHub command" >&2; return 2; }'
+            + '\nsource "$FUNCTIONS_FILE"\n'
+            + shell,
         ],
-        cwd=ROOT,
+        cwd=tmp_path,
         check=False,
         capture_output=True,
         text=True,
+        timeout=45,
     )
 
 
 @pytest.mark.parametrize("branch", ("dev", "main"))
 def test_protection_payload_preserves_existing_rules_and_adds_branch_checks(
-    local_tmp: Path, branch: str
+    tmp_path: Path, branch: str
 ) -> None:
     existing = {
         "required_status_checks": {"strict": False, "contexts": [f"test-{branch}"]},
@@ -91,17 +84,17 @@ def test_protection_payload_preserves_existing_rules_and_adds_branch_checks(
         "allow_force_pushes": {"enabled": True},
         "allow_deletions": {"enabled": False},
     }
-    source = local_tmp / "protection.json"
+    source = tmp_path / "protection.json"
     source.write_text(json.dumps(existing), encoding="utf-8")
-    source_relative = source.relative_to(ROOT).as_posix()
+    source_relative = source.relative_to(tmp_path).as_posix()
 
     apply = _run_shell(
-        local_tmp,
+        tmp_path,
         f'build_protection_payload apply {branch} "$PROTECTION_FILE"',
         {"PROTECTION_FILE": source_relative},
     )
     restore = _run_shell(
-        local_tmp,
+        tmp_path,
         f'build_protection_payload restore {branch} "$PROTECTION_FILE"',
         {"PROTECTION_FILE": source_relative},
     )
@@ -137,8 +130,8 @@ def test_protection_payload_preserves_existing_rules_and_adds_branch_checks(
     }
 
 
-def test_required_context_rejects_a_foreign_app(local_tmp: Path) -> None:
-    source = local_tmp / "protection.json"
+def test_required_context_rejects_a_foreign_app(tmp_path: Path) -> None:
+    source = tmp_path / "protection.json"
     source.write_text(
         json.dumps(
             {
@@ -152,17 +145,17 @@ def test_required_context_rejects_a_foreign_app(local_tmp: Path) -> None:
     )
 
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         'build_protection_payload apply dev "$PROTECTION_FILE"',
-        {"PROTECTION_FILE": source.relative_to(ROOT).as_posix()},
+        {"PROTECTION_FILE": source.relative_to(tmp_path).as_posix()},
     )
 
     assert result.returncode != 0
     assert "to a different app" in result.stderr
 
 
-def test_explicit_any_app_legacy_check_requires_manual_review(local_tmp: Path) -> None:
-    source = local_tmp / "protection.json"
+def test_explicit_any_app_legacy_check_requires_manual_review(tmp_path: Path) -> None:
+    source = tmp_path / "protection.json"
     source.write_text(
         json.dumps(
             {
@@ -176,9 +169,9 @@ def test_explicit_any_app_legacy_check_requires_manual_review(local_tmp: Path) -
     )
 
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         'build_protection_payload apply dev "$PROTECTION_FILE"',
-        {"PROTECTION_FILE": source.relative_to(ROOT).as_posix()},
+        {"PROTECTION_FILE": source.relative_to(tmp_path).as_posix()},
     )
 
     assert result.returncode != 0
@@ -186,8 +179,8 @@ def test_explicit_any_app_legacy_check_requires_manual_review(local_tmp: Path) -
 
 
 @pytest.mark.parametrize("app_id", (None, 15368))
-def test_legacy_check_sources_survive_as_contexts(local_tmp: Path, app_id: int | None) -> None:
-    source = local_tmp / "protection.json"
+def test_legacy_check_sources_survive_as_contexts(tmp_path: Path, app_id: int | None) -> None:
+    source = tmp_path / "protection.json"
     source.write_text(
         json.dumps(
             {
@@ -200,14 +193,14 @@ def test_legacy_check_sources_survive_as_contexts(local_tmp: Path, app_id: int |
         ),
         encoding="utf-8",
     )
-    env = {"PROTECTION_FILE": source.relative_to(ROOT).as_posix()}
+    env = {"PROTECTION_FILE": source.relative_to(tmp_path).as_posix()}
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         'build_protection_payload apply dev "$PROTECTION_FILE"',
         env,
     )
     restored = _run_shell(
-        local_tmp,
+        tmp_path,
         'build_protection_payload restore dev "$PROTECTION_FILE"',
         env,
     )
@@ -222,24 +215,21 @@ def test_legacy_check_sources_survive_as_contexts(local_tmp: Path, app_id: int |
     assert restored_checks == {"strict": False, "contexts": ["test-dev"]}
 
 
-def _prepare_protection_input(local_tmp: Path, branch: str, original: dict) -> None:
-    source = local_tmp / f"{branch}.json"
-    source.write_text(json.dumps(original), encoding="utf-8")
-    (local_tmp / f"{branch}.existed").write_text("true" if original else "false", encoding="utf-8")
+def _prepare_protection_input(tmp_path: Path, original: dict, *branches: str) -> None:
+    for branch in branches:
+        source = tmp_path / f"{branch}.json"
+        source.write_text(json.dumps(original), encoding="utf-8")
+        (tmp_path / f"{branch}.existed").write_text(
+            "true" if original else "false", encoding="utf-8"
+        )
     result = _run_shell(
-        local_tmp,
-        f'build_protection_payload apply {branch} "$PROTECTION_FILE"',
-        {"PROTECTION_FILE": source.relative_to(ROOT).as_posix()},
+        tmp_path,
+        "for branch in $BRANCHES; do\n"
+        '  build_protection_payload apply "$branch" "$branch.json" > "$branch.payload" || exit\n'
+        "done",
+        {"BRANCHES": " ".join(branches)},
     )
     assert result.returncode == 0, result.stderr
-    (local_tmp / f"{branch}.payload").write_text(result.stdout, encoding="utf-8")
-    restored = _run_shell(
-        local_tmp,
-        f'build_protection_payload restore {branch} "$PROTECTION_FILE"',
-        {"PROTECTION_FILE": source.relative_to(ROOT).as_posix()},
-    )
-    assert restored.returncode == 0, restored.stderr
-    (local_tmp / f"{branch}.restore.payload").write_text(restored.stdout, encoding="utf-8")
 
 
 def _protection_fixture() -> dict[str, object]:
@@ -279,23 +269,31 @@ def _api_protection_response(payload: dict[str, object]) -> dict[str, object]:
     return response
 
 
-def _applied_api_state(local_tmp: Path, branch: str) -> None:
-    payload = json.loads((local_tmp / f"{branch}.payload").read_text(encoding="utf-8"))
-    original = json.loads((local_tmp / f"{branch}.json").read_text(encoding="utf-8"))
+def _assert_restored_payload(tmp_path: Path, branch: str) -> None:
+    payload = json.loads((tmp_path / f"{branch}-restored.json").read_text(encoding="utf-8"))
+    assert payload["enforce_admins"] is False
+    assert payload["allow_force_pushes"] is True
+    assert payload["required_status_checks"] is None
+    assert payload["required_pull_request_reviews"] is None
+
+
+def _applied_api_state(tmp_path: Path, branch: str) -> None:
+    payload = json.loads((tmp_path / f"{branch}.payload").read_text(encoding="utf-8"))
+    original = json.loads((tmp_path / f"{branch}.json").read_text(encoding="utf-8"))
     response = _api_protection_response(payload)
     if "required_signatures" in original:
         response["required_signatures"] = original["required_signatures"]
-    (local_tmp / f"{branch}.applied-api.json").write_text(json.dumps(response), encoding="utf-8")
+    (tmp_path / f"{branch}.applied-api.json").write_text(json.dumps(response), encoding="utf-8")
 
 
 @pytest.mark.parametrize("applied", (False, True))
 def test_protection_readback_compares_actual_state_to_required_payload(
-    local_tmp: Path, applied: bool
+    tmp_path: Path, applied: bool
 ) -> None:
     original = _protection_fixture()
-    _prepare_protection_input(local_tmp, "dev", original)
-    _applied_api_state(local_tmp, "dev")
-    current_state = local_tmp / "dev.applied-api.json" if applied else local_tmp / "dev.json"
+    _prepare_protection_input(tmp_path, original, "dev")
+    _applied_api_state(tmp_path, "dev")
+    current_state = tmp_path / "dev.applied-api.json" if applied else tmp_path / "dev.json"
 
     shell = r"""
 tmp="$tmp"
@@ -309,11 +307,11 @@ else
 fi
 """
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         shell,
         {
-            "tmp": local_tmp.relative_to(ROOT).as_posix(),
-            "CURRENT_STATE": current_state.relative_to(ROOT).as_posix(),
+            "tmp": ".",
+            "CURRENT_STATE": current_state.relative_to(tmp_path).as_posix(),
         },
     )
 
@@ -322,16 +320,16 @@ fi
 
 
 def test_protection_readback_rejects_a_required_check_from_another_app(
-    local_tmp: Path,
+    tmp_path: Path,
 ) -> None:
     original = _protection_fixture()
-    _prepare_protection_input(local_tmp, "dev", original)
-    payload = json.loads((local_tmp / "dev.payload").read_text(encoding="utf-8"))
+    _prepare_protection_input(tmp_path, original, "dev")
+    payload = json.loads((tmp_path / "dev.payload").read_text(encoding="utf-8"))
     response = _api_protection_response(payload)
     for check in response["required_status_checks"]["checks"]:
         if check["context"] == "test-dev":
             check["app_id"] = 1
-    current = local_tmp / "dev-current.json"
+    current = tmp_path / "dev-current.json"
     current.write_text(json.dumps(response), encoding="utf-8")
     shell = r"""
 tmp="$tmp"
@@ -339,11 +337,11 @@ gh() { cat "$CURRENT"; }
 if verify_protection dev; then echo accepted; else echo rejected; fi
 """
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         shell,
         {
-            "tmp": local_tmp.relative_to(ROOT).as_posix(),
-            "CURRENT": current.relative_to(ROOT).as_posix(),
+            "tmp": ".",
+            "CURRENT": current.relative_to(tmp_path).as_posix(),
         },
     )
 
@@ -353,14 +351,14 @@ if verify_protection dev; then echo accepted; else echo rejected; fi
 
 @pytest.mark.parametrize("main_applied_before_error", (False, True))
 def test_main_update_failure_restores_both_branches(
-    local_tmp: Path, main_applied_before_error: bool
+    tmp_path: Path, main_applied_before_error: bool
 ) -> None:
     original = _protection_fixture()
+    _prepare_protection_input(tmp_path, original, "dev", "main")
     for branch in ("dev", "main"):
-        _prepare_protection_input(local_tmp, branch, original)
-        _applied_api_state(local_tmp, branch)
-    dev_state = local_tmp / "dev-current.json"
-    main_state = local_tmp / "main-current.json"
+        _applied_api_state(tmp_path, branch)
+    dev_state = tmp_path / "dev-current.json"
+    main_state = tmp_path / "main-current.json"
     dev_state.write_text(json.dumps(original), encoding="utf-8")
     main_state.write_text(json.dumps(original), encoding="utf-8")
 
@@ -376,7 +374,7 @@ gh() {
       if [ "$dev_put_count" = 1 ]; then
         cp "$tmp/dev.applied-api.json" "$DEV_STATE"
       else
-        cat >/dev/null
+        cat > "$tmp/dev-restored.json"
         cp "$tmp/dev.json" "$DEV_STATE"
       fi
       return 0
@@ -392,7 +390,7 @@ gh() {
         if [ "$APPLY_MAIN_BEFORE_ERROR" = true ]; then cp "$tmp/main.applied-api.json" "$MAIN_STATE"; fi
         return 1
       fi
-      cat >/dev/null
+      cat > "$tmp/main-restored.json"
       cp "$tmp/main.json" "$MAIN_STATE"
       return 0
     fi
@@ -407,15 +405,15 @@ if apply_branch_protection; then
   exit 1
 fi
 """
-    call_log = local_tmp / "calls.txt"
+    call_log = tmp_path / "calls.txt"
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         shell,
         {
-            "tmp": local_tmp.relative_to(ROOT).as_posix(),
-            "CALL_LOG": call_log.relative_to(ROOT).as_posix(),
-            "DEV_STATE": dev_state.relative_to(ROOT).as_posix(),
-            "MAIN_STATE": main_state.relative_to(ROOT).as_posix(),
+            "tmp": ".",
+            "CALL_LOG": call_log.relative_to(tmp_path).as_posix(),
+            "DEV_STATE": dev_state.relative_to(tmp_path).as_posix(),
+            "MAIN_STATE": main_state.relative_to(tmp_path).as_posix(),
             "APPLY_MAIN_BEFORE_ERROR": str(main_applied_before_error).lower(),
         },
     )
@@ -424,19 +422,26 @@ fi
     assert json.loads(dev_state.read_text(encoding="utf-8")) == original
     assert json.loads(main_state.read_text(encoding="utf-8")) == original
     calls = call_log.read_text(encoding="utf-8").splitlines()
-    assert any("branches/main/protection" in call and "-X PUT" in call for call in calls)
-    assert any("branches/dev/protection" in call and "-X PUT" in call for call in calls)
+    writes = [call for call in calls if "-X PUT" in call or "-X DELETE" in call]
+    written_branches = [call.split("/branches/")[1].split("/")[0] for call in writes]
+    expected = (
+        ["dev", "main", "main", "dev"] if main_applied_before_error else ["dev", "main", "dev"]
+    )
+    assert written_branches == expected
+    _assert_restored_payload(tmp_path, "dev")
+    if main_applied_before_error:
+        _assert_restored_payload(tmp_path, "main")
 
 
 @pytest.mark.parametrize("dev_applied_before_error", (False, True))
 def test_dev_update_failure_stops_before_main_and_restores_dev(
-    local_tmp: Path, dev_applied_before_error: bool
+    tmp_path: Path, dev_applied_before_error: bool
 ) -> None:
     original = _protection_fixture()
+    _prepare_protection_input(tmp_path, original, "dev", "main")
     for branch in ("dev", "main"):
-        _prepare_protection_input(local_tmp, branch, original)
-        _applied_api_state(local_tmp, branch)
-    dev_state = local_tmp / "dev-current.json"
+        _applied_api_state(tmp_path, branch)
+    dev_state = tmp_path / "dev-current.json"
     dev_state.write_text(json.dumps(original), encoding="utf-8")
 
     shell = r"""
@@ -452,7 +457,7 @@ gh() {
         if [ "$APPLY_DEV_BEFORE_ERROR" = true ]; then cp "$tmp/dev.applied-api.json" "$DEV_STATE"; fi
         return 1
       fi
-      cat >/dev/null
+      cat > "$tmp/dev-restored.json"
       cp "$tmp/dev.json" "$DEV_STATE"
       return 0
     fi
@@ -467,14 +472,14 @@ if apply_branch_protection; then
   exit 1
 fi
 """
-    call_log = local_tmp / "calls.txt"
+    call_log = tmp_path / "calls.txt"
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         shell,
         {
-            "tmp": local_tmp.relative_to(ROOT).as_posix(),
-            "CALL_LOG": call_log.relative_to(ROOT).as_posix(),
-            "DEV_STATE": dev_state.relative_to(ROOT).as_posix(),
+            "tmp": ".",
+            "CALL_LOG": call_log.relative_to(tmp_path).as_posix(),
+            "DEV_STATE": dev_state.relative_to(tmp_path).as_posix(),
             "APPLY_DEV_BEFORE_ERROR": str(dev_applied_before_error).lower(),
         },
     )
@@ -483,10 +488,14 @@ fi
     assert json.loads(dev_state.read_text(encoding="utf-8")) == original
     calls = call_log.read_text(encoding="utf-8").splitlines()
     assert all("branches/main/protection" not in call for call in calls)
+    writes = [call for call in calls if "-X PUT" in call or "-X DELETE" in call]
+    assert len(writes) == (2 if dev_applied_before_error else 1)
+    if dev_applied_before_error:
+        _assert_restored_payload(tmp_path, "dev")
 
 
 def test_rollback_refuses_to_overwrite_a_changed_required_check_source(
-    local_tmp: Path,
+    tmp_path: Path,
 ) -> None:
     original = _protection_fixture()
     contexts = ["test-dev", "lint-dev", "typecheck-dev"]
@@ -495,12 +504,12 @@ def test_rollback_refuses_to_overwrite_a_changed_required_check_source(
         "contexts": contexts,
         "checks": [{"context": context, "app_id": 15368} for context in contexts],
     }
-    _prepare_protection_input(local_tmp, "dev", original)
+    _prepare_protection_input(tmp_path, original, "dev")
     changed = json.loads(json.dumps(original))
     changed["required_status_checks"]["checks"][0]["app_id"] = 1
-    current = local_tmp / "dev-current.json"
+    current = tmp_path / "dev-current.json"
     current.write_text(json.dumps(changed), encoding="utf-8")
-    calls = local_tmp / "calls.txt"
+    calls = tmp_path / "calls.txt"
     shell = r"""
 tmp="$tmp"
 gh() {
@@ -518,12 +527,12 @@ if restore_branch dev; then
 fi
 """
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         shell,
         {
-            "tmp": local_tmp.relative_to(ROOT).as_posix(),
-            "CALL_LOG": calls.relative_to(ROOT).as_posix(),
-            "CURRENT": current.relative_to(ROOT).as_posix(),
+            "tmp": ".",
+            "CALL_LOG": calls.relative_to(tmp_path).as_posix(),
+            "CURRENT": current.relative_to(tmp_path).as_posix(),
         },
     )
 
@@ -542,18 +551,17 @@ fi
 
 @pytest.mark.parametrize("changed_field", ("allow_force_pushes", "required_signatures"))
 def test_concurrent_protection_change_stops_before_writing(
-    local_tmp: Path, changed_field: str
+    tmp_path: Path, changed_field: str
 ) -> None:
     original = _protection_fixture()
-    for branch in ("dev", "main"):
-        _prepare_protection_input(local_tmp, branch, original)
+    _prepare_protection_input(tmp_path, original, "dev", "main")
     changed = dict(original)
     changed[changed_field] = {
         "enabled": not original[changed_field]["enabled"]  # type: ignore[index]
     }
-    dev_state = local_tmp / "dev-current.json"
+    dev_state = tmp_path / "dev-current.json"
     dev_state.write_text(json.dumps(changed), encoding="utf-8")
-    call_log = local_tmp / "calls.txt"
+    call_log = tmp_path / "calls.txt"
     shell = r"""
 tmp="$tmp"
 gh() {
@@ -568,12 +576,12 @@ if apply_branch_protection; then
 fi
 """
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         shell,
         {
-            "tmp": local_tmp.relative_to(ROOT).as_posix(),
-            "CALL_LOG": call_log.relative_to(ROOT).as_posix(),
-            "DEV_STATE": dev_state.relative_to(ROOT).as_posix(),
+            "tmp": ".",
+            "CALL_LOG": call_log.relative_to(tmp_path).as_posix(),
+            "DEV_STATE": dev_state.relative_to(tmp_path).as_posix(),
         },
     )
 
@@ -583,14 +591,14 @@ fi
     assert json.loads(dev_state.read_text(encoding="utf-8")) == changed
 
 
-def test_concurrent_check_source_change_stops_before_writing(local_tmp: Path) -> None:
+def test_concurrent_check_source_change_stops_before_writing(tmp_path: Path) -> None:
     original = _protection_fixture()
     original["required_status_checks"] = {
         "strict": False,
         "contexts": ["test-dev"],
         "checks": [{"context": "test-dev", "app_id": 15368}],
     }
-    _prepare_protection_input(local_tmp, "dev", original)
+    _prepare_protection_input(tmp_path, original, "dev")
     changed = {
         **original,
         "required_status_checks": {
@@ -598,9 +606,9 @@ def test_concurrent_check_source_change_stops_before_writing(local_tmp: Path) ->
             "checks": [{"context": "test-dev", "app_id": None}],
         },
     }
-    current = local_tmp / "dev-current.json"
+    current = tmp_path / "dev-current.json"
     current.write_text(json.dumps(changed), encoding="utf-8")
-    calls = local_tmp / "calls.txt"
+    calls = tmp_path / "calls.txt"
     shell = r"""
 tmp="$tmp"
 gh() {
@@ -615,12 +623,12 @@ if apply_branch_protection; then
 fi
 """
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         shell,
         {
-            "tmp": local_tmp.relative_to(ROOT).as_posix(),
-            "CALL_LOG": calls.relative_to(ROOT).as_posix(),
-            "CURRENT": current.relative_to(ROOT).as_posix(),
+            "tmp": ".",
+            "CALL_LOG": calls.relative_to(tmp_path).as_posix(),
+            "CURRENT": current.relative_to(tmp_path).as_posix(),
         },
     )
 
@@ -639,14 +647,14 @@ fi
     ],
 )
 def test_protection_reader_recognizes_only_expected_absence(
-    local_tmp: Path,
+    tmp_path: Path,
     mode: str,
     expected_existed: str,
     expected_file: dict[str, object],
 ) -> None:
-    result_file = local_tmp / "protection.json"
-    error_file = local_tmp / "protection.error"
-    call_log = local_tmp / "calls.txt"
+    result_file = tmp_path / "protection.json"
+    error_file = tmp_path / "protection.error"
+    call_log = tmp_path / "calls.txt"
     shell = r"""
 gh() {
   if [ "$TEST_MODE" = ok ]; then
@@ -659,13 +667,13 @@ gh() {
 read_protection dev "$RESULT_FILE" "$ERROR_FILE" > "$CALL_LOG"
 """
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         shell,
         env={
             "TEST_MODE": mode,
-            "RESULT_FILE": result_file.relative_to(ROOT).as_posix(),
-            "ERROR_FILE": error_file.relative_to(ROOT).as_posix(),
-            "CALL_LOG": call_log.relative_to(ROOT).as_posix(),
+            "RESULT_FILE": result_file.relative_to(tmp_path).as_posix(),
+            "ERROR_FILE": error_file.relative_to(tmp_path).as_posix(),
+            "CALL_LOG": call_log.relative_to(tmp_path).as_posix(),
         },
     )
 
@@ -674,9 +682,9 @@ read_protection dev "$RESULT_FILE" "$ERROR_FILE" > "$CALL_LOG"
     assert json.loads(result_file.read_text(encoding="utf-8")) == expected_file
 
 
-def test_protection_reader_rejects_an_unrelated_404(local_tmp: Path) -> None:
-    result_file = local_tmp / "protection.json"
-    error_file = local_tmp / "protection.error"
+def test_protection_reader_rejects_an_unrelated_404(tmp_path: Path) -> None:
+    result_file = tmp_path / "protection.json"
+    error_file = tmp_path / "protection.error"
     shell = r"""
 gh() {
   printf 'gh: Not Found (HTTP 404)\n' >&2
@@ -685,11 +693,11 @@ gh() {
 read_protection dev "$RESULT_FILE" "$ERROR_FILE"
 """
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         shell,
         {
-            "RESULT_FILE": result_file.relative_to(ROOT).as_posix(),
-            "ERROR_FILE": error_file.relative_to(ROOT).as_posix(),
+            "RESULT_FILE": result_file.relative_to(tmp_path).as_posix(),
+            "ERROR_FILE": error_file.relative_to(tmp_path).as_posix(),
         },
     )
 
@@ -697,10 +705,10 @@ read_protection dev "$RESULT_FILE" "$ERROR_FILE"
     assert "HTTP 404" in result.stderr
 
 
-def test_protection_reader_fails_closed_on_permission_error(local_tmp: Path) -> None:
-    result_file = local_tmp / "protection.json"
-    error_file = local_tmp / "protection.error"
-    call_log = local_tmp / "calls.txt"
+def test_protection_reader_fails_closed_on_permission_error(tmp_path: Path) -> None:
+    result_file = tmp_path / "protection.json"
+    error_file = tmp_path / "protection.error"
+    call_log = tmp_path / "calls.txt"
     shell = r"""
 gh() {
   printf 'gh: permission denied (HTTP 403)\n' >&2
@@ -709,12 +717,12 @@ gh() {
 read_protection dev "$RESULT_FILE" "$ERROR_FILE" > "$CALL_LOG"
 """
     result = _run_shell(
-        local_tmp,
+        tmp_path,
         shell,
         env={
-            "RESULT_FILE": result_file.relative_to(ROOT).as_posix(),
-            "ERROR_FILE": error_file.relative_to(ROOT).as_posix(),
-            "CALL_LOG": call_log.relative_to(ROOT).as_posix(),
+            "RESULT_FILE": result_file.relative_to(tmp_path).as_posix(),
+            "ERROR_FILE": error_file.relative_to(tmp_path).as_posix(),
+            "CALL_LOG": call_log.relative_to(tmp_path).as_posix(),
         },
     )
 

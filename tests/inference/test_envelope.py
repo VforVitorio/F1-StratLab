@@ -72,12 +72,6 @@ def test_missing_key_is_unknown_not_a_violation():
     assert verdict.unknown == frozenset({"tyre_life_in"})
 
 
-def test_explicit_none_is_unknown():
-    verdict = _tyre_life_envelope().check({"tyre_life_in": None})
-    assert verdict.unknown == frozenset({"tyre_life_in"})
-    assert verdict.violations == {}
-
-
 def test_nan_is_unknown_not_silently_in_range():
     """NaN must never be compared numerically: NaN <= x is always False."""
     verdict = _tyre_life_envelope().check({"tyre_life_in": math.nan})
@@ -104,7 +98,7 @@ def test_mixed_violation_and_unknown_are_kept_in_their_own_buckets():
         name="mixed_example",
         bounds={"gap_ahead_s": (0.0, 5.0), "tyre_life_x": (0, 40)},
     )
-    verdict = envelope.check({"gap_ahead_s": 9.4})  # tyre_life_x missing entirely
+    verdict = envelope.check({"gap_ahead_s": 9.4, "tyre_life_x": None})
     assert set(verdict.violations) == {"gap_ahead_s"}
     assert verdict.unknown == frozenset({"tyre_life_x"})
 

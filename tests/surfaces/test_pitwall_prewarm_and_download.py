@@ -14,23 +14,22 @@ The pre-warm reads the race from `payload["arcade"]`, which is where `get_bulk`
 and `get_live_lap` read it from. The first version of this read the top level
 instead: against the real producer it would have found nothing, polled for the
 full 30 s timeout and warmed nothing at all, while a test with a flattened
-fixture stayed green. `test_a_flattened_payload_is_not_the_real_shape` is that
-mistake, kept as an assertion.
+fixture stayed green. The flat-tick deadline case keeps that boundary explicit.
 """
 
 from __future__ import annotations
 
-import ast
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from src.pitwall.host import PitwallHost
 
 ROOT = Path(__file__).resolve().parents[2]
-CACHE_SOURCE = ROOT / "src" / "f1_strat_manager" / "data_cache.py"
 
 RACE = {
     "year": 2025,
@@ -88,116 +87,122 @@ def loaded(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     return calls
 
 
-def test_start_warms_the_race_off_the_request_path(loaded: list[tuple]) -> None:
-    """The whole point: the load happens before any window asks."""
+def test_start_warms_the_race_before_the_first_bulk_request(loaded: list[tuple]) -> None:
     host = PitwallHost(client=FakeClient(), window_count=2)
     host.start()
-    host._warm_thread.join(10)
+    try:
+        assert host._warm_thread.daemon, "pre-warm must not keep the process alive"
+        host._warm_thread.join(10)
+        assert not host._warm_thread.is_alive(), "pre-warm did not finish loading the race"
+        expected = [(2025, "Melbourne"), (2025, "Melbourne")]
+        assert loaded == expected, "the lap and radio loaders must run before any request"
+        assert host.get_bulk(-1)["race"]["location"] == "Melbourne"
+        assert loaded == expected, "the first request reloaded the race"
+    finally:
+        host.shutdown()
+        host._warm_thread.join(10)
+
+
+@pytest.mark.parametrize("payload", [None, {"seq": 1, **RACE}], ids=["no-tick", "flat-tick"])
+def test_warm_up_polls_until_deadline_without_loading_a_race(
+    payload,
+    loaded: list[tuple],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing tick and a flattened tick must both wait for a real arcade block."""
+    import src.pitwall.host as host_module
+
+    class CountingClient(FakeClient):
+        reads = 0
+
+        @property
+        def latest(self):
+            self.reads += 1
+            return super().latest
+
+    # Poll immediately and just before expiry, then reach the deadline.
+    ticks = iter([10.0, 10.0, 10.49, 10.5])
+    monkeypatch.setattr(host_module, "time", SimpleNamespace(monotonic=ticks.__next__))
+    client = CountingClient(payload)
+    client.start()
+    host = PitwallHost(client=client, window_count=2)
+
+    host._warm_session(timeout_s=0.5, poll_s=0)
+
+    assert loaded == []
+    assert client.reads == 2, "pre-warm must poll until the deadline"
+    assert next(ticks, None) is None
+
+
+def test_warm_up_loads_a_race_from_a_late_tick(
+    loaded: list[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.pitwall.host as host_module
+
+    elapsed = 0.0
+
+    class DelayedClient(FakeClient):
+        @property
+        def latest(self) -> dict | None:
+            return super().latest if elapsed >= 20.0 else None
+
+    def advance_clock(delay: float) -> bool:
+        nonlocal elapsed
+        elapsed += delay
+        return False
+
+    client = DelayedClient()
+    client.start()
+    host = PitwallHost(client=client, window_count=2)
+    monkeypatch.setattr(host_module, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(host._stopped, "wait", advance_clock)
+
+    host._warm_session(poll_s=1.0)
 
     assert loaded == [(2025, "Melbourne"), (2025, "Melbourne")], (
-        "the pre-warm did not load the laps and the radio corpus"
+        f"pre-warm returned at {elapsed:g}s"
     )
+    assert elapsed == 20.0
 
 
-def test_the_first_get_bulk_finds_the_cache_warm(loaded: list[tuple]) -> None:
-    """After the warm-up, the request does no loading of its own.
+def test_first_run_resolves_under_the_spinner_and_downloads_once_outside_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise the CLI setup flow with the two Hub calls intercepted (#168)."""
+    from rich.console import Console
 
-    Asserted by counting loads rather than by timing, because a wall-clock
-    threshold on a shared runner is a flake waiting to happen. The count is the
-    property; the milliseconds are in the module docstring.
-    """
-    host = PitwallHost(client=FakeClient(), window_count=2)
-    host.start()
-    host._warm_thread.join(10)
-    before = len(loaded)
+    from src.f1_strat_manager import data_cache
 
-    host.get_bulk(-1)
-    assert len(loaded) == before, "get_bulk loaded the race again"
+    monkeypatch.delenv("F1_STRAT_NO_FIRST_RUN", raising=False)
+    monkeypatch.delenv("F1_STRAT_OFFLINE", raising=False)
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(tmp_path))
+    events = []
+    real_status = Console.status
 
+    @contextmanager
+    def status(console, *args, **kwargs):
+        with real_status(console, *args, **kwargs):
+            events.append("spinner opens")
+            try:
+                yield
+            finally:
+                events.append("spinner closes")
 
-def test_a_flattened_payload_is_not_the_real_shape(loaded: list[tuple]) -> None:
-    """The bug the first version shipped, stated as its own test.
+    def resolve():
+        events.append("resolve")
 
-    `app.py:658` nests the race under `arcade`. A pre-warm reading `year` and
-    `location` off the top level finds them only in a hand-written fixture, so it
-    would warm nothing in production and every test would still pass. Here the
-    flattened payload must warm NOTHING, which is what proves the reader is
-    looking in the right place rather than in both.
-    """
-    host = PitwallHost(client=FakeClient(payload={"seq": 1, **RACE}), window_count=2)
-    host.start()
-    host._warm_thread.join(2)
-    assert loaded == [], "the pre-warm read the race off the top level"
+    def download(patterns, *, show_progress):
+        events.append(("download", show_progress))
+        return tmp_path
 
+    monkeypatch.setattr(Console, "status", status)
+    monkeypatch.setattr(data_cache, "_resolve_repo", resolve)
+    monkeypatch.setattr(data_cache, "_snapshot_download", download)
 
-def test_the_warm_thread_is_a_daemon(loaded: list[tuple]) -> None:
-    """It waits up to 30 s for a race, so it must never hold the process open."""
-    host = PitwallHost(client=FakeClient(payload=None), window_count=2)
-    host.start()
-    assert host._warm_thread.daemon
+    data_cache.ensure_setup(races=[(2025, "Melbourne")])
 
-
-def test_the_warm_up_gives_up_rather_than_spinning(loaded: list[tuple]) -> None:
-    """A producer that never names a race is a real state, not an error.
-
-    The arcade may still be building telemetry, or may never have been started,
-    and both windows already have a waiting screen for it.
-    """
-    host = PitwallHost(client=FakeClient(payload=None), window_count=2)
-    started = time.perf_counter()
-    host._warm_session(timeout_s=0.2, poll_s=0.02)
-    assert 0.15 < time.perf_counter() - started < 3.0
-    assert loaded == []
-
-
-def _ensure_setup_ast() -> ast.FunctionDef:
-    tree = ast.parse(CACHE_SOURCE.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == "ensure_setup":
-            return node
-    raise AssertionError("ensure_setup is gone from data_cache.py")
-
-
-def test_the_first_run_downloads_once() -> None:
-    """`ensure_setup` calls `_snapshot_download` exactly once (#168).
-
-    It used to call it twice: once with progress off inside the spinner, which
-    downloaded everything silently, and once with progress on, which then found
-    every file present and returned at once. A first-time user watched a spinner
-    for the whole 7-8 GB and then a progress bar that completed instantly.
-
-    Counted structurally rather than by running a download, for the obvious
-    reason. The comment on the old first call claimed it "warms the HTTP client
-    and validates credentials", which is a real thing to want and not what a full
-    download is; `_resolve_repo` does it in one metadata call, measured at 965 ms
-    against the real Hub with no bytes fetched.
-    """
-    calls = [
-        node.lineno
-        for node in ast.walk(_ensure_setup_ast())
-        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_snapshot_download"
-    ]
-    assert len(calls) == 1, f"ensure_setup downloads {len(calls)} times, at lines {calls}"
-
-
-def test_the_spinner_waits_on_the_probe_not_on_the_download() -> None:
-    """The "Resolving..." spinner has to cover the resolve, not the transfer.
-
-    If the download moves back inside the `console.status` block the progress
-    bars are hidden again, which is the visible half of the defect: the bytes
-    are the part the user wants to watch.
-    """
-    inside = [
-        getattr(call.func, "id", None)
-        for node in ast.walk(_ensure_setup_ast())
-        if isinstance(node, ast.With)
-        for call in ast.walk(node)
-        if isinstance(call, ast.Call)
-    ]
-    assert "_resolve_repo" in inside, "the spinner does not wrap the reachability probe"
-    assert "_snapshot_download" not in inside, (
-        "the download is back inside the spinner, so its progress bars are hidden"
-    )
+    assert events == ["spinner opens", "resolve", "spinner closes", ("download", True)]
 
 
 DOCS_CSS = ROOT / "docs" / "styles" / "docs.css"
