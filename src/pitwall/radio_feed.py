@@ -54,7 +54,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.nlp.radio_runner import RadioPipelineRunner
+from src.nlp.radio_runner import RadioPipelineRunner, RadioReadiness
 from src.pitwall.session_data import race_dir
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,15 @@ def _codes_by_number(laps_frame: pd.DataFrame) -> dict[int, str]:
         except (TypeError, ValueError):
             continue
     return codes
+
+
+def _completed_lap_times(laps: pd.DataFrame) -> dict[tuple[str, int], int]:
+    """Index unambiguous raw lap finishes by driver and lap."""
+    columns = ["Driver", "LapNumber", "Time"]
+    if not set(columns).issubset(laps) or not pd.api.types.is_timedelta64_dtype(laps["Time"]):
+        return {}
+    finishes = laps[columns].drop_duplicates(["Driver", "LapNumber"], keep=False).dropna()
+    return {(row.Driver, int(row.LapNumber)): row.Time.value for row in finishes.itertuples()}
 
 
 def _transcript_text(runner: RadioPipelineRunner, audio_path: Any) -> str:
@@ -119,8 +128,13 @@ class RadioCorpus:
     checked something adjacent to it.
     """
 
-    def __init__(self, gated: list[tuple[str | None, dict[str, Any]]]) -> None:
+    def __init__(
+        self,
+        gated: list[tuple[str | None, dict[str, Any], RadioReadiness | None]],
+        lap_times: dict[tuple[str, int], int],
+    ) -> None:
         self._gated = gated
+        self._lap_times = lap_times
 
     @classmethod
     def load(cls, data_root: Path, year: int, location: str) -> RadioCorpus | None:
@@ -167,13 +181,16 @@ class RadioCorpus:
         if runner.total_radios() == 0 and runner.total_rcms() == 0:
             logger.info("Radio corpus empty for %s %s", year, location)
             return None
-        return cls(cls._ordered_events(runner, _codes_by_number(laps_frame)))
+        return cls(
+            cls._ordered_events(runner, _codes_by_number(laps_frame)),
+            _completed_lap_times(laps_frame),
+        )
 
     @staticmethod
     def _ordered_events(
         runner: RadioPipelineRunner,
         codes_by_number: dict[int, str],
-    ) -> list[tuple[str | None, dict[str, Any]]]:
+    ) -> list[tuple[str | None, dict[str, Any], RadioReadiness | None]]:
         """Every event of the race, in order, each beside its reveal driver.
 
         **The codes come from the RAW lap table, not from the runner's own
@@ -204,7 +221,9 @@ class RadioCorpus:
         today, so this is a latent shape rather than a rate - but the sentence
         that said it was harmless was wrong twice over.)
         """
-        ordered: list[tuple[tuple[int, Any], str | None, dict[str, Any]]] = []
+        ordered: list[
+            tuple[tuple[int, Any], str | None, dict[str, Any], RadioReadiness | None]
+        ] = []
         for row in runner.radios_df.itertuples():
             code = codes_by_number.get(int(row.driver_number))
             if code is None:
@@ -227,7 +246,8 @@ class RadioCorpus:
                 "category": None,
                 "flag": None,
             }
-            ordered.append(((int(row.lap_number), row.date), code, payload))
+            readiness = runner.radio_readiness(row.audio_path)
+            ordered.append(((int(row.lap_number), row.date), code, payload, readiness))
         for row in runner.rcm_df.itertuples():
             payload = {
                 "kind": "rcm",
@@ -246,9 +266,9 @@ class RadioCorpus:
             # None, never the car the message names: race control issues it on
             # the RACE's lap, and a row names a car only because the flag or
             # the penalty is about it.
-            ordered.append(((int(row.lap_number), row.date), None, payload))
+            ordered.append(((int(row.lap_number), row.date), None, payload, None))
         ordered.sort(key=lambda item: item[0])
-        return [(gate, payload) for _key, gate, payload in ordered]
+        return [(gate, payload, readiness) for _key, gate, payload, readiness in ordered]
 
     def masked_view(self, laps_completed: dict[str, int]) -> dict[str, Any]:
         """The feed as of the clock: every event whose lap is over.
@@ -258,11 +278,31 @@ class RadioCorpus:
         reason the feed is read from disk instead of gathered off the wire.
         """
         leader_lap = max(laps_completed.values(), default=0)
-        events = [
-            event
-            for driver, event in self._gated
-            if event["lap"] <= (leader_lap if driver is None else laps_completed.get(driver, 0))
-        ]
+        # A recorded finish for a completed lap is a lower bound on elapsed
+        # session time. The lap ordinal alone cannot establish that bound.
+        completed_times = (
+            self._lap_times[(driver, lap)]
+            for driver, lap in laps_completed.items()
+            if (driver, lap) in self._lap_times
+        )
+        elapsed = max(completed_times, default=None)
+        events = []
+        for driver, event, readiness in self._gated:
+            revealed_lap = leader_lap if driver is None else laps_completed.get(driver, 0)
+            if event["lap"] > revealed_lap:
+                continue
+            if readiness is not None:
+                if readiness.has_session_gate:
+                    ready = (
+                        readiness.session_ns is not None
+                        and elapsed is not None
+                        and elapsed >= readiness.session_ns
+                    )
+                else:
+                    ready = readiness.lap is None or leader_lap >= readiness.lap
+                if not ready:
+                    event = {**event, "text": ""}
+            events.append(event)
         result = {"available": True, "events": events}
         return result
 
