@@ -166,21 +166,19 @@ Run `uv run pytest tests/infra/test_install_provider_table.py tests/infra/test_p
 
 ## CI layout
 
-`.github/workflows/ci.yml` has six jobs. `test_matrix` uses four xdist workers,
-`--dist=loadfile`, coverage, and the fast marker expression. The JUnit-based
-floor checks selected and non-skipped cases. The baseline at `5036a765` was
-1,876 selected and 1,528 executed on both Python versions. Twelve
-model-import probes now carry the `data` marker, reducing the fast selection
-to 1,864. CI keeps thresholds at 90% of the original baseline, which catches
-mass collection loss or an unexpected skip wave.
-`lint`, `typecheck`, and the PITWALL UI check remain separate jobs, while
-`pip-audit` remains advisory while its dependency baseline is resolved.
+The `test` job in `.github/workflows/ci.yml` requires both `test_matrix` and
+`cpu_install` to succeed. They run in parallel on backend and documentation
+contract changes. Unrelated Markdown and OpenSpec-only changes skip the
+expensive steps.
 
-Pushes run on `main`; pull requests target `main` or `dev`. The `test` job
-aggregates the matrix result, and there is no duplicate push run on `dev` or
-`test`.
-The fast test matrix runs for source, test, script, data-contract, documentation,
-and workflow changes because those paths can affect test behavior. Mypy checks
+Pull requests to `dev` and `main` use Python 3.12. Pushes to `main` test
+Python 3.11 and 3.12. The fast suite uses four xdist workers with
+`--dist=loadfile` and coverage. Each interpreter must collect at least
+2,358 cases and execute at least 2,071, based on the 2,482 selected and
+2,180 executed at `9e60525d`. The independent CPU check installs the Git
+revision and exercises both CLI entry points on Python 3.12.
+
+Mypy checks
 `src/rag/` and reruns when Python files or stubs under `src/` or `scripts/`,
 dependency configuration, or its workflow change. This broad source filter
 catches local import changes without running for Markdown or UI-only edits.
