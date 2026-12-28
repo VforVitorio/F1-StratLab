@@ -1253,11 +1253,16 @@ class SessionLoader:
         global_t_min: float,
         circuit_length_m: float,
     ) -> dict[str, DriverFrames]:
+        """Build replay frames and consume the loader's private extraction results."""
         # Pedal scales are decided ONCE for the session, not per frame. See
         # `_pedal_multiplier`.
         multipliers = {name: _pedal_multiplier(results, name) for name in ("throttle", "brake")}
         out: dict[str, DriverFrames] = {}
-        for r in results:
+        # Consume the private extraction results in driver order so the raw arrays
+        # can be released as each driver's replay frames are built.
+        results.reverse()
+        while results:
+            r = results.pop()
             t = r["data"]["t"] - global_t_min
             t_max_local = r["t_max"] - global_t_min
             out[r["code"]] = self._resample_driver(

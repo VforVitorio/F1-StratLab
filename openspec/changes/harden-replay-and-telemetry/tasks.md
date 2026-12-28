@@ -31,6 +31,6 @@ The five batches follow the approved issue order. Use the existing checkout. Bef
 
 ## 5. Measured performance
 
-- [ ] 5.1 GPT-6.2 Sol high owns Arcade memory probes, race response encoding and roster index paths. Work in order on F1 #1528, Telemetry #262, Telemetry #96. Reproduce each failure or cost before editing.
-- [ ] 5.2 GPT-6 Luna xhigh coordinates independent checks and integration. Compare cold and warm time, memory, full replay parity, response contracts, responsiveness and missing roster fallback. Record trade-offs and reject unproven changes.
-- [ ] 5.3 GPT-6.3 Astra high independently reviews the exact diff, executed evidence and remaining risks. Require APPROVED. On REJECTED, return fixes to Sol, rerun verification and repeat independent review before continuing.
+- [x] 5.1 GPT-6.2 Sol high owns Arcade memory probes, race response encoding and roster index paths. Work in order on F1 #1528, Telemetry #262, Telemetry #96. Reproduce each failure or cost before editing.
+- [x] 5.2 GPT-6 Luna xhigh coordinates independent checks and integration. Compare cold and warm time, memory, full replay parity, response contracts, responsiveness and missing roster fallback. Record trade-offs and reject unproven changes.
+- [x] 5.3 GPT-6.3 Astra high independently reviews the exact diff, executed evidence and remaining risks. Require APPROVED. On REJECTED, return fixes to Sol, rerun verification and repeat independent review before continuing.
