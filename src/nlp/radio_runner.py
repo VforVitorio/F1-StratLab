@@ -8,8 +8,8 @@ worker at the requested lap. The backend can disable transcription entirely.
 
 from __future__ import annotations
 
-import json
 import logging
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,7 +17,13 @@ from typing import Callable, Optional
 
 import pandas as pd
 
-from src.f1_strat_manager.radio_cache import radio_key, read_transcripts
+from src.f1_strat_manager.radio_cache import (
+    radio_key,
+    read_transcripts,
+    save_transcripts,
+    transcript_is_final,
+    transcript_text,
+)
 
 # Re-export the slug helpers from the lightweight standalone module so
 # downstream code can keep importing them from radio_runner without
@@ -105,7 +111,7 @@ class WhisperTranscriber:
         self._model = whisper.load_model(self.model_name)
 
     def transcribe(self, audio_path: Path) -> dict:
-        """Transcribe one MP3 and return ``{text, duration_s, model}``.
+        """Transcribe one clip and retain private per-segment quality scores.
 
         Decodes the audio with ``soundfile`` (libsndfile) and resamples
         to Whisper's native 16 kHz mono via ``librosa.resample``. We
@@ -118,29 +124,36 @@ class WhisperTranscriber:
         enabled on CUDA because Whisper warns and falls back to fp32
         on CPU otherwise.
 
-        Returns a dict with the joined transcript text, the audio
-        duration in seconds (useful for QA later), and the model name
-        that produced the result so the cache can detect stale entries
-        when the user switches checkpoints. Raises
-        :class:`FileNotFoundError` when the MP3 is missing so the runner
-        can write an empty-text cache entry instead of crashing the
-        whole transcription loop.
+        Digital silence is identified from decoded samples. A non-silent clip
+        that yields no text is unintelligible. Missing or unreadable audio raises.
         """
         if not audio_path.exists():
             raise FileNotFoundError(audio_path)
+        import numpy as np
+        import soundfile as sf
+        audio, src_sr = sf.read(str(audio_path), dtype="float32", always_2d=False)
+        if not audio.size or not np.isfinite(audio).all():
+            raise ValueError("Invalid radio samples")
+        duration = len(audio) / src_sr
+        if not audio.any():
+            return {
+                "text": "",
+                "duration_s": duration,
+                "model": self.model_name,
+                "status": "silence",
+                "segments": [],
+            }
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        if src_sr != 16000:
+            import librosa
+
+            audio = librosa.resample(audio, orig_sr=src_sr, target_sr=16000)
+        import torch
+
         self.ensure_loaded()
         model = self._model
         assert model is not None
-        import librosa
-        import numpy as np
-        import soundfile as sf
-        import torch
-        audio, src_sr = sf.read(str(audio_path), dtype="float32", always_2d=False)
-        if audio.ndim > 1:
-            audio = audio.mean(axis=1)
-        duration = float(len(audio)) / float(src_sr) if src_sr else 0.0
-        if src_sr != 16000:
-            audio = librosa.resample(audio, orig_sr=src_sr, target_sr=16000)
         audio = np.ascontiguousarray(audio, dtype=np.float32)
         result = model.transcribe(
             audio,
@@ -148,11 +161,25 @@ class WhisperTranscriber:
             language="en",
             fp16=torch.cuda.is_available(),
         )
-        text = " ".join(seg["text"].strip() for seg in result["segments"])
+        if not isinstance(result.get("text"), str) or not isinstance(result.get("segments"), list):
+            raise ValueError("Incomplete Whisper result")
+        segments = result["segments"]
+        text = " ".join(segment["text"].strip() for segment in segments).strip()
+        scores = [
+            {
+                name: float(value)
+                for name in ("avg_logprob", "no_speech_prob", "compression_ratio")
+                if isinstance(value := segment.get(name), (float, int))
+                and math.isfinite(value)
+            }
+            for segment in segments
+        ]
         return {
-            "text":       text.strip(),
+            "text": text,
             "duration_s": duration,
-            "model":      self.model_name,
+            "model": self.model_name,
+            "status": "ok" if text else "unintelligible",
+            "segments": scores,
         }
 
 
@@ -204,10 +231,8 @@ class RadioPipelineRunner:
     3. builds the per-GP ``driver_number → 3-letter code`` map from the
        featured laps DataFrame, falling back to ``D{n}`` for any number
        that is not present (which can happen for a reserve driver radio)
-    4. loads the JSON transcript cache from disk, dropping any entry
-       whose ``model`` field disagrees with the currently configured
-       Whisper checkpoint (so ``--whisper-model base`` cleanly
-       re-transcribes the corpus that ``turbo`` left behind)
+    4. loads legacy text and results for the configured Whisper checkpoint
+       from the JSON transcript cache
     5. eagerly transcribes every uncached radio when ``eager_transcribe``
        is True, lazily loading Whisper only if at least one row is
        actually missing: a fully-warm cache pays zero Whisper cost
@@ -238,6 +263,8 @@ class RadioPipelineRunner:
     transcripts:  dict          = field(init=False)
     _driver_code: dict          = field(init=False)
     _cache_path:  Path          = field(init=False)
+    _pending_transcripts: dict[str, dict] = field(init=False, default_factory=dict)
+    _latest_radio_lap: int = field(init=False, default=0)
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -267,7 +294,6 @@ class RadioPipelineRunner:
         self.transcripts = read_transcripts(
             self._cache_path, self.year, self.slug, model=self.whisper_model_name
         )
-        self._preloaded_keys = set(self.transcripts)
         self._on_arrival = os.getenv("F1_STRAT_RADIO_MODE") == "on-arrival"
         if not self.radios_df.empty:
             self.radios_df["audio_path"] = [
@@ -291,7 +317,7 @@ class RadioPipelineRunner:
         from src.f1_strat_manager.data_cache import race_folder
 
         rows = self.radios_df
-        if rows.empty or self.disable_transcription:
+        if rows.empty:
             return rows.get("lap_number", pd.Series(dtype=int))
         raw = self.data_root / "raw" / str(self.year)
         folder = race_folder(self.year, self.gp_name)
@@ -387,16 +413,19 @@ class RadioPipelineRunner:
         it (the CLI appends optional mock radios on top of the real
         ones) without poisoning the runner's internal state.
         """
-        radios: list[dict] = []
-        if not self.radios_df.empty:
-            mask = self._delivery_laps == lap_number
-            for _, row in self.radios_df[mask].iterrows():
-                key = row.get("audio_path")
-                if self._on_arrival and not self.disable_transcription and key and key not in self.transcripts:
+        rows = self.radios_df.loc[self._delivery_laps == lap_number]
+        if (
+            self._on_arrival
+            and not self.disable_transcription
+            and lap_number >= self._latest_radio_lap
+        ):
+            self._latest_radio_lap = lap_number
+            for key in rows.get("audio_path", pd.Series(dtype=str)).dropna().unique():
+                if not transcript_is_final(self.transcripts.get(key, {})):
                     self._transcribe_one(key)
-                    if key in self.transcripts:
-                        self._save_transcript_cache()
-                radios.append(self._radio_row_to_dict(row))
+        if self._pending_transcripts:
+            self._save_transcript_cache()
+        radios = [self._radio_row_to_dict(row) for _, row in rows.iterrows()]
 
         legacy_cli = self.eager_transcribe and not self.disable_transcription and self.playback_driver is None
         if self._rcm_schedule.empty:
@@ -494,23 +523,13 @@ class RadioPipelineRunner:
         return base / str(self.year) / self.slug / "transcripts.json"
 
     def _save_transcript_cache(self) -> None:
-        """Persist the in-memory cache atomically to disk.
-
-        Writes to a sibling ``.tmp`` file first and then ``os.replace``
-        onto the final path so a process killed mid-write cannot leave
-        a half-written JSON file behind. The parent directory is
-        created lazily so the constructor stays side-effect free until
-        the first transcription actually runs.
-        """
-        self._cache_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._cache_path.with_suffix(".tmp")
-        with tmp.open("w", encoding="utf-8") as fh:
-            from src.f1_strat_manager.radio_cache import read_local_transcripts
-
-            entries = read_local_transcripts(self._cache_path)
-            entries.update({key: value for key, value in self.transcripts.items() if key not in self._preloaded_keys})
-            json.dump(entries, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, self._cache_path)
+        """Persist pending results independently of replay and retry failed writes."""
+        try:
+            save_transcripts(self._cache_path, self._pending_transcripts)
+        except (OSError, ValueError) as exc:
+            logger.warning("Could not save transcript cache (%s)", type(exc).__name__)
+            return
+        self._pending_transcripts.clear()
 
     @staticmethod
     def _normalize_audio_path(rel: str) -> str:
@@ -545,7 +564,7 @@ class RadioPipelineRunner:
         n_to_do = sum(
             1 for _, row in self.radios_df.iterrows()
             if row.get("audio_path") is not None
-            and self._normalize_audio_path(str(row["audio_path"])) not in self.transcripts
+            and not transcript_is_final(self.transcripts.get(row["audio_path"], {}))
         )
         if n_to_do == 0:
             logger.info(
@@ -565,24 +584,22 @@ class RadioPipelineRunner:
             if rel is None:
                 continue
             key = self._normalize_audio_path(str(rel))
-            if key in self.transcripts:
+            if transcript_is_final(self.transcripts.get(key, {})):
                 continue
 
             if cancelled and cancelled():
                 break
             self._transcribe_one(rel)
-            if key not in self.transcripts:
-                continue
             new_since_save += 1
             if new_since_save >= CHECKPOINT_EVERY:
                 self._save_transcript_cache()
                 new_since_save = 0
 
-        if new_since_save > 0:
+        if self._pending_transcripts:
             self._save_transcript_cache()
 
     def _transcribe_one(self, rel_audio_path: str) -> None:
-        """Leave failed clips retryable when audio or Whisper becomes available."""
+        """Record a private result for one eligible recording."""
         key = self._normalize_audio_path(str(rel_audio_path))
         abs_path = (self.audio_root / key).resolve()
         if not abs_path.is_relative_to(self.audio_root.resolve()):
@@ -590,11 +607,18 @@ class RadioPipelineRunner:
             return
         try:
             entry = _get_whisper(self.whisper_model_name).transcribe(abs_path)
+            if not isinstance(entry.get("text"), str):
+                raise ValueError("Missing transcript text")
+            entry = {**entry, "text": transcript_text(entry)}
+            entry.setdefault("status", "ok" if entry["text"] else "unintelligible")
         except Exception as exc:
-            logger.warning("Could not transcribe %s (%s)", key, type(exc).__name__)
-            return
-        if entry["text"].strip():
-            self.transcripts[key] = entry
+            status = "transcription_failed"
+            if isinstance(exc, FileNotFoundError) and not abs_path.is_file():
+                status = "missing_audio"
+            logger.warning("Radio transcription %s (%s)", status, type(exc).__name__)
+            entry = {"text": "", "status": status, "model": self.whisper_model_name}
+        self.transcripts[key] = entry
+        self._pending_transcripts[key] = entry
 
     def _lookup_transcript(self, rel_audio_path) -> str:
         """Return the cached transcript text for one radio row.
@@ -608,10 +632,7 @@ class RadioPipelineRunner:
         if rel_audio_path is None:
             return ""
         key = self._normalize_audio_path(str(rel_audio_path))
-        entry = self.transcripts.get(key)
-        if not entry:
-            return ""
-        return str(entry.get("text", ""))
+        return transcript_text(self.transcripts.get(key, {}))
 
     # ── Row-to-dict converters ──────────────────────────────────────────────
 
