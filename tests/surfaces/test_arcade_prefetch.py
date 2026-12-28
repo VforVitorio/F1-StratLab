@@ -1,30 +1,32 @@
 """`f1-prefetch` fills the replay cache without rebuilding what is already there.
 
-The command is a loop over `prepare_race` with one addition, a skip for rounds
-whose pickle exists, so what is asserted here is the loop's own behaviour: the
-rounds spec, the skip and its `--force` override, one round's failure not
-ending the run, the flags reaching the call, and the exit code.
+The loop reports existing files as unchecked. `--force` sends them through
+normal preparation and `--refresh` requests a new build. Each round is
+reported separately and the exit code reflects the verified outcomes.
 
-Loop tests replace `prepare_race`. The radio failure test runs it against a
-temporary cache and replaces the download and telemetry I/O.
+The cache and radio cases run preparation against temporary files and
+substitute only the unavailable data sources or the costly telemetry I/O.
 """
 
 from __future__ import annotations
 
 import io
+import pickle
 import time
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
 import huggingface_hub
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from src.arcade import data
 from src.arcade import prefetch as prefetch_module
 from src.arcade.config import get_gp_names
-from src.arcade.data import SessionLoader
+from src.arcade.data import SessionData, SessionLoader
 from src.arcade.prefetch import (
     Outcome,
     exit_code,
@@ -48,7 +50,18 @@ class _FakePrepare:
         self.calls: list[dict] = []
         self.raising: dict[int, Exception] = {}
 
-    def __call__(self, year, round_, gp_name, *, strategy_enabled, with_radio, on_progress=None):
+    def __call__(
+        self,
+        year,
+        round_,
+        gp_name,
+        *,
+        strategy_enabled,
+        with_radio,
+        on_progress=None,
+        refresh=False,
+        loader=None,
+    ):
         self.calls.append(
             {
                 "year": year,
@@ -66,7 +79,9 @@ class _FakePrepare:
             )
         if round_ in self.raising:
             raise self.raising[round_]
-        return object()
+        session = SessionData()
+        session.tyre_windows_verified = True
+        return session
 
     @property
     def rounds(self) -> list[int]:
@@ -82,9 +97,9 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> _FakePrepare:
 
 
 def _cache(tmp_path: Path, round_: int) -> Path:
-    """Put a pickle where the LOADER would look for it, not where a string says."""
+    """Put a corrupt file in the loader's replay slot."""
     path = SessionLoader(cache_dir=tmp_path)._cache_path(YEAR, round_)
-    path.write_bytes(b"not a pickle, and it must never be opened")
+    path.write_bytes(b"not a pickle")
     return path
 
 
@@ -118,21 +133,30 @@ def test_rounds_reject_nonsense(spec: str) -> None:
 # ── The skip ──────────────────────────────────────────────────────────────────
 
 
-def test_a_cached_race_is_skipped_without_loading_it(fake: _FakePrepare, tmp_path: Path) -> None:
+def test_a_cached_race_is_skipped_without_loading_it(
+    fake: _FakePrepare, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The pickle is on disk, so nothing may spend 5 s and 380 MB finding that out.
 
     The file is put where the loader's own path rule says, so a check that
     built its own name would look somewhere else and go on to prepare.
     """
-    _cache(tmp_path, 1)
+    path = _cache(tmp_path, 1)
+    original = path.read_bytes()
+
+    def forbid_read(*args: object) -> None:
+        pytest.fail("The path-only skip tried to deserialize a replay")
+
+    monkeypatch.setattr(SessionLoader, "_read_cache", forbid_read)
     counts, text = _run(tmp_path, [1])
     assert fake.calls == []
     assert counts == Counter({Outcome.SKIPPED: 1})
-    assert "skipped" in text
+    assert "unchecked (skipped)" in text
+    assert path.read_bytes() == original
 
 
 def test_force_prepares_a_cached_race_anyway(fake: _FakePrepare, tmp_path: Path) -> None:
-    """After a `CACHE_VERSION` bump the file is there and stale; `--force` is the way past."""
+    """`--force` submits even an existing replay to normal preparation."""
     _cache(tmp_path, 1)
     counts, _ = _run(tmp_path, [1], force=True)
     assert fake.rounds == [1]
@@ -143,6 +167,122 @@ def test_an_uncached_race_is_prepared(fake: _FakePrepare, tmp_path: Path) -> Non
     counts, _ = _run(tmp_path, [2])
     assert fake.rounds == [2]
     assert counts == Counter({Outcome.PREPARED: 1})
+
+
+@pytest.fixture
+def isolated_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Use private replay and raw-data roots while running real preparation."""
+    assets = tmp_path / "assets"
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(assets))
+    monkeypatch.setenv("F1_STRAT_OFFLINE", "1")
+    race_dir = assets / "raw" / "2025" / "Melbourne"
+    race_dir.mkdir(parents=True)
+    laps = pa.table({"Driver": ["NOR"], "Compound": ["MEDIUM"]})
+    pq.write_table(laps, race_dir / "laps.parquet")
+    replay_dir = tmp_path / "replays"
+    replay_dir.mkdir()
+
+    def forbid_default_loader() -> None:
+        pytest.fail("Preparation tried to use the default user replay cache")
+
+    monkeypatch.setattr(data, "SessionLoader", forbid_default_loader)
+    monkeypatch.setattr(data, "_enable_fastf1_cache", lambda: None)
+    return replay_dir
+
+
+@pytest.mark.parametrize(
+    ("flags", "outcome"),
+    [
+        ({"force": True}, Outcome.UNVERIFIED),
+        ({"refresh": True}, Outcome.FAILED),
+        ({"force": True, "refresh": True}, Outcome.FAILED),
+    ],
+    ids=["force-reuses-legacy", "refresh-rebuilds", "refresh-takes-precedence"],
+)
+def test_prefetch_validates_or_refreshes_the_selected_cache(
+    isolated_replay: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: dict[str, bool],
+    outcome: Outcome,
+) -> None:
+    path = SessionLoader(cache_dir=isolated_replay)._cache_path(YEAR, 1)
+    source = SessionData(
+        year=YEAR, location="Melbourne", compound_windows={"NOR": [(1.0, 2.0, "MEDIUM")]}
+    )
+    vars(source).pop("round_number", None)
+    original = pickle.dumps(source)
+    path.write_bytes(original)
+
+    def fail_source(year: int, round_: int, session: str) -> None:
+        assert (year, round_, session) == (YEAR, 1, "R")
+        raise ConnectionError("FastF1 offline")
+
+    monkeypatch.setattr(data.fastf1, "get_session", fail_source)
+    counts, output = _run(isolated_replay, [1], **flags)
+
+    assert counts == Counter({outcome: 1})
+    expected_text = "  unverified replay in " if outcome is Outcome.UNVERIFIED else "FastF1 offline"
+    assert expected_text in output
+    assert exit_code(counts) == (1 if outcome is Outcome.FAILED else 0)
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("with_timing", [False, True], ids=["unverified", "verified"])
+def test_force_mixed_exit_depends_on_legacy_timing_evidence(
+    isolated_replay: Path, monkeypatch: pytest.MonkeyPatch, with_timing: bool
+) -> None:
+    loader = SessionLoader(cache_dir=isolated_replay)
+    path = loader._cache_path(YEAR, 1)
+    windows = {"NOR": [(1.0, 2.0, "MEDIUM")]}
+    legacy = SessionData(year=YEAR, location="Melbourne", compound_windows=windows)
+    vars(legacy).pop("round_number", None)
+    original = pickle.dumps(legacy)
+    path.write_bytes(original)
+    raw_dir = isolated_replay.parent / "assets" / "raw" / str(YEAR)
+    (raw_dir / "Shanghai").mkdir()
+    pq.write_table(pa.table({"Driver": ["NOR"]}), raw_dir / "Shanghai" / "laps.parquet")
+    if with_timing:
+        pd.DataFrame(
+            {
+                "Driver": ["NOR"],
+                "Compound": ["MEDIUM"],
+                "LapStartTime": pd.to_timedelta([1], unit="s"),
+                "Time": pd.to_timedelta([2], unit="s"),
+                "FastF1Generated": [False],
+            }
+        ).to_parquet(raw_dir / "Melbourne" / "laps.parquet")
+
+    def fail_source(year: int, round_: int, session: str) -> None:
+        assert (year, round_, session) == (YEAR, 2, "R")
+        raise ConnectionError("FastF1 offline")
+
+    monkeypatch.setattr(data.fastf1, "get_session", fail_source)
+    assert loader.load(YEAR, 1, "Melbourne").compound_windows == windows
+
+    counts, output = _run(isolated_replay, [1, 2], force=True)
+    expected = Outcome.PREPARED if with_timing else Outcome.UNVERIFIED
+    assert counts == Counter({expected: 1, Outcome.FAILED: 1})
+    assert f"  {expected.value} in " in output
+    assert "ConnectionError: FastF1 offline" in output
+    assert exit_code(counts) == (0 if with_timing else 1)
+    assert path.read_bytes() == original
+
+
+def test_force_attempts_to_rebuild_a_rejected_cache(
+    isolated_replay: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _cache(isolated_replay, 1)
+    original = path.read_bytes()
+
+    def fail_source(*args: object) -> None:
+        raise ConnectionError("FastF1 offline")
+
+    monkeypatch.setattr(data.fastf1, "get_session", fail_source)
+    counts, output = _run(isolated_replay, [1], force=True)
+
+    assert counts == Counter({Outcome.FAILED: 1})
+    assert "FastF1 offline" in output
+    assert path.read_bytes() == original
 
 
 # ── One round's failure does not end the run ──────────────────────────────────
@@ -206,7 +346,7 @@ def test_with_radio_reports_a_download_error_as_failed(
         assert allow_patterns == [expected_pattern]
         raise OSError("radio download failed")
 
-    def load(self, year, round_, gp_name):
+    def load(self, year, round_, gp_name, **kwargs):
         telemetry_loaded.append(gp_name)
         return SimpleNamespace(location=gp_name, frames_by_driver={}, total_frames=0)
 
@@ -239,7 +379,7 @@ def test_the_race_the_stage_and_its_duration_are_printed(
     assert lines[0].startswith("[1/1] 2025 R02 ")
     assert any(line.startswith(f"  {STAGE_TELEMETRY}  (1/1)") for line in lines)
     assert any(line.startswith(f"  {STAGE_TELEMETRY}: ") and line.endswith("s") for line in lines)
-    assert any(line.startswith("  prepared in ") for line in lines)
+    assert any(line.startswith("  verified replay in ") for line in lines)
 
 
 def test_the_summary_counts_every_outcome(fake: _FakePrepare, tmp_path: Path) -> None:
@@ -247,7 +387,9 @@ def test_the_summary_counts_every_outcome(fake: _FakePrepare, tmp_path: Path) ->
     fake.raising[2] = RaceDataUnavailable("nothing")
     fake.raising[4] = RuntimeError("boom")
     _, text = _run(tmp_path, [1, 2, 3, 4])
-    assert text.splitlines()[-1].endswith("1 prepared, 1 skipped, 1 unavailable, 1 failed")
+    summary = text.splitlines()[-1]
+    for tally in ("1 verified", "1 unchecked", "1 unavailable", "1 failed"):
+        assert tally in summary
 
 
 # ── The exit code ─────────────────────────────────────────────────────────────
@@ -258,7 +400,8 @@ def test_the_summary_counts_every_outcome(fake: _FakePrepare, tmp_path: Path) ->
     [
         (0, 0, 0, 0, 0),
         (1, 0, 0, 5, 0),
-        (0, 1, 0, 5, 0),
+        (0, 1, 0, 0, 0),
+        (0, 1, 0, 5, 1),
         (0, 0, 5, 0, 0),
         (0, 0, 0, 1, 1),
         (0, 0, 3, 2, 1),
@@ -287,9 +430,15 @@ class _FakePrefetch:
     def __init__(self) -> None:
         self.calls: list[dict] = []
 
-    def __call__(self, year, rounds, *, with_radio, force, **_):
+    def __call__(self, year, rounds, *, with_radio, force, refresh=False, **_):
         self.calls.append(
-            {"year": year, "rounds": list(rounds), "with_radio": with_radio, "force": force}
+            {
+                "year": year,
+                "rounds": list(rounds),
+                "with_radio": with_radio,
+                "force": force,
+                "refresh": refresh,
+            }
         )
         return Counter()
 
@@ -302,9 +451,10 @@ def loop(monkeypatch: pytest.MonkeyPatch) -> _FakePrefetch:
 
 
 def test_every_flag_reaches_the_loop(loop: _FakePrefetch) -> None:
-    """A flag parsed and not passed is the pair-with-one-half-wired defect, so all four."""
-    main(["--year", "2025", "--rounds", "1,3", "--with-radio", "--force"])
-    assert loop.calls == [{"year": 2025, "rounds": [1, 3], "with_radio": True, "force": True}]
+    main(["--year", "2025", "--rounds", "1,3", "--with-radio", "--force", "--refresh"])
+    assert loop.calls == [
+        {"year": 2025, "rounds": [1, 3], "with_radio": True, "force": True, "refresh": True}
+    ]
 
 
 def test_no_rounds_means_the_whole_calendar(loop: _FakePrefetch) -> None:
@@ -315,6 +465,7 @@ def test_no_rounds_means_the_whole_calendar(loop: _FakePrefetch) -> None:
         "rounds": loop.calls[0]["rounds"],
         "with_radio": False,
         "force": False,
+        "refresh": False,
     }
 
 

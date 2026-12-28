@@ -21,7 +21,7 @@ and is read-only; if it and this file disagree, THIS file is what runs.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from typing import Optional
 
 _FLAG_MAP = {
@@ -93,6 +93,14 @@ class RCMEvent:
     lap: int
     racing_number: Optional[str] = None
     scope: str = ""
+    time: InitVar[object] = None
+    synthetic: InitVar[bool] = False
+    history: InitVar[tuple[dict, ...]] = ()
+
+    def __post_init__(self, time: object, synthetic: bool, history: tuple[dict, ...]) -> None:
+        self.time = time
+        self.synthetic = synthetic
+        self.history = history
 
 
 @dataclass(frozen=True)

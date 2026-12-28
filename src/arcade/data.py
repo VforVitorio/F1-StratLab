@@ -308,6 +308,8 @@ class SessionData:
     # driver and ordered by lap start.
     compound_windows: dict[str, list[tuple[float, float, str | None]]] = field(default_factory=dict)
     round_number: int | None = None
+    # Set by the loader for this load, including when a legacy pickle is reused.
+    tyre_windows_verified: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Accept a list of frames per driver and hold it as columns.
@@ -519,42 +521,43 @@ def _location_key(location: str) -> str:
     return " ".join(GP_TO_LOCATION.get(location, location).replace("_", " ").casefold().split())
 
 
-def _has_shortened_generated_windows(sd: SessionData, data_root: Path) -> bool:
-    """Check for truncated final windows against the local raw timing export."""
+def _legacy_windows_match(sd: SessionData, data_root: Path) -> bool | None:
+    """Return True for a match, False for proven truncation, or None without proof."""
     if not sd.location or not sd.compound_windows:
-        return False
+        return None
     try:
         race_dir = _raw_race_dir(data_root, sd.year, sd.location)
         if race_dir is None:
-            return False
+            return None
         laps = pd.read_parquet(
             race_dir / "laps.parquet",
             columns=["Driver", "LapStartTime", "Time", "Compound", "FastF1Generated"],
         )
     except (ImportError, OSError, ValueError):
-        return False
+        return None
 
     if not all(
         pd.api.types.is_timedelta64_dtype(laps[column]) for column in ("LapStartTime", "Time")
     ) or not pd.api.types.is_bool_dtype(laps["FastF1Generated"]):
-        return False
+        return None
+    observed_windows = _observed_compound_windows(laps)
+    if observed_windows == sd.compound_windows:
+        return True
+    if observed_windows.keys() != sd.compound_windows.keys():
+        return None
+
     generated_laps = laps[laps["FastF1Generated"].fillna(False)]
     if generated_laps.empty:
-        return False
-
-    observed_windows = _observed_compound_windows(laps)
-    if observed_windows.keys() != sd.compound_windows.keys():
-        return False
+        return None
     generated_windows = _observed_compound_windows(generated_laps)
 
-    shortened = False
     for driver, observed in observed_windows.items():
         cached = sd.compound_windows[driver]
         if cached == observed:
             continue
         # Require the timing export to agree on the rest of the observations.
         if len(cached) != len(observed) or cached[:-1] != observed[:-1]:
-            return False
+            return None
         start, end, compound = observed[-1]
         cached_start, cached_end, cached_compound = cached[-1]
         if (
@@ -563,9 +566,8 @@ def _has_shortened_generated_windows(sd: SessionData, data_root: Path) -> bool:
             or cached_compound != compound
             or not start < cached_end < end
         ):
-            return False
-        shortened = True
-    return shortened
+            return None
+    return False
 
 
 def _repair_session_stints(session) -> None:
@@ -1046,21 +1048,21 @@ class SessionLoader:
                 gc.enable()
 
     @staticmethod
-    def _cache_mismatch(sd: SessionData, year: int, round_: int) -> str | None:
-        """Return the first demonstrated incompatibility in the cache payload."""
+    def _check_cache(sd: SessionData, year: int, round_: int) -> tuple[str | None, bool]:
+        """Return the first incompatibility and whether the tyre windows are verified."""
         if not isinstance(sd, SessionData):
-            return "invalid session payload"
+            return "invalid session payload", False
         stored = vars(sd)
         if stored.get("version") != CACHE_VERSION:
-            return f"version {stored.get('version')!r} (expected {CACHE_VERSION!r})"
+            return f"version {stored.get('version')!r} (expected {CACHE_VERSION!r})", False
         if stored.get("year") != year:
-            return f"year {stored.get('year')!r} (expected {year})"
+            return f"year {stored.get('year')!r} (expected {year})", False
         if "compound_windows" not in stored:
-            return "missing compound windows"
+            return "missing compound windows", False
         if sd.round_number is not None:
             if sd.round_number != round_:
-                return f"round {sd.round_number!r} (expected {round_})"
-            return None
+                return f"round {sd.round_number!r} (expected {round_})", False
+            return None, True
 
         try:
             data_root = get_data_root()
@@ -1068,21 +1070,29 @@ class SessionLoader:
             data_root = None
         location = _legacy_round_location(data_root, year, round_)
         if location and sd.location and _location_key(location) != _location_key(sd.location):
-            return f"location {sd.location!r} (expected {location!r} for round {round_})"
-        if data_root is not None and _has_shortened_generated_windows(sd, data_root):
-            return "compound windows end early compared with the raw lap timing"
-        return None
+            return f"location {sd.location!r} (expected {location!r} for round {round_})", False
+        windows_match = _legacy_windows_match(sd, data_root) if data_root is not None else None
+        if windows_match is False:
+            return "compound windows end early compared with the raw lap timing", False
+        return None, windows_match is True
 
-    def load(self, year: int, round_: int, gp_name: str) -> SessionData:
-        """Fetch a race session, resample every driver to 25 Hz, and cache."""
+    def load(self, year: int, round_: int, gp_name: str, *, refresh: bool = False) -> SessionData:
+        """Load a compatible replay or build it from FastF1 at 25 Hz.
+
+        A legacy replay remains usable offline when local timing cannot
+        disprove its tyre windows. Set ``refresh`` to rebuild without reading
+        the existing pickle. The existing file stays in place until the new
+        replay has been built and serialized.
+        """
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         cache_path = self._cache_path(year, round_)
 
-        if cache_path.exists():
+        if not refresh and cache_path.exists():
             try:
                 sd = self._read_cache(cache_path)
-                mismatch = self._cache_mismatch(sd, year, round_)
+                mismatch, tyre_windows_verified = self._check_cache(sd, year, round_)
                 if mismatch is None:
+                    sd.tyre_windows_verified = tyre_windows_verified
                     sd.events = _build_race_events(
                         sd.track_status_by_lap,
                         sd.frames_by_driver,
@@ -1183,6 +1193,7 @@ class SessionLoader:
             temporary_path.replace(cache_path)
         finally:
             temporary_path.unlink(missing_ok=True)
+        sd.tyre_windows_verified = True
         logger.info(
             "Cached session: %s (%d drivers, %d frames, %d laps)",
             cache_path,
@@ -1247,11 +1258,16 @@ class SessionLoader:
         global_t_min: float,
         circuit_length_m: float,
     ) -> dict[str, DriverFrames]:
+        """Build replay frames and consume the loader's private extraction results."""
         # Pedal scales are decided ONCE for the session, not per frame. See
         # `_pedal_multiplier`.
         multipliers = {name: _pedal_multiplier(results, name) for name in ("throttle", "brake")}
         out: dict[str, DriverFrames] = {}
-        for r in results:
+        # Consume the private extraction results in driver order so the raw arrays
+        # can be released as each driver's replay frames are built.
+        results.reverse()
+        while results:
+            r = results.pop()
             t = r["data"]["t"] - global_t_min
             t_max_local = r["t_max"] - global_t_min
             out[r["code"]] = self._resample_driver(

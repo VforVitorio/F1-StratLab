@@ -1,37 +1,15 @@
-"""Fill the arcade's replay cache ahead of time, for a season or a set of rounds.
+"""Fill the Arcade replay cache for a season or a set of rounds.
 
     f1-prefetch --year 2025                    # every round of the season
     f1-prefetch --year 2025 --rounds 1,3,5-8   # only those, commas and ranges
     f1-prefetch --year 2025 --with-radio       # also fetch the team radio corpus
-    f1-prefetch --year 2025 --force            # prepare cached rounds too
+    f1-prefetch --year 2025 --force            # check existing replays through the loader
+    f1-prefetch --year 2025 --rounds 1 --refresh  # rebuild the selected replay
 
-Picking a race the arcade has never built costs minutes for the telemetry
-alone, plus the downloads before it (`prepare.py`). How many depends on the
-race and on whether FastF1's own cache is warm, so the figure is not quoted
-here: it was 349 s for Lusail 2025 on a first-ever build before #1121 cut the
-per-driver extraction, and a rebuild with FastF1 warm is a fraction of that.
-The menu runs
-that on a worker thread so the window keeps drawing, but whoever picked the
-race still waits the first time, for every race. This command fills the cache
-in advance, unattended, so picking one later is instant.
-
-A thin front-end to :func:`src.arcade.prepare.prepare_race`, the routine the
-menu itself runs, so what this prepares and what the menu would prepare cannot
-differ. The one thing added is the skip: `prepare_race` is idempotent but its
-last stage still loads the pickle, ~5 s and ~380 MB of RSS for a race that
-needed nothing, so a round whose pickle is already on disk is skipped before
-the call is made.
-
-Contents:
-- parse_rounds: "1,3,5-8" into sorted round numbers.
-- is_cached: the skip check, asked of the loader's own path rule.
-- prefetch: the loop over rounds, printing progress and a summary.
-- exit_code: non-zero only when nothing was achieved and something broke.
-- main: the `f1-prefetch` entry point.
-
---- WHERE TO CHANGE IF THE CACHE LAYOUT CHANGES ---
-Nothing here. The pickle path is `SessionLoader._cache_path` and the version
-tag is `src.arcade.config.CACHE_VERSION`; a bump there is what `--force` is for.
+The command uses the same preparation as the Arcade menu. By default an
+existing pickle is skipped without reading it. ``--force`` runs preparation,
+including the loader's compatibility checks. ``--refresh`` rebuilds telemetry
+even when the existing replay would be accepted by the loader.
 """
 
 from __future__ import annotations
@@ -54,14 +32,15 @@ logger = logging.getLogger(__name__)
 
 
 class Outcome(str, Enum):
-    """What happened to one round, and the word the summary counts it under.
+    """What happened to one round, with its label in the summary.
 
     `UNAVAILABLE` is the dataset's answer that the round has nothing to fetch,
     which is why it is neither a success nor a failure in `exit_code`.
     """
 
-    PREPARED = "prepared"
-    SKIPPED = "skipped"
+    PREPARED = "verified replay"
+    SKIPPED = "unchecked (skipped)"
+    UNVERIFIED = "unverified replay"
     UNAVAILABLE = "unavailable"
     FAILED = "failed"
 
@@ -94,17 +73,8 @@ def _parse_round_item(item: str) -> range:
 
 
 def is_cached(loader: SessionLoader, year: int, round_: int) -> bool:
-    """Whether the replay pickle for this round is already on disk.
-
-    Asked of the loader's own path rule so the check and the cache can never
-    disagree on a name. It is one `Path.exists`, microseconds, where
-    letting `prepare_race` find out costs the pickle load its last stage
-    always does: ~5 s and ~380 MB of RSS for a race that needed nothing.
-
-    Only presence is checked. The version tag lives inside the pickle, so a
-    `CACHE_VERSION` bump is invisible from here, which is what `--force` is for.
-    """
-    return loader._cache_path(year, round_).exists()
+    """Check for a replay file at the loader's path without opening it."""
+    return loader._cache_path(year, round_).is_file()
 
 
 def _emit(out: TextIO, text: str) -> None:
@@ -146,6 +116,8 @@ def _attempt(
     gp_name: str,
     *,
     with_radio: bool,
+    refresh: bool,
+    loader: SessionLoader,
     on_progress: _StageReporter,
 ) -> tuple[Outcome, str]:
     """Run one preparation and turn whatever it raised into an outcome.
@@ -156,13 +128,15 @@ def _attempt(
     end an unattended run. Returns the outcome and the detail worth printing.
     """
     try:
-        prepare_race(
+        session = prepare_race(
             year,
             round_,
             gp_name,
             strategy_enabled=False,
             with_radio=with_radio,
             on_progress=on_progress,
+            refresh=refresh,
+            loader=loader,
         )
     except RaceDataUnavailable as exc:
         return Outcome.UNAVAILABLE, str(exc)
@@ -170,6 +144,8 @@ def _attempt(
         logger.exception("Preparing %d round %d (%s) failed", year, round_, gp_name)
         return Outcome.FAILED, f"{type(exc).__name__}: {exc}"
     else:
+        if not session.tyre_windows_verified:
+            return Outcome.UNVERIFIED, "legacy tyre windows lack local timing evidence"
         return Outcome.PREPARED, ""
 
 
@@ -182,15 +158,24 @@ def prefetch_round(
     force: bool,
     loader: SessionLoader,
     out: TextIO,
+    refresh: bool = False,
 ) -> Outcome:
-    """Prepare one round unless its pickle is already there, and say what happened."""
-    if not force and is_cached(loader, year, round_):
-        _emit(out, "  cached, skipped")
+    """Run the selected preparation mode and report the round's outcome."""
+    if not (force or refresh) and is_cached(loader, year, round_):
+        _emit(out, f"  {Outcome.SKIPPED.value}")
         return Outcome.SKIPPED
 
     reporter = _StageReporter(out)
     started = time.monotonic()
-    outcome, detail = _attempt(year, round_, gp_name, with_radio=with_radio, on_progress=reporter)
+    outcome, detail = _attempt(
+        year,
+        round_,
+        gp_name,
+        with_radio=with_radio,
+        refresh=refresh,
+        loader=loader,
+        on_progress=reporter,
+    )
     reporter.close()
     elapsed = time.monotonic() - started
     suffix = f": {detail}" if detail else ""
@@ -204,16 +189,11 @@ def prefetch(
     *,
     with_radio: bool,
     force: bool,
+    refresh: bool = False,
     cache_dir: Path = ARCADE_CACHE_DIR,
     out: TextIO | None = None,
 ) -> Counter[Outcome]:
-    """Prepare each round in turn and print a summary; returns the count per outcome.
-
-    The GP name comes from the same calendar the menu resolves it from, so the
-    two can only ever fetch the same race for a given round. `cache_dir` and
-    `out` exist for the tests: the real cache holds pickles that cost minutes
-    each to rebuild, and nothing here may touch them through a fake.
-    """
+    """Prepare the selected rounds in order and return the summary counts."""
     out = out or sys.stdout
     calendar = get_gp_names(year)
     loader = SessionLoader(cache_dir=cache_dir)
@@ -224,7 +204,14 @@ def prefetch(
         gp_name = calendar.get(round_, f"Round{round_}")
         _emit(out, f"[{position}/{len(rounds)}] {year} R{round_:02d} {gp_name}")
         outcome = prefetch_round(
-            year, round_, gp_name, with_radio=with_radio, force=force, loader=loader, out=out
+            year,
+            round_,
+            gp_name,
+            with_radio=with_radio,
+            force=force,
+            loader=loader,
+            out=out,
+            refresh=refresh,
         )
         counts[outcome] += 1
 
@@ -234,15 +221,8 @@ def prefetch(
 
 
 def exit_code(counts: Counter[Outcome]) -> int:
-    """Non-zero only when the run achieved nothing and something genuinely broke.
-
-    A skipped round is a success, its cache is already filled, and an
-    unavailable round is an answer rather than a failure. So a season where
-    every round is unavailable exits 0, and so does a run that prepared one
-    race and failed on five; the summary line carries the counts either way.
-    """
-    achieved = counts[Outcome.PREPARED] + counts[Outcome.SKIPPED]
-    if achieved == 0 and counts[Outcome.FAILED] > 0:
+    """Return 1 if any round failed and the run produced no verified replays."""
+    if counts[Outcome.PREPARED] == 0 and counts[Outcome.FAILED] > 0:
         return 1
     return 0
 
@@ -259,10 +239,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="f1-prefetch",
         description=(
-            "Fill the arcade's replay cache ahead of time, so picking a race from the "
-            "menu later is instant instead of a build that takes minutes. Rounds already "
-            "cached are "
-            "skipped without being loaded."
+            "Fill the Arcade replay cache ahead of time. By default existing replay files "
+            "are reported as unchecked and skipped without opening them."
         ),
     )
     parser.add_argument("--year", type=int, required=True, help="Season to prepare, e.g. 2025.")
@@ -285,8 +263,18 @@ def _build_parser() -> argparse.ArgumentParser:
         "--force",
         action="store_true",
         help=(
-            "Prepare cached rounds too. A pickle at the current CACHE_VERSION is reloaded "
-            "rather than rebuilt (~5 s), so this is for a cache invalidated by a version bump."
+            "Run preparation for cached rounds too. Reuse replays that pass the loader's "
+            "checks and rebuild those it rejects. Report legacy replays without tyre "
+            "timing evidence as unverified."
+        ),
+    )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help=(
+            "Rebuild selected replays from FastF1, including legacy files with unverified "
+            "tyre timing. Keep the existing replay until a replacement is ready. "
+            "Takes precedence over --force."
         ),
     )
     return parser
@@ -309,7 +297,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if off_calendar:
         parser.error(f"not on the {args.year} calendar (1-{max(calendar)}): {off_calendar}")
 
-    counts = prefetch(args.year, rounds, with_radio=args.with_radio, force=args.force)
+    counts = prefetch(
+        args.year, rounds, with_radio=args.with_radio, force=args.force, refresh=args.refresh
+    )
     return exit_code(counts)
 
 

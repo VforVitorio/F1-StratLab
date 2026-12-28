@@ -935,6 +935,32 @@ def test_discrete_channels_step_and_continuous_channels_interpolate():
     assert (midpoint.x, midpoint.y) == (50.0, 25.0)
 
 
+def test_session_resampling_releases_raw_samples_before_the_next_driver(monkeypatch):
+    from weakref import ref
+
+    import numpy as np
+
+    from src.arcade.data import SessionLoader
+
+    results = [
+        {"code": code, "data": _one_driver_two_samples(), "t_max": 1.0} for code in ("ONE", "TWO")
+    ]
+    first_samples = ref(results[0]["data"]["x"])
+    loader = SessionLoader()
+    resample_driver = loader._resample_driver
+
+    def observe_release(raw, *args):
+        if raw["x"] is not first_samples():
+            assert first_samples() is None
+        return resample_driver(raw, *args)
+
+    monkeypatch.setattr(loader, "_resample_driver", observe_release)
+    frames = loader._resample_all(results, np.array([0.0, 0.5, 1.0]), 0.0, 5000.0)
+
+    assert list(frames) == ["ONE", "TWO"]
+    assert frames["ONE"][1].x == frames["TWO"][1].x == 50.0
+
+
 def test_the_nearest_sample_pick_is_correct_at_both_ends_and_on_a_tie():
     """Exact hits, extrapolation past either end, and a deterministic tie.
 

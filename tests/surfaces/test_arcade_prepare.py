@@ -15,10 +15,18 @@ arguments, and that the caller is told about each one.
 
 from __future__ import annotations
 
-import pytest
+import pickle
+from pathlib import Path
 
-from src.arcade import prepare
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from fastf1.exceptions import DataNotLoadedError
+
+from src.arcade import data, prepare
+from src.arcade.data import SessionData, SessionLoader
 from src.arcade.prepare import (
+    STAGE_RACE_DATA,
     STAGE_STRATEGY_DATA,
     STAGE_TEAM_RADIO,
     STAGE_TELEMETRY,
@@ -61,7 +69,7 @@ class _Recorder:
         recorder = self
 
         class _Loader:
-            def load(self, year, round_, gp_name):
+            def load(self, year, round_, gp_name, *, refresh=False):
                 recorder.calls.append(("load", (year, round_, gp_name)))
                 return _Session()
 
@@ -276,13 +284,56 @@ def test_the_refusal_happens_before_the_long_build(recorder: _Recorder) -> None:
 
 
 def test_missing_timing_feed_explains_fastf1_access(recorder, monkeypatch):
-    from fastf1.exceptions import DataNotLoadedError
-
-    from src.arcade import data
-
-    def missing(*args):
+    def missing(*args, **kwargs):
         raise DataNotLoadedError("no timing data")
 
     monkeypatch.setattr(data.SessionLoader, "load", missing)
     with pytest.raises(RaceDataUnavailable, match="Lusail 2025.*FastF1"):
         prepare_race(2025, 23, "Lusail", strategy_enabled=True)
+
+
+@pytest.mark.parametrize("has_raw_laps", [False, True], ids=["no-raw-laps", "no-fastf1-timing"])
+def test_refresh_reports_missing_data_and_keeps_the_selected_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_raw_laps: bool
+) -> None:
+    assets = tmp_path / "assets"
+    monkeypatch.setenv("F1_STRAT_DATA_ROOT", str(assets))
+    monkeypatch.setenv("F1_STRAT_OFFLINE", "1")
+    if has_raw_laps:
+        race_dir = assets / "raw" / "2025" / "Lusail"
+        race_dir.mkdir(parents=True)
+        pq.write_table(pa.table({"Driver": ["NOR"]}), race_dir / "laps.parquet")
+    replay_dir = tmp_path / "selected-replays"
+    replay_dir.mkdir()
+    loader = SessionLoader(cache_dir=replay_dir)
+    path = loader._cache_path(2025, 23)
+    original = pickle.dumps(SessionData(year=2025, location="Lusail", round_number=23))
+    path.write_bytes(original)
+    failure = DataNotLoadedError("no timing data")
+
+    def missing_timing(*args: object) -> None:
+        assert has_raw_laps, "Preparation queried FastF1 without raw race data"
+        raise failure
+
+    monkeypatch.setattr(data, "_enable_fastf1_cache", lambda: None)
+    monkeypatch.setattr(data.fastf1, "get_session", missing_timing)
+    seen: list[PrepareProgress] = []
+    with pytest.raises(RaceDataUnavailable, match="Lusail 2025") as caught:
+        prepare_race(
+            2025,
+            23,
+            "Lusail",
+            strategy_enabled=False,
+            refresh=True,
+            loader=loader,
+            on_progress=seen.append,
+        )
+
+    expected_stages = [STAGE_RACE_DATA, STAGE_TELEMETRY] if has_raw_laps else [STAGE_RACE_DATA]
+    assert [progress.stage for progress in seen] == expected_stages
+    assert caught.value.__cause__ is (failure if has_raw_laps else None)
+    assert path.read_bytes() == original
+
+    if has_raw_laps:
+        loaded = prepare_race(2025, 23, "Lusail", strategy_enabled=False, loader=loader)
+        assert (loaded.location, loaded.round_number) == ("Lusail", 23)

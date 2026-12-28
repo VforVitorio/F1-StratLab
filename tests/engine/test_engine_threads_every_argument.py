@@ -48,11 +48,6 @@ pytestmark = pytest.mark.skipif(
 _THREADED_CALLEES = ("_assemble_recommendation", "_build_orchestrator_prompt")
 
 
-def _kwargs_passed_by(func, callee: str = "_assemble_recommendation") -> set[str]:
-    """The keyword names `func` passes to `callee`, with this file's default callee."""
-    return kwargs_passed_by(func, callee)
-
-
 @pytest.mark.parametrize("callee", _THREADED_CALLEES)
 def test_the_engine_threads_every_argument_the_orchestrator_does(callee: str):
     """A new argument on a layer function must reach the engine, or its guard is dead.
@@ -71,10 +66,13 @@ def test_the_engine_threads_every_argument_the_orchestrator_does(callee: str):
     import src.agents.strategy_orchestrator as orch
     from src.strategy.inference import engine
 
-    engine_kwargs = _kwargs_passed_by(engine._run_rich, callee)
-    orch_kwargs = _kwargs_passed_by(orch.run_strategy_orchestrator_from_state, callee)
+    engine_kwargs = kwargs_passed_by(engine._run_rich, callee)
+    orch_kwargs = kwargs_passed_by(orch.run_strategy_orchestrator_from_state, callee)
 
     assert orch_kwargs, f"no call to {callee} found in run_strategy_orchestrator_from_state"
+    if callee == "_assemble_recommendation":
+        assert "live_drivers" in orch_kwargs, "the orchestrator dropped the live drivers guard"
+        assert "live_drivers" in engine_kwargs, "the rich engine dropped the live drivers guard"
 
     missing = orch_kwargs - engine_kwargs
     assert not missing, (
@@ -82,13 +80,6 @@ def test_the_engine_threads_every_argument_the_orchestrator_does(callee: str):
         f"{callee}, so whatever those arguments guard is dead on every "
         f"surface that uses the default profile"
     )
-
-
-def test_live_drivers_reaches_the_assembly_from_the_engine():
-    """The specific argument this test file was written for (#462)."""
-    from src.strategy.inference import engine
-
-    assert "live_drivers" in _kwargs_passed_by(engine._run_rich)
 
 
 def test_the_docstring_does_not_name_a_test_that_does_not_exist():

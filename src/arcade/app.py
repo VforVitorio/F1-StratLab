@@ -15,8 +15,10 @@ import math
 import os
 import subprocess
 import sys
+from typing import TYPE_CHECKING
 
 import arcade
+from src.arcade.companion import View3D, externally_managed, start_companion
 from src.arcade.config import (
     ACCENT,
     BG_COLOR,
@@ -66,6 +68,10 @@ from src.arcade.overlays import (
 from src.arcade.track import Track, track_viewport
 from src.f1_strat_manager.plan_selection import PlanSelection
 from src.f1_strat_manager.provider import resolve_launch_provider
+
+if TYPE_CHECKING:
+    from src.arcade.strategy import SimConnector, StrategyState
+    from src.arcade.stream import TelemetryStreamServer
 
 logger = logging.getLogger(__name__)
 
@@ -234,6 +240,7 @@ class F1ArcadeView(arcade.View):
         no_llm: bool = False,
         provider: str | None = None,
         plan_selection: PlanSelection | None = None,
+        view_3d: View3D = View3D.OFF,
     ) -> None:
         super().__init__(window=window)
         arcade.set_background_color(BG_COLOR)
@@ -255,10 +262,12 @@ class F1ArcadeView(arcade.View):
         self._no_llm = no_llm
         self._provider = provider
         self._plan_selection = plan_selection
-        self._strategy_connector = None  # set by __init__ if strategy_enabled
-        self._strategy_state = None
-        self._stream_server = None
+        self._strategy_connector: SimConnector | None = None
+        self._strategy_state: StrategyState | None = None
+        self._stream_server: TelemetryStreamServer | None = None
         self._pitwall_proc: subprocess.Popen | None = None
+        self._view_3d = view_3d
+        self._circuit_proc: subprocess.Popen | None = None
         # Pushed onto the WINDOW (not the view) when the strategy layer starts,
         # popped in `on_hide_view`. See `_on_window_close`.
         self._close_handler: dict[str, object] | None = None
@@ -459,6 +468,15 @@ class F1ArcadeView(arcade.View):
             self._stream_server = None
 
         self._spawn_pitwall()
+        if (
+            self._stream_server is not None
+            and self._view_3d is not View3D.OFF
+            and not externally_managed()
+        ):
+            try:
+                self._circuit_proc = start_companion(self._view_3d, STREAM_PORT)
+            except OSError as exc:
+                logger.warning("3D view failed to start. Arcade will continue (%s)", exc)
         # **A window CLOSE never reaches `on_hide_view`, and that is a fact about
         # the toolkit rather than about this class.** In the installed arcade,
         # `on_hide_view` is invoked from exactly two places: `Window.show_view`,
@@ -488,14 +506,6 @@ class F1ArcadeView(arcade.View):
 
     def _spawn_pitwall(self) -> None:
         """Launch the PITWALL windows as a child process.
-
-        The only companion window there is. It ran alongside the Qt dashboard
-        so every PITWALL panel could be compared against the window it
-        replaces while that window still existed. The Qt one has since been
-        retired, and the captures that baseline stands on are
-        committed under `documents/dev_docs/migration/pitwall/` rather than
-        living in a session scratchpad, precisely so retiring it destroys
-        nothing.
 
         A failed spawn is logged and swallowed: the replay keeps playing
         without its companion. The commonest failure is that the UI
@@ -528,17 +538,13 @@ class F1ArcadeView(arcade.View):
         return GP_TO_LOCATION.get(gp_name, gp_name)
 
     def on_hide_view(self) -> None:
-        """Tear down the strategy driver, the stream server and both companion windows."""
+        """Tear down the strategy driver, the stream server and owned companion processes."""
         if self._strategy_connector is not None:
             self._strategy_connector.stop()
         if self._stream_server is not None:
             self._stream_server.stop()
             self._stream_server = None
-        # Through the helper rather than inline. `_terminate`'s own docstring
-        # says a second copy of its block would be the twin that stops getting
-        # fixed, and an inline copy WAS that twin until the helper existed.
-        # One companion window survives; the helper stays because the
-        # reason it exists is about the block, not about the count.
+        self._circuit_proc = self._terminate(self._circuit_proc, "Circuit")
         self._pitwall_proc = self._terminate(self._pitwall_proc, "Pitwall")
         # Pop the close handler with the rest. Leaving it pushed is how the NEXT
         # view's close would run THIS view's teardown - the same class of defect

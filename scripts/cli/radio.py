@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 from typing import TYPE_CHECKING
 
-from src.nlp.rcm_state import RaceControlStateTracker
+from src.nlp.rcm_state import RaceControlStateTracker, ReplayRCMWindow
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -185,6 +185,9 @@ class RadioSession:
                 state.radio_msgs.append(sim_radio)
             if sim_rcm:
                 state.rcm_events.append(sim_rcm)
+            if isinstance(rcms, ReplayRCMWindow) and rcms.history:
+                # The engine reads the bounded prefix even when no new RCM arrived.
+                state.rcm_events = ReplayRCMWindow(state.rcm_events, history=rcms.history)
         except (AttributeError, TypeError):
             # Match the PMV guard for state without mutable event buffers.
             return

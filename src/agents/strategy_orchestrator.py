@@ -109,7 +109,7 @@ from src.agents.radio_agent        import (
     _to_rcm_event,
 )
 from src.agents.rag_agent          import _build_rag_question, run_rag_agent
-from src.strategy.inference.scoping import season_of
+from src.f1_strat_manager.laps_augment import decision_laps_at
 
 
 # ==============================================================================
@@ -2633,83 +2633,22 @@ def run_strategy_orchestrator_from_state(
         arguments: no shared globals involved.
     lap_state:
         Optional supplementary scalar dict. When None, a minimal lap_state is
-        derived automatically from race_state and laps_df. Provide it when
-        additional features (prev_lap_time, prev_speed_st, humidity, rivals)
-        are available from the RaceStateManager.
+        derived automatically from race_state and the laps observed at that cutoff.
+        Provide it when additional features (prev_lap_time, prev_speed_st, humidity,
+        rivals) are available from the RaceStateManager.
 
     Returns a StrategyRecommendation identical to run_strategy_orchestrator().
     """
+    race_laps = _scope_laps_to_gp(laps_df, lap_state, race_state)
     if lap_state is None:
-        driver_rows = laps_df[laps_df["Driver"] == race_state.driver]
-        lap_row     = driver_rows[driver_rows["LapNumber"] == race_state.lap]
-        year        = season_of(laps_df)
-        # Derive the GP from the (driver, lap) row match, NOT laps_df.iloc[0] (the
-        # first row of the whole-season frame): the latter blends one race's GP with
-        # another race's stint/team: the #465 wrong-GP bug engine._build_default_lap_state
-        # also has to avoid. Fall back to iloc[0] only when the row is absent.
-        # Flattened from a nested ternary. The middle branch reads as redundant and
-        # is not: lap_row can be non-empty and still lack GP_Name, which happens only
-        # when laps_df lacks it too, since lap_row is a slice of it. Written as three
-        # branches the reader sees that without having to re-derive it.
-        if not lap_row.empty and "GP_Name" in lap_row:
-            gp_name = str(lap_row["GP_Name"].iloc[0])
-        elif "GP_Name" in laps_df.columns:
-            gp_name = str(laps_df["GP_Name"].iloc[0])
-        else:
-            gp_name = ""
-        stint = int(lap_row["Stint"].iloc[0]) if not lap_row.empty else 1
-        team  = (
-            str(lap_row["Team"].iloc[0]) if not lap_row.empty and "Team" in lap_row else "Unknown"
-        )
-        lap_state = {
-            "lap_number": race_state.lap,
-            "driver": {
-                "driver":        race_state.driver,
-                # None, not 0. This is the synthetic lap state built when no real one
-                # exists, so the car number is genuinely unknown, and 0 is a value the
-                # model can also legitimately find: it sorts below every real number
-                # (1-81) and sends each DriverNumber split down its left branch. A
-                # PRESENT key set to 0 also defeats the consumer's `.get`, which is why
-                # fixing the reader alone was not enough (W-F2).
-                "driver_number": None,
-                "team":          team,
-                "position":      race_state.position,
-                "compound":      race_state.compound,
-                "tyre_life":     race_state.tyre_life,
-                "stint":         stint,
-                # A RaceState carries no lap history, so the stint's opening TyreLife is
-                # genuinely unknowable here. None makes N06 emit NaN FuelEffect plus a
-                # warning, which is in-distribution (2% of the training parquet is null)
-                # and cannot be mistaken for a reading. Keep in lockstep with the same
-                # key in engine._build_default_lap_state (#446).
-                "stint_baseline_tyre_life": None,
-                "lap_time_s":    None,
-                "speed_st":      300.0,
-                "fuel_load":     1 - race_state.lap / max(race_state.total_laps, 1),
-            },
-            "session_meta": {
-                "gp_name":    gp_name,
-                "gp":         gp_name,
-                "year":       year,
-                "driver":     race_state.driver,
-                "team":       team,
-                "total_laps": race_state.total_laps,
-            },
-            "weather": {
-                "air_temp":   race_state.air_temp,
-                "track_temp": race_state.track_temp,
-                "rainfall":   race_state.rainfall,
-                "humidity":   50.0,
-            },
-            "rivals": [],
-        }
+        from src.strategy.inference.engine import _build_default_lap_state
 
-    # Scope AFTER lap_state is resolved (built above or supplied by the caller),
-    # never before: see _scope_laps_to_gp's docstring for the #465 ordering bug
-    # this avoids. Passing race_state lets the canonical engine helper derive the GP
-    # even when a caller supplies a lap_state without a gp_name. Every downstream use
-    # of laps_df in this function (both agent calls below) sees the scoped frame.
-    laps_df = _scope_laps_to_gp(laps_df, lap_state, race_state)
+        observed_laps = decision_laps_at(race_laps, race_state.lap)
+        lap_state = _build_default_lap_state(race_state, observed_laps, race_laps=race_laps)
+        # With no matching driver lap, the builder can still recover the first GP.
+        if race_laps is laps_df and lap_state["session_meta"]["gp_name"]:
+            race_laps = _scope_laps_to_gp(race_laps, lap_state, race_state)
+    laps_df = race_laps
 
     # Layer 1a: always-on agents (RSM variants)
     pace_out, tire_out, situation_out, radio_out = _run_always_on_agents_from_state(
