@@ -54,12 +54,14 @@ jobs:
   test:
     name: test-${{ github.event.pull_request.base.ref || github.ref_name }}
     if: always()
-    needs: test_matrix
+    needs: [test_matrix, cpu_install]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Require successful Python test matrix
-        run: test "${{ needs.test_matrix.result }}" = "success"
+        run: |
+          test "${{ needs.test_matrix.result }}" = "success"
+          test "${{ needs.cpu_install.result }}" = "success"
 
   test_matrix:
     name: test-suite (Python ${{ matrix.python-version }})
@@ -85,7 +87,7 @@ jobs:
         uses: dorny/paths-filter@v4
         id: changes
         with:
-          filters: |
+          filters: &backend-paths |
             backend:
               - 'src/**'
               - 'scripts/**'
@@ -117,8 +119,62 @@ jobs:
         if: steps.changes.outputs.backend == 'true'
         run: uv sync --all-extras --frozen
 
+      # 9e60525d ran 2,180 of 2,482 selected cases on both interpreters.
+      # Allow 5% variation, but do not let new skips substitute for execution.
+      - name: Run tests
+        if: steps.changes.outputs.backend == 'true'
+        run: uv run --no-sync pytest -q --durations=40 -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src --cov-report=term-missing --junitxml=junit.xml
+
+      - name: Collected and executed test floor
+        if: steps.changes.outputs.backend == 'true'
+        run: |
+          python3 - <<'PY'
+          from collections import Counter
+          import xml.etree.ElementTree as ET
+
+          suites = list(ET.parse("junit.xml").getroot().iter("testsuite"))
+          collected = sum(int(suite.get("tests", 0)) for suite in suites)
+          skipped = sum(int(suite.get("skipped", 0)) for suite in suites)
+          executed = collected - skipped
+          print(f"collected {collected} test nodes, {executed} not skipped")
+          by_area = Counter(
+              case.get("classname", "").split(".")[1] if "." in case.get("classname", "") else "root"
+              for suite in suites for case in suite.findall("testcase") if case.find("skipped") is not None
+          )
+          print("Skipped by area", dict(by_area))
+          assert collected >= 2358, f"collected {collected}, expected at least 2358"
+          assert executed >= 2071, f"executed {executed}, expected at least 2071"
+          PY
+  cpu_install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
+          persist-credentials: false
+
+      - name: Filter changed paths
+        uses: dorny/paths-filter@v4
+        id: changes
+        with:
+          filters: *backend-paths
+
+      - name: Skip — no source/test/content changes
+        if: steps.changes.outputs.backend != 'true'
+        run: echo "No source/test/content changes; skipping pytest."
+
+      - name: Install uv
+        if: steps.changes.outputs.backend == 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          python-version: "3.12"
+
       - name: Verify CPU-only uv tool install
-        if: steps.changes.outputs.backend == 'true' && matrix.python-version == '3.12'
+        if: steps.changes.outputs.backend == 'true'
         env:
           SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -208,28 +264,6 @@ jobs:
           print("CPU-only uv tool install passed")
           PY
 
-      # Baseline on Python 3.11 and 3.12 at 5036a765 was 1,876 collected
-      # nodes and 1,528 non-skipped executions. The 12 model-asset probes
-      # now carry the data marker, leaving 1,864 selected fast-suite cases.
-      # Require at least 90% of the original baseline to detect mass loss.
-      - name: Run tests
-        if: steps.changes.outputs.backend == 'true'
-        run: uv run pytest -v -n 4 --dist=loadfile -m "not data and not slow and not network" --cov=src --cov-report=term-missing --junitxml=junit.xml
-
-      - name: Collected and executed test floor
-        if: steps.changes.outputs.backend == 'true'
-        run: |
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-
-          suites = list(ET.parse("junit.xml").getroot().iter("testsuite"))
-          collected = sum(int(suite.get("tests", 0)) for suite in suites)
-          skipped = sum(int(suite.get("skipped", 0)) for suite in suites)
-          executed = collected - skipped
-          print(f"collected {collected} test nodes, {executed} not skipped")
-          assert collected >= 1689, f"collected {collected}, expected at least 1689"
-          assert executed >= 1376, f"executed {executed}, expected at least 1376"
-          PY
   lint:
     name: lint-${{ github.event.pull_request.base.ref || github.ref_name }}
     runs-on: ubuntu-latest
@@ -443,3 +477,36 @@ jobs:
           # directly without re-resolving them.
           uvx pip-audit@${{ env.PIP_AUDIT_VERSION }} \
             --disable-pip --no-deps -r requirements.audit.txt
+
+  worker_probe:
+    if: github.event_name == 'pull_request' && github.head_ref == 'perf/ci-critical-path'
+    strategy:
+      fail-fast: false
+      matrix:
+        cache: [true, false]
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: ${{ matrix.cache }}
+          cache-dependency-glob: uv.lock
+          python-version: "3.12"
+      - name: Probe locked install
+        run: uv sync --all-extras --frozen
+      - name: Compare worker counts
+        env:
+          FIRST: ${{ matrix.cache && '4' || '2' }}
+        run: |
+          set -eu
+          for i in 1 2 3 4 5; do
+            n=$(( i % 2 == 1 ? FIRST : 6 - FIRST ))
+            start=$SECONDS
+            uv run --no-sync pytest -q -n "$n" --dist=loadfile -m "not data and not slow and not network" --cov=src --cov-report=term-missing --junitxml=junit.xml --durations=40 > "$RUNNER_TEMP/probe.log" || { tail -100 "$RUNNER_TEMP/probe.log"; exit 1; }
+            echo "probe $i workers $n seconds $((SECONDS-start))"
+            tail -1 "$RUNNER_TEMP/probe.log"
+          done
