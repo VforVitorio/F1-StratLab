@@ -17,6 +17,7 @@ vacuously: it proves the recorder sees sleeping when sleeping happens.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -122,6 +123,27 @@ def test_a_caller_that_asks_for_pacing_still_gets_it(tmp_path, monkeypatch):
     list(engine.replay())
 
     assert slept == [0.25] * _TOTAL_LAPS
+
+
+@pytest.mark.parametrize(
+    ("metadata", "explicit", "expected", "fuel"),
+    [(10, None, 10, 0.9), (10, 12, 12, 0.9167), (True, None, _TOTAL_LAPS, None)],
+)
+def test_replay_uses_trusted_schedule_with_truncated_timing(
+    tmp_path, metadata, explicit, expected, fuel
+):
+    from src.simulation.replay_engine import RaceReplayEngine
+
+    race_dir = _race_dir(tmp_path)
+    (race_dir / "metadata.json").write_text(
+        json.dumps({"scheduled_laps": metadata}), encoding="utf-8"
+    )
+    replay = RaceReplayEngine(race_dir, "NOR", "McLaren", scheduled_laps=explicit)
+    snapshots = list(replay.replay())
+
+    assert len(snapshots) == _TOTAL_LAPS
+    assert {state["session_meta"]["total_laps"] for state in snapshots} == {expected}
+    assert snapshots[0]["driver"]["fuel_load"] == fuel
 
 
 @pytest.mark.parametrize(

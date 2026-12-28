@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Literal
 
 import pandas as pd
 
@@ -49,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 # The four N04 Step 5 features, in N04's own order.
 WEATHER_COLUMNS = ("AirTemp", "TrackTemp", "Humidity", "Rainfall")
+DECISION_WEATHER_COLUMNS = (*WEATHER_COLUMNS, "WindSpeed")
 
 # The session-elapsed column both sides join on. It is a timedelta in the raw parquets.
 _TIME = "Time"
@@ -65,33 +67,44 @@ def weather_for_race(raw_laps: pd.DataFrame, weather: pd.DataFrame) -> pd.DataFr
         A frame indexed like ``raw_laps`` carrying the four weather columns. Rows whose
         lap has no session time keep NaN, which is what N04 leaves them as.
     """
-    columns = [c for c in WEATHER_COLUMNS if c in weather.columns]
-    empty = pd.DataFrame(
-        {c: pd.Series(index=raw_laps.index, dtype="float64") for c in WEATHER_COLUMNS}
-    )
+    return _align_weather(raw_laps, weather, WEATHER_COLUMNS, direction="nearest")
+
+
+def weather_for_decisions(raw_laps: pd.DataFrame, weather: pd.DataFrame) -> pd.DataFrame:
+    """Align raw readings at or before each lap's session timestamp.
+
+    The result includes wind and keeps unavailable readings as NaN. At a shared
+    timestamp the last supplied sample is the current reading.
+    """
+    return _align_weather(raw_laps, weather, DECISION_WEATHER_COLUMNS, direction="backward")
+
+
+def _align_weather(
+    raw_laps: pd.DataFrame,
+    weather: pd.DataFrame,
+    output_columns: tuple[str, ...],
+    *,
+    direction: Literal["nearest", "backward"],
+) -> pd.DataFrame:
+    """Align one session's weather rows to its laps, preserving input row order."""
+    columns = [column for column in output_columns if column in weather.columns]
+    empty = pd.DataFrame(index=raw_laps.index, columns=list(output_columns), dtype="float64")
     if not columns or _TIME not in weather.columns or _TIME not in raw_laps.columns:
         return empty
 
-    samples = weather[[_TIME, *columns]].dropna(subset=[_TIME]).sort_values(_TIME)
-    laps = raw_laps[[_TIME]].dropna(subset=[_TIME]).sort_values(_TIME)
+    samples = weather[[_TIME, *columns]].dropna(subset=[_TIME])
+    sort_kind = "stable" if direction == "backward" else "quicksort"
+    samples = samples.sort_values(_TIME, kind=sort_kind)
+    laps = raw_laps[[_TIME]].reset_index(drop=True).dropna(subset=[_TIME]).sort_values(_TIME)
     if samples.empty or laps.empty:
         return empty
 
-    # merge_asof demands both sides be sorted on the key, hence the sorts above; the
-    # index is reattached afterwards because merge_asof does not preserve it.
-    merged = pd.merge_asof(laps, samples, on=_TIME, direction="nearest")
+    merged = pd.merge_asof(laps, samples, on=_TIME, direction=direction)
     merged.index = laps.index
 
-    # Each column is reindexed in its own dtype rather than written into a pre-made
-    # float64 frame: `Rainfall` arrives as bool, and assigning it into a float column
-    # is the deprecated incompatible-dtype set that pandas now warns about.
-    aligned = {}
-    for column in WEATHER_COLUMNS:
-        if column in columns:
-            aligned[column] = merged[column].reindex(raw_laps.index)
-        else:
-            aligned[column] = pd.Series(index=raw_laps.index, dtype="float64")
-    return pd.DataFrame(aligned)
+    aligned = merged.reindex(index=range(len(raw_laps)), columns=list(output_columns))
+    aligned.index = raw_laps.index
+    return aligned
 
 
 def normalise_rainfall(featured: pd.DataFrame) -> pd.DataFrame:

@@ -140,6 +140,38 @@ def test_matching_legacy_replay_is_reused_without_calendar_json(
     assert path.read_bytes() == original
 
 
+@pytest.mark.usefixtures("no_calendar_json")
+def test_refresh_bypasses_the_pickle_and_preserves_a_legacy_replay_on_failure(
+    loader: SessionLoader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows = {"NOR": [(100.0, 135.0, "MEDIUM")]}
+    source = SessionData(year=2025, location="Suzuka", compound_windows=windows)
+    vars(source).pop("round_number", None)
+    path = loader._cache_path(2025, 3)
+    original = pickle.dumps(source)
+    path.write_bytes(original)
+    failure = ConnectionError("FastF1 is unavailable")
+
+    def forbid_read(*args: object) -> None:
+        pytest.fail("A refresh tried to read the old pickle")
+
+    def fail_source(year: int, round_: int, session: str) -> None:
+        assert (year, round_, session) == (2025, 3, "R")
+        assert path.read_bytes() == original
+        raise failure
+
+    monkeypatch.setattr(data, "_enable_fastf1_cache", lambda: None)
+    monkeypatch.setattr(data.fastf1, "get_session", fail_source)
+    with monkeypatch.context() as refresh_only:
+        refresh_only.setattr(loader, "_read_cache", forbid_read)
+        with pytest.raises(ConnectionError) as caught:
+            loader.load(2025, 3, "Japan", refresh=True)
+
+    assert caught.value is failure
+    assert path.read_bytes() == original
+    assert loader.load(2025, 3, "Japan").compound_windows == windows
+
+
 def _write_cache(loader: SessionLoader, session: SessionData) -> Path:
     """Write the payload into the requested Melbourne slot."""
     path = loader._cache_path(2025, 1)

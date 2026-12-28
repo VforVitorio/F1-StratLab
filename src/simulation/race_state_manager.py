@@ -24,6 +24,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.f1_strat_manager.weather_restore import DECISION_WEATHER_COLUMNS, weather_for_decisions
 from src.simulation.data_validation import validate_laps_df
 from src.simulation.stint_history import stint_history_flags, stint_history_timeline
 
@@ -85,7 +86,8 @@ class RaceStateManager:
         team:        Full team name as stored in the laps parquet.
         gp_name:     Grand Prix name for circuit-specific thresholds.
         year:        Season year.
-        total_laps:  Total number of completed laps in the race.
+        total_laps:  Maximum lap number in the loaded timing frame.
+        scheduled_laps: Race distance supplied by the caller when known.
     """
 
     def __init__(
@@ -95,6 +97,8 @@ class RaceStateManager:
         team: str,
         gp_name: str = "",
         year: int = 2025,
+        *,
+        scheduled_laps: int | None = None,
     ) -> None:
         """Pre-process laps into per-driver, per-lap lookup tables.
 
@@ -110,11 +114,16 @@ class RaceStateManager:
             team:        Our driver's team name as it appears in the parquet.
             gp_name:     Grand Prix name used by circuit-aware agent thresholds.
             year:        Season year (used for session_meta only).
+            scheduled_laps: Race distance known before the decision. Supply it when
+                         the timing frame contains only part of the race.
         """
         self.driver_code = driver_code
         self.team = team
         self.gp_name = gp_name
         self.year = year
+        if scheduled_laps is not None and scheduled_laps < 1:
+            raise ValueError("scheduled_laps must be positive")
+        self.scheduled_laps = scheduled_laps
 
         # Validate the schema contract here (not only in RaceReplayEngine) so a
         # missing required column fails loudly at construction from ANY caller -
@@ -124,7 +133,9 @@ class RaceStateManager:
         enriched = _compute_session_times(laps_df)
 
         self._all: pd.DataFrame = enriched
-        self._driver: pd.DataFrame = enriched[enriched["Driver"] == driver_code].copy()
+        self._driver: pd.DataFrame = enriched[enriched["Driver"] == driver_code].reset_index(
+            drop=True
+        )
         self._rivals: pd.DataFrame = enriched[enriched["Driver"] != driver_code].copy()
 
         self.total_laps: int = int(enriched["LapNumber"].max())
@@ -133,8 +144,7 @@ class RaceStateManager:
         # calculations. Computed once to avoid repeated group operations.
         self._leader_cum: dict[int, float] = self._precompute_leader_times()
 
-        # TyreLife at the start of each of our driver's stints. Precomputed for the
-        # same reason as the leader times: get_lap_state must stay an O(1) lookup.
+        # The lowest tyre age observed in the current stint through each lap.
         self._stint_baselines: dict[int, int] = self._precompute_stint_baselines()
 
         # Our driver's pit-in laps, so `laps_since_pit` is an O(1) lookup like the
@@ -156,12 +166,8 @@ class RaceStateManager:
         # about three cars should not pay for twenty.
         self._stint_flags: dict[str, dict[int, dict[str, Any]]] = {}
 
-        # Per-lap weather aligned by session time, for ONE frame at a time. See
-        # `_weather_for_lap`: the alignment is a whole-race merge_asof and doing it per
-        # lap would cost the O(1) lookup above. The frame itself is held so `is` stays a
-        # real identity test, which `id()` is not once an object dies.
-        self._weather_frame: pd.DataFrame | None = None
-        self._weather_aligned: pd.DataFrame | None = None
+        # One cached alignment and its input snapshot, including in-place corrections.
+        self._weather_cache: tuple[pd.DataFrame, pd.DataFrame] | None = None
 
     def _precompute_pit_laps(self) -> tuple[int, ...]:
         """The lap numbers on which our driver entered the pit lane, ascending.
@@ -292,36 +298,27 @@ class RaceStateManager:
         }
 
     def _precompute_stint_baselines(self) -> dict[int, int]:
-        """Return our driver's TyreLife at the first lap of each stint.
+        """Return the running minimum tyre age by lap for N06's fuel effect.
 
-        N06 trains ``FuelEffect`` as ``(TyreLife - min(TyreLife of the stint)) * 0.055``:
-        the seconds of lap time recovered since the stint began. The pace agent has no
-        laps frame of its own (``run_pace_agent_from_state`` takes only the lap_state),
-        so the baseline has to travel in the lap_state, and this is the producer that
-        actually has the stint history. Without it the agent fell back to
-        ``fuel_load * 0.03``, ~100x too small, and the model read every lap as a
-        fresh-fuel stint start (#446).
-
-        ``min`` rather than the first row's value so the result does not depend on row
-        order. Stints whose TyreLife is entirely NaN are omitted, and the consumer then
-        degrades to NaN rather than inventing a number.
-
-        ``Stint`` and ``TyreLife`` are not in ``REQUIRED_LAPS_COLUMNS``, so a frame may
-        legitimately arrive without them. That yields an empty map, which the consumer
-        reads as "no baseline" and turns into the same honest NaN.
+        N06 measures fuel effect from the difference between the current tyre age
+        and the stint minimum (#446). A lower age can update the baseline from the
+        lap where it was observed. Until the first valid age the baseline is unknown.
         """
-        has_columns = {"Stint", "TyreLife"} <= set(self._driver.columns)
-        if not has_columns or self._driver.empty:
+        if "Stint" not in self._driver.columns:
             return {}
 
+        rows = self._driver[["LapNumber", "Stint", "TyreLife"]]
+        rows = rows.drop_duplicates("LapNumber").dropna(subset=["LapNumber", "Stint"])
+        rows = rows.sort_values("LapNumber")
+        minimum_by_stint: dict[int, int] = {}
         baselines: dict[int, int] = {}
-        for stint, group in self._driver.groupby("Stint"):
-            if pd.isna(stint):
-                continue
-            tyre_life = group["TyreLife"].dropna()
-            if tyre_life.empty:
-                continue
-            baselines[int(stint)] = int(tyre_life.min())
+        for lap, stint, tyre_life in rows.itertuples(index=False, name=None):
+            stint = int(stint)
+            if pd.notna(tyre_life):
+                age = int(tyre_life)
+                minimum_by_stint[stint] = min(age, minimum_by_stint.get(stint, age))
+            if stint in minimum_by_stint:
+                baselines[int(lap)] = minimum_by_stint[stint]
         return baselines
 
     def _precompute_leader_times(self) -> dict[int, float]:
@@ -384,6 +381,11 @@ class RaceStateManager:
         else:
             gap_to_leader = None
 
+        if self.scheduled_laps is not None:
+            fuel_load = round(max(0.0, 1 - lap_number / self.scheduled_laps), 4)
+        else:
+            fuel_load = float(r["FuelLoad"]) if pd.notna(r.get("FuelLoad")) else None
+
         return {
             "driver": self.driver_code,
             "team": self.team,
@@ -429,12 +431,10 @@ class RaceStateManager:
             # the set was fitted at the last stop (#800).
             "laps_since_pit": self.laps_since_pit(int(lap_number)),
             "stint": int(r["Stint"]) if pd.notna(r.get("Stint")) else None,
-            # TyreLife when this stint began: N06's FuelEffect is measured from it.
+            # Lowest tyre age observed in this stint through this lap.
             # Driver-only on purpose: the pace model runs on our car, and rivals stay
             # timing-screen-only per the single-driver boundary (#446).
-            "stint_baseline_tyre_life": (
-                self._stint_baselines.get(int(r["Stint"])) if pd.notna(r.get("Stint")) else None
-            ),
+            "stint_baseline_tyre_life": self._stint_baselines.get(lap_number),
             "fresh_tyre": bool(r.get("FreshTyre", False)),
             # N06 trains on DriverNumber as a real feature (car numbers 1-81; 0 never
             # occurs). Nothing emitted it, so `pace_agent.run_from_state` fell back to
@@ -459,8 +459,8 @@ class RaceStateManager:
                 if pd.notna(r.get("Prev_SpeedST"))
                 else self._derived_prev_speed_st.get(int(lap_number))
             ),
-            # --- Fuel (linear depletion estimate from FuelLoad feature) ---
-            "fuel_load": float(r["FuelLoad"]) if pd.notna(r.get("FuelLoad")) else None,
+            # --- Fuel (linear depletion estimate) ---
+            "fuel_load": fuel_load,
             # --- Track & pit state ---
             "track_status": str(r.get("TrackStatus", "")),
             "is_in_lap": bool(pd.notna(r.get("PitInTime"))),
@@ -537,154 +537,78 @@ class RaceStateManager:
 
         return sorted(states, key=lambda s: s["position"] or 99)
 
-    def _weather_for_lap(self, lap_number: int, weather_df: pd.DataFrame) -> pd.Series:
-        """Our driver's weather sample for this lap, aligned by session time.
+    def _align_weather(self, samples: pd.DataFrame) -> pd.DataFrame:
+        aligned = weather_for_decisions(self._driver, samples)
+        if {"Time", "TrackTemp"} <= set(samples.columns):
+            timed = samples.dropna(subset=["Time"])
+            if not timed.empty:
+                first_time = timed["Time"].min()
+                first_temp = timed.loc[timed["Time"].eq(first_time), "TrackTemp"].iloc[-1]
+                # N14 uses the change from the first observed track temperature.
+                start = pd.Series(first_temp, index=self._driver.index)
+                aligned["TrackTempStart"] = start.where(self._driver["Time"].ge(first_time))
+        return aligned
 
-        Built once per weather frame and cached: the alignment is a `merge_asof`
-        over the whole race, and paying it per lap would break the O(1) promise
-        `get_lap_state` makes.
-
-        THE CACHE HOLDS THE FRAME, not `id(weather_df)`. An id is only unique among
-        LIVE objects and CPython reuses a dead one eagerly: a caller that re-reads
-        `weather.parquet` per call and lets the previous frame die gets the previous
-        race's alignment, silently, with no error and no log. That was reproduced on
-        the second trial. Keeping a reference makes `is` a real identity test, and one
-        slot rather than a growing dict means the cache cannot leak either. A frame
-        MUTATED IN PLACE is still served stale; that is a precondition of any identity
-        cache and is why the contract is to hand back the same frame it was built from.
-
-        WHEN THERE IS NO ROW FOR THIS LAP the four readings come back as NaN, so the
-        caller emits None. The trigger is not a lap with no session time, which never
-        happens (0 of 79,032 raw driver-laps): it is a driver with no row at all for a
-        lap the race still ran, which is every lap after a retirement, and 6,236
-        driver-lap pairs across the dataset. This used to serve `weather_df.iloc[0]`,
-        the session's FIRST sample, described as "a real gap rather than a substituted
-        reading". It was exactly a substituted reading, and a bad one: over 405 real
-        fallback laps it was 2.67 C off on average and up to 8.9, with the rain flag
-        wrong on 92 of them, which is WORSE than the proportional lookup this fix
-        replaced (1.86 C) on that same territory. N04 has no such row and therefore no
-        convention to copy, so the honest emission is nothing at all.
-        """
-        aligned = self._weather_aligned if self._weather_frame is weather_df else None
-        if aligned is None:
-            from src.f1_strat_manager.weather_restore import weather_for_race
-
-            trained = weather_for_race(self._driver, weather_df)
-            # Wind is display-only and not in N04's four, so it is carried on the
-            # same aligned rows rather than looked up a second way.
-            if "WindSpeed" in weather_df.columns and "Time" in weather_df.columns:
-                samples = weather_df[["Time", "WindSpeed"]].dropna(subset=["Time"])
-                laps = self._driver[["Time"]].dropna(subset=["Time"])
-                if not samples.empty and not laps.empty:
-                    merged = pd.merge_asof(
-                        laps.sort_values("Time"),
-                        samples.sort_values("Time"),
-                        on="Time",
-                        direction="nearest",
-                    )
-                    merged.index = laps.sort_values("Time").index
-                    trained = trained.assign(WindSpeed=merged["WindSpeed"])
-            aligned = trained
-            self._weather_frame = weather_df
-            self._weather_aligned = aligned
-
-        row = self._driver[self._driver["LapNumber"] == lap_number]
-        if not row.empty and row.index[0] in aligned.index:
-            return aligned.loc[row.index[0]]
-        # No row for this lap: our driver has retired or been lapped out of the frame.
-        # An all-NaN row, so every field the caller guards with `pd.notna` becomes None.
-        return pd.Series(dtype="float64")
+    def _weather_for_lap(self, row_index: int, weather_df: pd.DataFrame) -> pd.Series:
+        """Reuse the alignment only while the relevant readings and times agree."""
+        columns = weather_df.columns.isin(("Time", *DECISION_WEATHER_COLUMNS))
+        samples = weather_df.loc[:, columns]
+        cache = self._weather_cache
+        if cache is None or not cache[0].equals(samples):
+            snapshot = samples.copy()
+            cache = (snapshot, self._align_weather(snapshot))
+            self._weather_cache = cache
+        return cache[1].loc[row_index]
 
     def get_weather_state(
         self,
         lap_number: int,
         weather_df: pd.DataFrame | None = None,
     ) -> dict[str, Any]:
-        """Return weather snapshot nearest to ``lap_number``.
+        """Return the latest reading available at our driver's lap-end time.
 
-        ``TrackStatus`` is always present (sourced from laps). Optional
-        ``weather_df`` (from weather.parquet) adds temperature, humidity,
-        wind, and rainfall when available.
-
-        THE ROW IS PICKED BY SESSION TIME, which is how N04 built the trained
-        columns: ``merge_asof(direction='nearest')`` of each lap's ``Time``
-        against the weather samples' ``Time``.
-
-        A proportional lookup, mapping the lap fraction onto ``weather_df``'s row
-        index and ignoring session time entirely, is not used here: it reasons that
-        weather changes slowly enough for a replay demo, and that reasoning fails
-        twice over. Weather samples are not evenly spaced in time, and neither are
-        laps: a Safety Car or a red flag stretches the gap between two laps while
-        the samples keep their own cadence, so the two indices drift apart exactly
-        when conditions are changing.
-
-        Measured across 26,692 driver-laps of 24 races: the proportional lookup
-        disagrees with N04's join on **92.6%** of laps, mean 1.11 C and up to
-        11.8 C on TrackTemp, and **flips the rain flag on 1,279 laps**. N06's
-        weather block is 39.7% of that model's gain, and its predictions move
-        on 26.8% of laps, mean 0.037 s and up to 8.28 s.
-
-        The four trained columns come from ``weather_restore.weather_for_race``,
-        which is the verified reference (22,760/22,760 against N04's own output)
-        rather than a second implementation of the same join. Wind rides on the
-        same aligned row: nothing trains on it, but a second alignment inside one
-        dict is how the two weather paths drifted apart in the first place.
-
-        Args:
-            lap_number:  1-indexed lap number.
-            weather_df:  DataFrame from weather.parquet. When None, only
-                         TrackStatus is returned.
+        Track status comes from the laps frame. Raw weather samples supply the
+        other readings, which stay unknown before the first sample or when
+        the driver has no timing row for the requested lap.
         """
         row = self._driver[self._driver["LapNumber"] == lap_number]
         track_status = str(row.iloc[0]["TrackStatus"]) if not row.empty else ""
+        if weather_df is None:
+            return {"track_status": track_status}
 
-        weather: dict[str, Any] = {"track_status": track_status}
-
-        if weather_df is not None and not weather_df.empty:
-            w = self._weather_for_lap(lap_number, weather_df)
-            weather.update(
-                {
-                    "air_temp": float(w["AirTemp"]) if pd.notna(w.get("AirTemp")) else None,
-                    "track_temp": float(w["TrackTemp"]) if pd.notna(w.get("TrackTemp")) else None,
-                    "humidity": float(w["Humidity"]) if pd.notna(w.get("Humidity")) else None,
-                    "wind_speed": float(w["WindSpeed"]) if pd.notna(w.get("WindSpeed")) else None,
-                    "rainfall": bool(w["Rainfall"]) if pd.notna(w.get("Rainfall")) else False,
-                    # The session's FIRST track temperature, not this lap's. N14 trains
-                    # `track_temp_delta = track_temp - track_temp_start` and it is its 5th
-                    # most important feature (6.0% gain), above humidity and the circuit
-                    # SC rate. The consumer defaults `track_temp_start` to the CURRENT
-                    # temp when it is absent, so the delta came out 0.0 on every lap of
-                    # every race: a live feature reading a constant. Real 2024 values run
-                    # to -9.1 C (Monaco), -8.6 (Monza), -8.1 (Yas Island).
-                    #
-                    # It is a session constant, not a per-lap reading, but it ships in the
-                    # weather dict because that is the channel the consumer looks in, and
-                    # a second channel is how the two paths drifted apart in the first
-                    # place (the FastF1 path reads `_wx['TrackTemp'].iloc[0]` correctly).
-                    "track_temp_start": (
-                        float(weather_df.iloc[0]["TrackTemp"])
-                        if pd.notna(weather_df.iloc[0].get("TrackTemp"))
-                        else None
-                    ),
-                }
-            )
-
-        return weather
+        sample = (
+            self._weather_for_lap(row.index[0], weather_df)
+            if not row.empty
+            else pd.Series(dtype="float64")
+        )
+        return {
+            "track_status": track_status,
+            "air_temp": float(sample["AirTemp"]) if pd.notna(sample.get("AirTemp")) else None,
+            "track_temp": float(sample["TrackTemp"]) if pd.notna(sample.get("TrackTemp")) else None,
+            "humidity": float(sample["Humidity"]) if pd.notna(sample.get("Humidity")) else None,
+            "wind_speed": float(sample["WindSpeed"]) if pd.notna(sample.get("WindSpeed")) else None,
+            "rainfall": bool(sample["Rainfall"]) if pd.notna(sample.get("Rainfall")) else None,
+            "track_temp_start": (
+                float(sample["TrackTempStart"]) if pd.notna(sample.get("TrackTempStart")) else None
+            ),
+        }
 
     def get_session_meta(self) -> dict[str, Any]:
         """Static metadata about the race session.
 
         Does not change lap by lap. Agents use ``gp_name`` to look up
         circuit-specific thresholds (SC probability, cliff laps, undercut
-        window). ``total_laps`` is used by the orchestrator to compute how
-        deep into the race we are.
+        window). The orchestrator uses the scheduled distance when available.
+        Existing complete-race callers can use the observed distance.
         """
         return {
             "gp_name": self.gp_name,
             "year": self.year,
             "driver": self.driver_code,
             "team": self.team,
-            "total_laps": self.total_laps,
+            "total_laps": self.scheduled_laps
+            if self.scheduled_laps is not None
+            else self.total_laps,
         }
 
     def get_stint_flags(

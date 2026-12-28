@@ -29,6 +29,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from threading import Lock
 from typing import ClassVar, Optional
@@ -53,6 +54,7 @@ from src.agents.tire_dropout import TCNResidualBlock as TCNResidualBlock
 from src.agents.tire_dropout import TireDegTCN as TireDegTCN
 from src.agents.tire_dropout import _sample_mc_predictions
 from src.agents.tire_parsing import parse_tool_outputs
+from src.f1_strat_manager.laps_augment import decision_laps_for_state
 
 # ── Repo root (module-relative) ───────────────────────────────────────────────
 # Walker with a root-stop guard to avoid spinning forever when the module is
@@ -508,6 +510,59 @@ class TireOutput:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+def _timing_seconds(values: pd.Series) -> pd.Series:
+    """Convert FastF1 durations and numeric seconds to seconds with missing values."""
+    if pd.api.types.is_timedelta64_dtype(values.dtype):
+        return values.dt.total_seconds()
+    if pd.api.types.is_object_dtype(values.dtype):
+        present = values.dropna()
+        if not present.empty and isinstance(present.iloc[0], (timedelta, np.timedelta64)):
+            return pd.to_timedelta(values, errors="coerce").dt.total_seconds()
+    return pd.to_numeric(values, errors="coerce")
+
+
+def _laps_through(laps: pd.DataFrame, lap_number: int | None) -> pd.DataFrame:
+    """Copy the observed prefix, keeping all rows for an untimed query."""
+    if lap_number is None:
+        return laps.copy()
+    if "LapNumber" not in laps.columns:
+        return laps.iloc[:0].copy()
+
+    lap_numbers = pd.to_numeric(laps["LapNumber"], errors="coerce")
+    observed = lap_numbers.between(1, lap_number)
+    prefix = laps.loc[observed].copy()
+    if not pd.api.types.is_numeric_dtype(laps["LapNumber"].dtype):
+        prefix["LapNumber"] = lap_numbers.loc[observed]
+    return prefix
+
+
+def _fastest_lap_seconds(laps: pd.DataFrame, *, green_only: bool = False) -> float:
+    """Find the fastest usable lap for model normalization and reference filtering."""
+    if "TrackStatus" in laps.columns:
+        green = laps["TrackStatus"].isin(("1", 1))
+        if green_only or green.any():
+            laps = laps.loc[green]
+
+    time_column = "LapTime_s" if "LapTime_s" in laps.columns else "LapTime"
+    if laps.empty or time_column not in laps.columns:
+        return 90.0
+
+    seconds = _timing_seconds(laps[time_column])
+    usable = seconds.gt(0) & np.isfinite(seconds)
+    fastest = seconds.loc[usable].min()
+    return float(fastest) if pd.notna(fastest) else 90.0
+
+
+def _weather_through(weather: pd.DataFrame, observed_laps: pd.DataFrame, driver: str) -> pd.DataFrame:
+    """Keep weather available when the selected driver completed the lap."""
+    if "Time" not in weather or not {"Driver", "Time"}.issubset(observed_laps):
+        return weather.iloc[:0]
+    cutoff = observed_laps.loc[observed_laps["Driver"] == driver, "Time"].max()
+    if pd.isna(cutoff):
+        return weather.iloc[:0]
+    return weather.loc[weather["Time"].le(cutoff)]
+
+
 def _add_timing_cols(df: pd.DataFrame) -> pd.DataFrame:
     """Convert FastF1 Timedelta columns to float seconds.
 
@@ -531,11 +586,7 @@ def _add_timing_cols(df: pd.DataFrame) -> pd.DataFrame:
         if s_col in df.columns:
             df[s_col] = pd.to_numeric(df[s_col], errors="coerce")
         elif td_col in df.columns:
-            val = df[td_col]
-            if hasattr(val.iloc[0] if len(val) > 0 else None, "total_seconds"):
-                df[s_col] = val.dt.total_seconds()
-            else:
-                df[s_col] = pd.to_numeric(val, errors="coerce")
+            df[s_col] = _timing_seconds(df[td_col])
         else:
             df[s_col] = float("nan")
         return df
@@ -728,7 +779,7 @@ def _add_fuel_cols(df: pd.DataFrame, session_meta: dict) -> pd.DataFrame:
 def _add_session_cols(df: pd.DataFrame, session_meta: dict) -> pd.DataFrame:
     """Normalise lap times against session fastest lap and circuit cluster mean.
 
-    lap_time_pct_of_race_fastest: ratio to the race's fastest lap (~1.04 mean).
+    lap_time_pct_of_race_fastest: ratio to the fastest observed lap (~1.04 training mean).
     lap_time_vs_cluster_mean: delta vs the cluster's typical lap time (seconds).
     mean_sector_speed: circuit-level mean of the three speed traps (km/h).
     track_status_clean: 3-class int - 0=green, 1=yellow/VSC, 2=SC/red flag.
@@ -751,10 +802,9 @@ def _add_session_cols(df: pd.DataFrame, session_meta: dict) -> pd.DataFrame:
     the cluster-mean delta was off by up to 14.9 s per lap (Lusail) and the sector
     speed by up to 17.5 s. They are therefore guarded like FuelLoad and
     track_status_clean: recomputed only when the frame does not already carry them
-    (the raw FastF1 path, which has no better source). The sibling
-    lap_time_pct_of_race_fastest and laps_remaining are recomputed unconditionally
-    because their per-frame recompute reproduces the shipped value exactly
-    (0.0000 s delta across all 24 GPs).
+    (the raw FastF1 path, which has no better source). Recompute the fastest lap
+    ratio from the prepared history because the shipped ratio uses the full race.
+    Recompute laps_remaining from the planned race distance.
     """
     df["lap_time_pct_of_race_fastest"] = df["LapTime_s"] / session_meta["fastest_lap_s"]
     # UNCONDITIONALLY, not guarded on the column's absence. Guarding it kept whatever
@@ -1155,6 +1205,9 @@ class TireAgent:
         Returns:
             Filtered and sorted DataFrame, or None if no laps found.
         """
+        if self.laps_df.empty or "LapNumber" not in self.laps_df.columns:
+            return None
+
         driver_laps = self.laps_df.loc[self.laps_df["Driver"] == driver]
         compound = self.session_meta.get(
             f"{driver}_compound",
@@ -1166,27 +1219,11 @@ class TireAgent:
             & (self.laps_df["TyreLife"] <= tyre_life)
         )
 
-        # Scope to THIS stint and to laps that have already happened. N10 built its
-        # training windows grouped by ['Year','GP_Name','DriverNumber','Stint'] (cell 10),
-        # and matching on Compound alone does not reproduce that: a driver runs the same
-        # compound in more than one stint 26% of the time, so a later stint joined the
-        # window, and with no lap bound those laps had not happened yet.
-        #
-        # Measured on 2024 (26,606 decision points): 37.5% of windows mixed stints and
-        # 17.2% contained FUTURE laps. HAM at Barcelona lap 16 got [1..16, 44..59], and
-        # `deg_rate` is read as the window's last row, so the agent reported lap 59's
-        # degradation while the car was on lap 16. That flips `warning_level`, which is
-        # the orchestrator's routing key, so it also decides whether N28 runs at all.
-        #
-        # Both keys are optional: the FastF1 path does not supply them and keeps its old
-        # behaviour rather than breaking.
+        # Preparation has already bounded the race history. N10 also groups windows
+        # by stint, since the same compound can appear in multiple stints.
         current_stint = self.session_meta.get(f"{driver}_stint")
         if current_stint is not None and "Stint" in self.laps_df.columns:
             mask &= self.laps_df["Stint"] == current_stint
-
-        current_lap = self.session_meta.get("current_lap")
-        if current_lap is not None and "LapNumber" in self.laps_df.columns:
-            mask &= self.laps_df["LapNumber"] <= current_lap
 
         stint = self.laps_df[mask].sort_values("LapNumber")
         return stint if len(stint) > 0 else None
@@ -1203,7 +1240,7 @@ class TireAgent:
         separate a retiree from a finisher because the ranges overlap (a finisher
         can go 20 laps without a row, a retirement can show up in 9). The FastF1
         run() path has no per-lap rivals list, so it falls back to every driver
-        present anywhere in laps_df.
+        present in the prepared laps.
 
         Returns:
             Set of driver codes, or None when there is nothing to validate against
@@ -1222,8 +1259,8 @@ class TireAgent:
         """Return an error string if `driver` is not on track right now, else None.
 
         Guards the two LLM-facing tools against a hallucinated or long-retired
-        driver code. Reachable in production: laps_df carries the WHOLE race's
-        history, so the stint filter in _get_driver_stint happily builds a
+        driver code. The available race history can contain laps from cars
+        that have since retired, so the stint filter in _get_driver_stint can build a
         'stint' out of laps recorded before a car crashed: it never checks
         whether the driver is still racing at the lap the agent is currently
         analysing. Example (#476): Austin 2024, HAM crashed on lap 2 of 56;
@@ -1501,6 +1538,7 @@ class TireAgent:
                 gp_name     : GP name matching circuit_cluster_map keys (e.g. 'Sakhir').
                 team        : Team name matching team_id_map keys (e.g. 'McLaren').
                 year        : Race year (int).
+                lap_number  : Optional last observed lap, inclusive.
 
         Returns:
             TireOutput with deg_rate, laps_to_cliff P10/P50/P90, gp_name,
@@ -1511,18 +1549,23 @@ class TireAgent:
         compound_id = stint_state["compound_id"]
         tyre_life = stint_state["tyre_life"]
         gp_name = stint_state.get("gp_name", "")
+        current_lap = stint_state.get("lap_number")
 
-        self.laps_df = session.laps.pick_accurate().copy()
-        _clean = self.laps_df[self.laps_df["TrackStatus"] == "1"]
-        _weather = session.weather_data.mean(numeric_only=True)
+        observed_laps = session.laps
+        weather = session.weather_data
+        if current_lap is not None:
+            observed_laps = _laps_through(observed_laps, current_lap)
+            weather = _weather_through(weather, observed_laps, driver)
+        accurate_laps = observed_laps if observed_laps.empty else observed_laps.pick_accurate()
+        self.laps_df = accurate_laps.copy()
+        weather_mean = weather.mean(numeric_only=True)
+        if current_lap is not None:
+            weather_mean = weather_mean.dropna()
 
         self.session_meta = {
-            "fastest_lap_s": _clean["LapTime"].min().total_seconds(),
-            # The TRAINED per-cluster constant, not this race's own mean lap time
-            # (`_clean["LapTime"].dt.total_seconds().mean()`), which is a
-            # different quantity: N04 subtracted one constant per CLUSTER (std 0.0
-            # within a cluster), and a race's own mean is a per-race number that
-            # happens to have the same units.
+            "fastest_lap_s": _fastest_lap_seconds(self.laps_df, green_only=True),
+            # N04 subtracts one trained constant per cluster. The mean of a
+            # race's green-flag laps has the same units and varies by race.
             "cluster_mean_lap_s": TireAgentConfig._TRAINED_CLUSTER_MEAN_LAP_S.get(
                 self.cfg.cluster_for(gp_name, -1), 0.0
             ),
@@ -1530,15 +1573,16 @@ class TireAgent:
             "cluster_id": self.cfg.cluster_for(gp_name, -1),
             "team_id": _encode_team_id(self.cfg.team_id_map, stint_state.get("team", "Unknown")),
             "year": stint_state.get("year", 2025),
-            "AirTemp": float(_weather.get("AirTemp", DEFAULT_AIR_TEMP_C)),
-            "TrackTemp": float(_weather.get("TrackTemp", DEFAULT_TRACK_TEMP_C)),
-            "Humidity": float(_weather.get("Humidity", 50.0)),
+            "current_lap": current_lap,
+            "AirTemp": float(weather_mean.get("AirTemp", DEFAULT_AIR_TEMP_C)),
+            "TrackTemp": float(weather_mean.get("TrackTemp", DEFAULT_TRACK_TEMP_C)),
+            "Humidity": float(weather_mean.get("Humidity", 50.0)),
             # Was hardcoded 0.0 (#477) while run_from_state() correctly reads
             # wx.get('rainfall', 0) from the RSM weather dict: mirror that here
             # from the session's own weather data instead of silently telling
             # every dry-model feature the race was rain-free regardless of what
             # actually happened.
-            "Rainfall": float(_weather.get("Rainfall", 0.0)),
+            "Rainfall": float(weather_mean.get("Rainfall", 0.0)),
         }
         # No per-lap rivals list on this path (single-shot FastF1 query, not a live
         # simulation lap): _live_drivers_at_current_lap() falls back to laps_df.
@@ -1606,28 +1650,22 @@ class TireAgent:
         total_laps = meta.get("total_laps", DEFAULT_TOTAL_LAPS)
         year = meta.get("year", 2025)
         team = meta.get("team", "Unknown")
+        current_lap = lap_state.get("lap_number")
 
         compound_id = (
             compound if compound.startswith("C") else _compound_name_to_id(compound, gp_name, year)
         )
 
-        self.laps_df = laps_df.copy()
-
-        # Build session_meta from laps_df (FastF1 Timedelta -> float if needed)
-        lt_col = "LapTime_s" if "LapTime_s" in self.laps_df.columns else "LapTime"
-        if lt_col == "LapTime" and hasattr(self.laps_df[lt_col].iloc[0], "total_seconds"):
-            lap_times = self.laps_df[lt_col].dropna().apply(lambda t: t.total_seconds())
-        else:
-            lap_times = pd.to_numeric(self.laps_df[lt_col], errors="coerce").dropna()
-
-        if "TrackStatus" in self.laps_df.columns:
-            clean_mask = self.laps_df["TrackStatus"].astype(str) == "1"
-            clean_times = lap_times[clean_mask] if clean_mask.sum() > 0 else lap_times
-        else:
-            clean_times = lap_times
+        self.laps_df = decision_laps_for_state(
+            laps_df, driver, current_lap, gp_name=gp_name, year=meta.get("year")
+        )
+        if "LapNumber" in self.laps_df:
+            # Match the trained feature's rounding using the planned race distance.
+            fuel = (1 - self.laps_df["LapNumber"] / total_laps).clip(lower=0).round(4)
+            self.laps_df = self.laps_df.assign(FuelLoad=fuel)
 
         self.session_meta = {
-            "fastest_lap_s": float(clean_times.min()) if len(clean_times) > 0 else 90.0,
+            "fastest_lap_s": _fastest_lap_seconds(self.laps_df),
             # The TRAINED per-cluster constant, for the same reason as the FastF1 path
             # above: this race's own mean lap time is a different quantity wearing the
             # same units.
@@ -1649,16 +1687,8 @@ class TireAgent:
             "Humidity": reading_or_default(wx, "humidity", 50.0),
             "Rainfall": float(reading_or_default(wx, "rainfall", 0.0)),
             f"{driver}_compound": compound,
-            # The stint actually being run, and the lap actually being raced. N10 trained
-            # on windows grouped by ['Year','GP_Name','DriverNumber','Stint'], and the
-            # slice below had neither: it matched on Compound alone, so a later stint on
-            # the same compound joined the window, and nothing bounded it to the past.
-            # At Barcelona 2024 lap 16, HAM's window ran [1..16, 44..59] and the TCN read
-            # LAP 59's degradation as current. Both keys travel here rather than through
-            # the signature so the FastF1 path, which has neither, degrades to the old
-            # behaviour instead of breaking (#449).
             f"{driver}_stint": d.get("stint"),
-            "current_lap": lap_state.get("lap_number"),
+            "current_lap": current_lap,
         }
 
         # Presence-based on-track set for this lap (#476): the driver's own car plus

@@ -16,7 +16,120 @@ laps that carry no fresh message.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
+from weakref import ReferenceType, ref
+
+import pandas as pd
+
+
+class ReplayRCMRow(dict):
+    """A message-shaped dict with internal replay metadata outside its keys."""
+
+    def __init__(self, row: dict, *, history: tuple[dict, ...] = (), synthetic: bool = False):
+        super().__init__(row)
+        self.history = history
+        self.synthetic = synthetic
+
+
+class ReplayRCMWindow(list[dict]):
+    """Current messages with an optional bounded prefix for strategy consumers."""
+
+    def __init__(self, messages=(), *, history: tuple[dict, ...] = ()):
+        super().__init__(messages)
+        self.history = history
+
+
+@dataclass(frozen=True)
+class _PendingRCMWindow:
+    frame: ReferenceType[pd.DataFrame]
+    lap: int
+    gp_name: str
+    year: int
+    history: tuple[dict, ...]
+
+
+_pending_window: ContextVar[_PendingRCMWindow | None] = ContextVar("pending_rcm_window", default=None)
+
+
+def offer_rcm_history(
+    laps: pd.DataFrame, lap: int, gp_name: str, year: int, history: tuple[dict, ...]
+) -> None:
+    """Hand off a prefix to the legacy CLI, which extends only nonempty message lists."""
+    _pending_window.set(_PendingRCMWindow(ref(laps), lap, gp_name, year, history) if history else None)
+
+
+def take_rcm_history(laps: pd.DataFrame, lap: int, session_meta: dict | None) -> tuple[dict, ...]:
+    """Consume a pending prefix only for the same input frame and decision."""
+    window = _pending_window.get()
+    _pending_window.set(None)
+    if (
+        window is not None and window.frame() is laps and window.lap == lap and session_meta
+        and window.gp_name == session_meta.get("gp_name") and window.year == session_meta.get("year")
+    ):
+        return window.history
+    return ()
+
+
+def decision_times(laps: pd.DataFrame, driver: str | None, origin=None) -> pd.Series:
+    """Return UTC finishes and retain the clock basis even with no driver rows."""
+    origin = pd.to_datetime(origin, utc=True, errors="coerce")
+    has_origin = pd.notna(origin)
+    has_date_columns = {"LapStartDate", "LapStartTime"}.issubset(laps)
+    has_clock = has_origin or has_date_columns
+    cutoffs = pd.Series(dtype="datetime64[ns, UTC]")
+    if driver and "Driver" in laps:
+        laps = laps.loc[laps["Driver"] == driver]
+    if has_clock and "LapNumber" in laps and not laps.empty:
+        time_column = "Time" if "Time" in laps else "Time_s"
+        elapsed = laps.get(time_column, pd.Series(pd.NaT, index=laps.index, dtype="timedelta64[ns]"))
+        if not pd.api.types.is_timedelta64_dtype(elapsed):
+            elapsed = pd.to_timedelta(pd.to_numeric(elapsed, errors="coerce"), unit="s")
+        if has_origin:
+            finish = origin + elapsed
+        else:
+            start = laps["LapStartTime"]
+            if not pd.api.types.is_timedelta64_dtype(start):
+                start = pd.to_timedelta(pd.to_numeric(start, errors="coerce"), unit="s")
+            dates = pd.to_datetime(laps["LapStartDate"], utc=True, errors="coerce")
+            finish = dates + (elapsed - start).where(elapsed >= start)
+        cutoffs = finish.groupby(laps["LapNumber"]).min().sort_index()
+    # A clock declared by the source still requires timestamp evidence when
+    # its finishes are missing. Later anchors cannot change this decision.
+    cutoffs.attrs["has_clock"] = has_clock
+    return cutoffs
+
+
+def schedule_rcm(
+    rows: pd.DataFrame,
+    cutoffs: pd.Series | None,
+    through_lap: int,
+    *,
+    allow_untimed_current: bool = False,
+) -> pd.DataFrame:
+    """Assign a source lap and the first decision lap that could see each event."""
+    rows = rows.copy().reset_index(drop=True)
+    laps = pd.to_numeric(rows.get("lap", pd.Series(index=rows.index)), errors="coerce")
+    laps = laps.where((laps > 0) & (laps % 1 == 0))
+    times = pd.to_datetime(
+        rows.get("time", pd.Series(index=rows.index)), utc=True, errors="coerce", format="mixed"
+    )
+    delivery = pd.Series(pd.NA, index=rows.index, dtype="Int64")
+    has_clock = cutoffs is not None and cutoffs.attrs.get("has_clock", not cutoffs.empty)
+    untimed = times.isna()
+    for lap in range(1, through_lap + 1):
+        visible = untimed & (laps < lap + int(allow_untimed_current))
+        if has_clock:
+            # Only this lap's finish can admit new timed evidence. Earlier
+            # deliveries remain in the history while the clock is missing.
+            cutoff = cutoffs.get(lap, pd.NaT)
+            visible |= (times <= cutoff) & (laps.isna() | (laps <= lap))
+        else:
+            visible |= ~untimed & (laps <= lap)
+        delivery.loc[visible & delivery.isna()] = lap
+    rows["lap"] = laps.fillna(delivery)
+    rows["available_lap"] = delivery
+    return rows.loc[delivery.notna()]
 
 # Event-type strings emitted by ``radio_agent._classify_rcm_event``. Mirrored
 # here (not imported from ``race_situation_agent``) to keep this tracker free of
@@ -109,6 +222,25 @@ class RaceControlStateTracker:
         sets/refreshes the state; else the prior state persists, bounded by the
         safety cap.
         """
+        if isinstance(rcm_events, ReplayRCMWindow):
+            # The runner supplies a bounded snapshot even after a seek or a CLI
+            # lap-range jump. Rebuild release and deployment state from that prefix.
+            self._clear()
+            windows: dict[int, list[dict]] = {}
+            for event in rcm_events.history:
+                event_lap = event["available_lap"]
+                if event_lap <= lap:
+                    windows.setdefault(event_lap, []).append(event)
+            for event_lap in sorted(windows):
+                self._ingest_window(event_lap, windows[event_lap])
+            if lap not in windows:
+                self._ingest_window(lap, [])
+            return
+        if self.last_seen_lap is not None and lap < self.last_seen_lap:
+            self._clear()
+        self._ingest_window(lap, rcm_events)
+
+    def _ingest_window(self, lap: int, rcm_events: list | None) -> None:
         self.last_seen_lap = lap
         types = _event_types(rcm_events)
 
@@ -156,13 +288,13 @@ class RaceControlStateTracker:
         every lap is exactly what a pit wall keeps reacting to.
         """
         msg = "VIRTUAL SAFETY CAR DEPLOYED" if self.sc_kind == "VSC" else "SAFETY CAR DEPLOYED"
-        return {
+        return ReplayRCMRow({
             "message": msg,
             "category": "SafetyCar",
             "flag": "",
             "lap": self.last_seen_lap or 0,
             "scope": "Track",
-        }
+        }, synthetic=True)
 
     def _clear(self) -> None:
         self.sc_active = False
