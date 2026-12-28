@@ -10,6 +10,7 @@ from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from src.f1_strat_manager.gp_slugs import resolve_gp_slug
 
@@ -97,7 +98,7 @@ def read_local_transcripts(path: Path, *, model: str | None = None) -> dict:
 
 
 def read_transcripts(path: Path, year: int, slug: str, *, model: str | None = None) -> dict:
-    """Load local and read-only entries, preferring final results over failures."""
+    """Load both sources, preferring final results and usable text for the same model."""
     private = os.getenv("F1_STRAT_TRANSCRIPTS_ROOT")
     paths = [path]
     if private:
@@ -109,22 +110,34 @@ def read_transcripts(path: Path, year: int, slug: str, *, model: str | None = No
     for source in paths:
         for key, entry in read_local_transcripts(source, model=model).items():
             current = entries.get(key)
-            if current is None or (transcript_is_final(entry) and not transcript_is_final(current)):
+            if current is None:
+                entries[key] = entry
+                continue
+            same_model = entry.get("model") is not None and entry["model"] == current.get("model")
+            improves_text = same_model and transcript_text(entry) and not transcript_text(current)
+            if improves_text or (transcript_is_final(entry) and not transcript_is_final(current)):
                 entries[key] = entry
     return entries
 
 
 def save_transcripts(path: Path, updates: dict[str, dict]) -> None:
-    """Merge new entries atomically, retaining established entries and raw legacy JSON."""
+    """Merge new entries atomically and back up malformed local caches before replacement."""
     from filelock import FileLock
 
     private = os.getenv("F1_STRAT_TRANSCRIPTS_ROOT")
-    if private and path.resolve().is_relative_to(Path(private).expanduser().resolve()):
+    if not updates or (
+        private and path.resolve().is_relative_to(Path(private).expanduser().resolve())
+    ):
         return
 
     path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(path.with_suffix(".lock"), timeout=5, preserve_lock_file=True):
-        entries = _read_cache_file(path)
+        corrupt = False
+        try:
+            entries = _read_cache_file(path)
+        except ValueError:
+            entries = {}
+            corrupt = True
         keys = {key.replace("\\", "/"): key for key in entries}
         changed = False
         for key, entry in updates.items():
@@ -157,6 +170,10 @@ def save_transcripts(path: Path, updates: dict[str, dict]) -> None:
                 ) as stream:
                     tmp = Path(stream.name)
                     json.dump(entries, stream, ensure_ascii=False, indent=2)
+                if corrupt:
+                    backup = path.with_name(f"{path.name}.corrupt-{uuid4().hex}.bak")
+                    # Preserve the original bytes and permissions before swapping the live name.
+                    os.link(path, backup)
                 os.replace(tmp, path)
             finally:
                 if tmp is not None:

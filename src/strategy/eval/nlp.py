@@ -41,6 +41,7 @@ import json
 from dataclasses import asdict, dataclass
 from io import BytesIO
 from math import sqrt
+from pathlib import Path
 from typing import Any
 
 from src.f1_strat_manager.data_cache import get_data_root, get_models_root
@@ -64,6 +65,19 @@ _RCM_CORPUS_GLOB = "race_radios/2025/*/rcm.parquet"  # persisted FastF1 RCM corp
 _ALERT_INTENTS = ("PROBLEM", "WARNING")  # radio_agent.CFG.alert_intents (the alert channel)
 _N21_NAMES = ("INFORMATION", "PROBLEM", "ORDER", "WARNING", "QUESTION")
 _N21_CSV_SHA256 = "f5ff6b25acd8bee34be3a44c9f9c8f69ff7067ac765df6e5c3c3721eebaed354"
+_N21_CHECKSUMS = """\
+7c995ba21bc0c8dc112c7393eb001e09186db4b8ecf35944d286057740ec0984  model_head.pkl
+8bb39d1a02d129c0d7404a8b8d74fd0e0f23ffe362a81e0a1f58856efe33ffd1  model_config.json
+27e3a229cecaf4d6ec90fb8e439d6bd2da7b2e22ff49a23e0b0a293a5f3e413c  modules.json
+72620d876113c0dba1d7256c3fdb8751dfdedbc639e1b4d1f06077bd833b029f  config_sentence_transformers.json
+9840259532045ad536f8bd238a29b4f171c5b03b7c6369e249c4f85028ca0c53  sentence_bert_config.json
+247a8f98343563aa21f683b3a0cf1c30a818bf52cbeefea2d4b7bc8cf7d3e7c7  config.json
+ec0eb6432a18121e7fdd1151be8e436cc894734d489a6f2c5bb6b446e2727017  1_Pooling/config.json
+52415473c5a9b70a7f8c67e2747180462de0e24b2bc2c35ff8baa84918952813  tokenizer_config.json
+bb637767e8dfb8044597df6c58243bff2e592ae9e3b310c0bbdb8591f6ac543d  tokenizer.json
+2f4ad91979b988ca1ba670d03f3de4c39cabf44f6d644b93eb938fe8206f1c49  model.safetensors
+"""
+_N21_MODEL_SHA256 = {name: digest for digest, name in (line.split() for line in _N21_CHECKSUMS.splitlines())}
 _N21_STAGE = "historical_intent_alerts"
 
 
@@ -76,7 +90,8 @@ class StageResult:
     full-set vs held-out), ``flagged`` (a hygiene finding the paper must
     surface - NR-07 dead classes, an NR-08 swap), ``blocked`` (a dependency
     prevents the stage from running at all), or ``pending`` (not wired / no
-    ground-truth this phase).
+    ground-truth this phase). ``reconstructed`` marks a historical comparison
+    with verified model and corpus artifacts and unknown training lineage.
     """
 
     stage: str
@@ -216,7 +231,7 @@ def _load_intent_setfit_free() -> tuple[Any, Any, dict[int, str]] | None:
 
 
 def _intent_run(
-    *, historical: bool = False
+    *, historical: bool = False, artifact_digests: dict[Path, str] | None = None
 ) -> tuple[tuple[list[str], list[str]] | None, StageResult, list[StageResult]]:
     """Share a single encoder pass across the full-set and historical diagnostics."""
     import numpy as np
@@ -241,7 +256,8 @@ def _intent_run(
     if loaded is None:
         return None, verify_intent_column_order(), _n21_unavailable("intent model absent")
     st, head, idx_to_name = loaded
-    cfg_path = get_models_root() / "nlp" / _INTENT_DIR / "model_config.json"
+    model_dir = get_models_root() / "nlp" / _INTENT_DIR
+    cfg_path = model_dir / "model_config.json"
     names = json.loads(cfg_path.read_text(encoding="utf-8"))["intent_names"]
     order = _intent_column_order(head, idx_to_name, names)
     if not df["intent"].isin(idx_to_name.values()).all():
@@ -266,6 +282,10 @@ def _intent_run(
         or head.classes_.tolist() != list(range(len(_N21_NAMES)))
     ):
         rows = _n21_unavailable("N21 numeric intent classes or probability order unverified")
+    elif mismatch := _n21_model_mismatch(
+        model_dir, artifact_digests if artifact_digests is not None else {}
+    ):
+        rows = _n21_unavailable(mismatch)
     else:
         probs = head.predict_proba(encoded)
         if (
@@ -290,6 +310,24 @@ def _intent_predictions() -> tuple[list[str], list[str]] | None:
 
 def _n21_unavailable(reason: str) -> list[StageResult]:
     return [StageResult(_N21_STAGE, "provenance", None, None, "pending", reason)]
+
+
+def _n21_model_mismatch(model_dir: Path, digests: dict[Path, str]) -> str | None:
+    """Verify local inference artifacts and retain their digests for the report."""
+    for path in model_dir.glob("*.json"):
+        if path.name not in _N21_MODEL_SHA256 and path.name != "config_setfit.json":
+            return f"unexpected N21 model configuration: {path.name}"
+    for filename, expected in _N21_MODEL_SHA256.items():
+        path = model_dir / filename
+        try:
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        except OSError:
+            return f"N21 model artifact missing or unreadable: {filename}"
+        digests[path] = digest
+        if digest != expected:
+            return f"N21 model artifact SHA-256 differs: {filename}"
+    return None
 
 
 def _n21_split(labels: Any) -> tuple[Any, Any, Any]:
@@ -336,7 +374,7 @@ def _alert_policy_row(
         f"confidence={int((gold & eligible & ~accepted).sum())}, "
         f"classification={int((gold & accepted & ~predicted).sum())}"
     )
-    return StageResult(_N21_STAGE, name, f1, None, "reproduced", detail)
+    return StageResult(_N21_STAGE, name, f1, None, "reconstructed", detail)
 
 
 def _sweep_alert_policies(
@@ -391,9 +429,12 @@ def _historical_alert_rows(
             "provenance",
             None,
             None,
-            "reproduced",
+            "reconstructed",
             f"N21 CSV SHA-256 {_N21_CSV_SHA256}; numeric classes 0–4 in N21 order; "
             "stratified seed 42 on both splits (370 train, 79 validation, 80 test). "
+            "Verified encoder, head, tokenizer and inference configuration by SHA-256. "
+            "Training lineage is unknown because exact fit membership and augmented rows "
+            "could not be verified. "
             "Policy values are binary F1. Coverage is the share passing all gates, across "
             "all classes. Rejected positives count as FN. Test baseline already known. "
             "Intervals describe sampling uncertainty under independent rows. Unknown clip "
@@ -405,7 +446,7 @@ def _historical_alert_rows(
             "exploratory_cutoff",
             candidate,
             None,
-            "reproduced",
+            "reconstructed",
             f"{selection}; no deployed cutoff. Intent only due to cross-task overlap "
             "with sentiment training texts.",
         ),
@@ -865,9 +906,11 @@ def _gated_stages() -> list[StageResult]:
     return []
 
 
-def collect_results() -> list[StageResult]:
+def collect_results(*, artifact_digests: dict[Path, str] | None = None) -> list[StageResult]:
     """All NLP stage results: reproduced stages, the #303 hygiene verdicts, then gated stages."""
-    intent_predictions, intent_order, historical = _intent_run(historical=True)
+    intent_predictions, intent_order, historical = _intent_run(
+        historical=True, artifact_digests=artifact_digests
+    )
     if intent_predictions is None:
         intent = _intent_unavailable("intent", "accuracy")
         alerts = _intent_unavailable("alert_precision", "precision")
@@ -890,7 +933,14 @@ def collect_results() -> list[StageResult]:
 
 def _render(results: list[StageResult]) -> str:
     """Render the NLP eval as a markdown table, findings + runnable stages first."""
-    order = {"flagged": 0, "delta": 1, "reproduced": 2, "blocked": 3, "pending": 4}
+    order = {
+        "flagged": 0,
+        "delta": 1,
+        "reproduced": 2,
+        "reconstructed": 3,
+        "blocked": 4,
+        "pending": 5,
+    }
     ordered = sorted(results, key=lambda r: order.get(r.status, 5))
     header = "| stage | metric | value | reference | status | detail |"
     rule = "|---|---|---|---|---|---|"
@@ -904,7 +954,8 @@ def _render(results: list[StageResult]) -> str:
 
 def build_nlp_report() -> dict[str, Any]:
     """Regenerate the NLP eval report (the #303/#304 deliverable)."""
-    results = collect_results()
+    artifact_digests: dict[Path, str] = {}
+    results = collect_results(artifact_digests=artifact_digests)
     models = get_models_root()
     artifacts = {
         "roberta_sentiment": models
@@ -918,8 +969,13 @@ def build_nlp_report() -> dict[str, Any]:
     header = build_header(
         dataset="radio + intent labeled CSVs, entity annotations, 2025 RCM corpus",
         seed_policy="deterministic; N21 stratified splits use seed 42",
-        artifacts=artifacts,
+        artifacts={name: path for name, path in artifacts.items() if path not in artifact_digests},
     )
+    header.artifacts = {
+        name: artifact_digests[path][:12] if path in artifact_digests else header.artifacts[name]
+        for name, path in artifacts.items()
+        if path in artifact_digests or name in header.artifacts
+    }
     payload = {"results": [asdict(r) for r in results]}
     md_path, json_path = write_report(NLP_NAME, header, _render(results), payload)
     return {

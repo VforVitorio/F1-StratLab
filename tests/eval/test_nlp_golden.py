@@ -128,6 +128,7 @@ def test_historical_alerts_keep_rejected_positives_and_freeze_selection():
         }
 
     original = evaluate()
+    assert {row.status for row in original.values()} == {"reconstructed"}
     assert original["exploratory_cutoff"].value == 0.35
     baseline = original["validation_baseline"].detail
     cutoff = original["validation_confidence_0.35"].detail
@@ -185,18 +186,68 @@ def test_historical_alerts_block_missing_or_unrecognized_corpus(tmp_path, monkey
     assert historical[0].detail == "unknown intent labels"
 
 
+@pytest.mark.parametrize("filename", ["model_head.pkl", "model.safetensors", "tokenizer.json"])
+def test_historical_alerts_reject_compatible_model_changes(tmp_path, monkeypatch, filename):
+    import hashlib
+    import json
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from src.strategy.eval import nlp
+
+    monkeypatch.setattr(nlp, "get_data_root", lambda: tmp_path)
+    monkeypatch.setattr(nlp, "get_models_root", lambda: tmp_path / "models")
+    csv = tmp_path / "processed" / "radio_nlp" / "intent_labeled_data.csv"
+    csv.parent.mkdir(parents=True)
+    content = b"message,intent\nSynthetic speech,PROBLEM\n"
+    csv.write_bytes(content)
+    monkeypatch.setattr(nlp, "_N21_CSV_SHA256", hashlib.sha256(content).hexdigest())
+
+    model_dir = tmp_path / "models" / "nlp" / nlp._INTENT_DIR
+    model_dir.mkdir(parents=True)
+    (model_dir / "model_config.json").write_text(
+        json.dumps({"intent_names": nlp._N21_NAMES}), encoding="utf-8"
+    )
+    for name in nlp._N21_MODEL_SHA256:
+        path = model_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_bytes(b"fixture")
+    manifest = {
+        name: hashlib.sha256((model_dir / name).read_bytes()).hexdigest()
+        for name in nlp._N21_MODEL_SHA256
+    }
+    monkeypatch.setattr(nlp, "_N21_MODEL_SHA256", manifest)
+    (model_dir / filename).write_bytes(b"replacement")
+
+    encoder = SimpleNamespace(encode=lambda texts, **kwargs: texts)
+    head = SimpleNamespace(
+        classes_=np.arange(5),
+        predict=lambda texts: np.array([1]),
+        predict_proba=lambda texts: np.array([[0, 1, 0, 0, 0]]),
+    )
+    mapping = dict(enumerate(nlp._N21_NAMES))
+    monkeypatch.setattr(nlp, "_load_intent_setfit_free", lambda: (encoder, head, mapping))
+    predictions, order, historical = nlp._intent_run(historical=True)
+    assert predictions == (["PROBLEM"], ["PROBLEM"])
+    assert order.status == "reproduced"
+    assert len(historical) == 1 and historical[0].status == "pending"
+    assert historical[0].detail == f"N21 model artifact SHA-256 differs: {filename}"
+
+
 @pytest.mark.data
 @pytest.mark.skipif(not _HAS_INTENT_HEAD, reason="intent model not downloaded")
 @pytest.mark.skipif(not _HAS_INTENT_LABELS, reason="intent_labeled_data.csv not downloaded")
 def test_intent_and_alert_reproduction_on_the_labeled_sample():
     """Setfit-free reproduction runs and beats chance on the labeled set."""
     from src.strategy.eval.nlp import (
-        _intent_predictions,
+        _intent_run,
         reproduce_alert_precision,
         reproduce_intent,
     )
 
-    predictions = _intent_predictions()
+    predictions, order, historical = _intent_run(historical=True)
     assert predictions is not None
     rows = {r.metric: r for r in reproduce_intent(predictions)}
     assert rows["accuracy"].status != "pending"
@@ -205,6 +256,12 @@ def test_intent_and_alert_reproduction_on_the_labeled_sample():
     alert_rows = {r.metric: r for r in reproduce_alert_precision(predictions)}
     assert alert_rows["precision"].status == "reproduced"
     assert alert_rows["precision"].value is not None and alert_rows["precision"].value > 0.8
+    assert order.status == "reproduced"
+    historical_rows = {row.metric: row for row in historical}
+    assert {row.status for row in historical} == {"reconstructed"}
+    assert "Training lineage is unknown" in historical_rows["provenance"].detail
+    assert historical_rows["validation_baseline"].value == 0.6154
+    assert historical_rows["historical_test_baseline"].value == 0.5405
 
 
 @pytest.mark.data

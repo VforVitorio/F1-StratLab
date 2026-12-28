@@ -210,6 +210,15 @@ def _get_whisper(model_name: str) -> WhisperTranscriber:
 # RadioPipelineRunner
 # ---------------------------------------------------------------------------
 
+@dataclass(frozen=True)
+class RadioReadiness:
+    """Private replay gate for one recognition result."""
+
+    lap: int | None
+    session_ns: int | None
+    has_session_gate: bool
+
+
 @dataclass
 class RadioPipelineRunner:
     """Replay-time facade over the static OpenF1 radio + RCM corpus for one GP.
@@ -265,6 +274,7 @@ class RadioPipelineRunner:
     _cache_path:  Path          = field(init=False)
     _pending_transcripts: dict[str, dict] = field(init=False, default_factory=dict)
     _latest_radio_lap: int = field(init=False, default=0)
+    _radio_retries: set[int] = field(init=False, default_factory=set)
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -301,13 +311,19 @@ class RadioPipelineRunner:
                 for row in self.radios_df.to_dict("records")
             ]
 
-        self._delivery_laps = self._radio_schedule()
+        self._radio_cutoffs = pd.Series(dtype="timedelta64[ns]")
+        self._eligible_radio_laps = self._radio_eligibility()
+        self._delivery_laps = pd.Series(
+            {index: self._delivery_lap(index) for index in self._eligible_radio_laps},
+            index=self.radios_df.index,
+            dtype="Int64",
+        )
         self._rcm_schedule = self._schedule_rcm()
 
         if self.eager_transcribe:
             self.prepare_transcripts()
 
-    def _radio_schedule(self) -> pd.Series:
+    def _radio_eligibility(self) -> dict[int, pd.Index]:
         """Gate team radio on the sender finishing its lap in session time.
 
         OpenF1 labels a message by the sender's lap. The raw timing tables
@@ -318,33 +334,87 @@ class RadioPipelineRunner:
 
         rows = self.radios_df
         if rows.empty:
-            return rows.get("lap_number", pd.Series(dtype=int))
+            return {}
         raw = self.data_root / "raw" / str(self.year)
         folder = race_folder(self.year, self.gp_name)
         path = raw / folder / "laps.parquet"
         if not path.is_file():
             path = raw / folder.replace("_", " ") / "laps.parquet"
-        if not path.is_file() or "date" not in rows:
-            return rows["lap_number"]
+        has_raw_laps = path.is_file()
+        laps = pd.read_parquet(path) if has_raw_laps else self.laps_df
+        cutoff_column = "LapStartTime" if self.playback_driver else "Time"
+        cutoff_laps = laps
+        if self.playback_driver and "Driver" in laps:
+            cutoff_laps = laps.loc[laps["Driver"] == self.playback_driver]
+        if (
+            has_raw_laps
+            and {"Driver", "LapNumber", cutoff_column}.issubset(laps)
+            and pd.api.types.is_timedelta64_dtype(laps[cutoff_column])
+        ):
+            cutoffs = cutoff_laps.groupby("LapNumber")[cutoff_column].min()
+            self._radio_cutoffs = cutoffs.dropna().sort_index()
+        if not has_raw_laps or "date" not in rows or not {"DriverNumber", "Time", "LapNumber"}.issubset(laps):
+            if "GP_Name" in laps:
+                gp = resolve_gp_key(laps["GP_Name"].dropna().unique(), self.gp_name)
+                laps = laps.loc[laps["GP_Name"] == gp]
+            if "Year" in laps:
+                laps = laps.loc[laps["Year"] == self.year]
+            if self.playback_driver and "Driver" in laps:
+                laps = laps.loc[laps["Driver"] == self.playback_driver]
+            known_laps = pd.Index(laps.get("LapNumber", ())).dropna().unique().sort_values()
+            return {
+                index: pd.Index([lap, *known_laps[known_laps > lap]])
+                for index, lap in rows["lap_number"].dropna().items()
+            }
 
-        laps = pd.read_parquet(path, columns=["Driver", "DriverNumber", "LapNumber", "Time", "LapStartTime"])
-        if self.playback_driver:
-            cutoffs = laps.loc[laps.Driver == self.playback_driver].groupby("LapNumber").LapStartTime.min()
-        else:
-            cutoffs = laps.groupby("LapNumber").Time.min()
-        cutoffs = cutoffs.dropna().sort_index()
+        cutoffs = self._radio_cutoffs
+        if cutoffs.empty or not pd.api.types.is_timedelta64_dtype(laps["Time"]):
+            return {}
         laps["DriverNumber"] = pd.to_numeric(laps.DriverNumber, errors="coerce")
         unique = laps.drop_duplicates(["DriverNumber", "LapNumber"], keep=False)
         finishes = unique.set_index(["DriverNumber", "LapNumber"])["Time"]
-        delivery = []
+        eligible_laps = {}
         for row in rows.itertuples():
             finish = finishes.get((row.driver_number, row.lap_number))
             if pd.isna(finish):
-                delivery.append(None)
                 continue
             eligible = cutoffs[(cutoffs.index >= row.lap_number) & (cutoffs >= finish)]
-            delivery.append(int(eligible.index[0]) if not eligible.empty else None)
-        return pd.Series(delivery, index=rows.index, dtype="Int64")
+            eligible_laps[row.Index] = eligible.index
+        return eligible_laps
+
+    def radio_readiness(self, audio_path: str | None) -> RadioReadiness:
+        """Read the session-time gate, retaining the older ordinal format."""
+        entry = self.transcripts.get(audio_path, {})
+        lap = entry.get("ready_lap")
+        session_ns = entry.get("ready_session_ns")
+        return RadioReadiness(
+            lap=lap if type(lap) is int and lap > 0 else None,
+            session_ns=session_ns if type(session_ns) is int and 0 <= session_ns < 2**63 else None,
+            has_session_gate="ready_session_ns" in entry,
+        )
+
+    def _delivery_lap(self, index: int) -> int | None:
+        eligible = self._eligible_radio_laps[index]
+        key = self.radios_df.at[index, "audio_path"]
+        ready = self.radio_readiness(key)
+        if ready.session_ns is not None:
+            elapsed = self._radio_cutoffs
+            reached = elapsed.index[elapsed >= pd.Timedelta(ready.session_ns, unit="ns")]
+            eligible = eligible.intersection(reached, sort=False)
+        elif ready.has_session_gate:
+            # An untimed arrival has only a local ordinal. Never use it to
+            # unlock text on a different decision clock.
+            entry = self.transcripts[key]
+            if (
+                entry["ready_session_ns"] is not None
+                or not self._radio_cutoffs.empty
+                or "ready_driver" not in entry
+                or entry["ready_driver"] != self.playback_driver
+            ):
+                return None
+        if ready.session_ns is None and ready.lap is not None:
+            eligible = eligible[eligible >= ready.lap]
+        return int(eligible[0]) if len(eligible) else None
 
     def prepare_transcripts(self, cancelled: Callable[[], bool] | None = None) -> None:
         """Transcribe uncached audio, or return when transcription is disabled."""
@@ -413,18 +483,16 @@ class RadioPipelineRunner:
         it (the CLI appends optional mock radios on top of the real
         ones) without poisoning the runner's internal state.
         """
-        rows = self.radios_df.loc[self._delivery_laps == lap_number]
         if (
             self._on_arrival
             and not self.disable_transcription
             and lap_number >= self._latest_radio_lap
         ):
+            self._recognize_at_lap(lap_number)
             self._latest_radio_lap = lap_number
-            for key in rows.get("audio_path", pd.Series(dtype=str)).dropna().unique():
-                if not transcript_is_final(self.transcripts.get(key, {})):
-                    self._transcribe_one(key)
         if self._pending_transcripts:
             self._save_transcript_cache()
+        rows = self.radios_df.loc[self._delivery_laps == lap_number]
         radios = [self._radio_row_to_dict(row) for _, row in rows.iterrows()]
 
         legacy_cli = self.eager_transcribe and not self.disable_transcription and self.playback_driver is None
@@ -443,6 +511,40 @@ class RadioPipelineRunner:
                 rcms.append(ReplayRCMRow(row, history=history))
 
         return radios, rcms
+
+    def _recognize_at_lap(self, lap_number: int) -> None:
+        if self.radios_df.empty:
+            return
+        due = self._delivery_laps == lap_number
+        attempted = set()
+        for index in sorted(set(self._delivery_laps.index[due]) | self._radio_retries):
+            key = self.radios_df.at[index, "audio_path"]
+            entry = self.transcripts.get(key, {})
+            if key is None or key in attempted or transcript_is_final(entry):
+                continue
+            eligible = self._eligible_radio_laps[index]
+            if not due.at[index] and self._latest_radio_lap < lap_number:
+                # Skipped decisions are a seek, so they cannot trigger a retry.
+                next_decision = eligible.searchsorted(self._latest_radio_lap, side="right")
+                if next_decision < len(eligible) and eligible[next_decision] < lap_number:
+                    self._radio_retries.discard(index)
+                    continue
+            if lap_number not in eligible:
+                continue
+            if not due.at[index]:
+                if entry.get("status") != "missing_audio" or not (self.audio_root / key).is_file():
+                    continue
+            attempted.add(key)
+            self._transcribe_one(key, ready_lap=lap_number)
+            if transcript_is_final(self.transcripts.get(key, {})):
+                for match in self.radios_df.index[self.radios_df["audio_path"] == key]:
+                    if match in self._eligible_radio_laps:
+                        self._delivery_laps.at[match] = self._delivery_lap(match)
+                    self._radio_retries.discard(match)
+            elif self.transcripts.get(key, {}).get("status") == "missing_audio":
+                self._radio_retries.add(index)
+            else:
+                self._radio_retries.discard(index)
 
     # ── Loaders ──────────────────────────────────────────────────────────────
 
@@ -598,7 +700,7 @@ class RadioPipelineRunner:
         if self._pending_transcripts:
             self._save_transcript_cache()
 
-    def _transcribe_one(self, rel_audio_path: str) -> None:
+    def _transcribe_one(self, rel_audio_path: str, *, ready_lap: int | None = None) -> None:
         """Record a private result for one eligible recording."""
         key = self._normalize_audio_path(str(rel_audio_path))
         abs_path = (self.audio_root / key).resolve()
@@ -611,6 +713,12 @@ class RadioPipelineRunner:
                 raise ValueError("Missing transcript text")
             entry = {**entry, "text": transcript_text(entry)}
             entry.setdefault("status", "ok" if entry["text"] else "unintelligible")
+            if ready_lap is not None and transcript_is_final(entry):
+                entry["ready_lap"] = ready_lap
+                cutoff = self._radio_cutoffs.get(ready_lap)
+                entry["ready_session_ns"] = cutoff.value if pd.notna(cutoff) else None
+                if entry["ready_session_ns"] is None:
+                    entry["ready_driver"] = self.playback_driver
         except Exception as exc:
             status = "transcription_failed"
             if isinstance(exc, FileNotFoundError) and not abs_path.is_file():
