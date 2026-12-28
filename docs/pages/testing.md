@@ -131,14 +131,19 @@ artefacts were not present and that measurement did not run.
 
 ## CI and scheduled checks
 
-The `test_matrix` job in [`ci.yml`](https://github.com/VforVitorio/F1-StratLab/blob/main/.github/workflows/ci.yml)
-uses four xdist workers, `--dist=loadfile`, coverage, and the fast marker
-expression. The JUnit floor requires at least 1,689 collected and 1,376
-non-skipped cases, which is 90% of the 1,876-collected / 1,528-executed
-baseline measured at `5036a765`. The 12 model-import probes carry the `data`
-marker, so the current fast selection is 1,864 cases. The `test` job checks
-the matrix result. Pushes run on `main`, while pull requests target `main` or
-`dev`. The scheduled nightly does not download the model assets, so those
+The `test` job in `.github/workflows/ci.yml` requires both `test_matrix` and
+`cpu_install` to succeed. They run in parallel on backend and documentation
+contract changes. Unrelated Markdown and OpenSpec-only changes skip the
+expensive steps.
+
+Pull requests to `dev` and `main` use Python 3.12. Pushes to `main` test
+Python 3.11 and 3.12. The fast suite uses four xdist workers with
+`--dist=loadfile` and coverage. Each interpreter must collect at least
+2,358 cases and execute at least 2,071, based on the 2,482 selected and
+2,180 executed at `9e60525d`. The independent CPU check installs the Git
+revision and exercises both CLI entry points on Python 3.12.
+
+The scheduled nightly does not download the model assets, so those
 probes skip there. The optional manual nightly data-tier run downloads the
 assets, executes the probes, then runs the real Melbourne CLI smoke.
 
