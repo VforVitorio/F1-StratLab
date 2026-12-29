@@ -68,6 +68,10 @@ An exhausted bucket returns `429` with a `Retry-After` hint. Set `F1_RATE_LIMIT_
 |---|---|---|
 | GET | `/api/v1/comparison/compare` | Compare fastest-lap telemetry between two drivers |
 
+Both laps share a distance grid. Each driver's brake state comes from the
+nearest recorded sample. A midpoint uses the earlier sample. Speed, throttle
+and track coordinates still use linear interpolation.
+
 ## Chat endpoints
 
 | Method | Path | Description |
@@ -91,12 +95,17 @@ The flow per request:
 1. **Pull tool catalog** -- `mcp_bridge.list_openai_tools()` returns every Phase 1 `@mcp.tool` plus the Phase 2 telemetry tools auto-mounted from the FastAPI OpenAPI spec, formatted as `{"type": "function", "function": {...}}`.
 2. **First LLM call** -- with `tools=` populated. The model decides whether to call a tool or reply in plain text. Casual greetings, meta questions ("what tools do you have?"), and general F1 knowledge are answered directly without dispatching.
 3. **Tool dispatch** (only when the model returned a `tool_call`) -- `mcp_bridge.call_mcp_tool(name, args)` runs the tool through the FastMCP client and returns the structured data.
-4. **`tool_result` SSE event** -- the structured payload is wrapped in `{tool_name, display_type, data, summary}` and emitted so the frontend can render the right component (chart / metrics / strategy card / table / text).
+4. **`tool_result` SSE event** carries `{tool_name, display_type, data, summary}`. The server builds a short summary locally, including for empty results. Clients can display it before the assistant responds. Non-finite numbers in the structured payload become JSON `null`.
 5. **Second LLM call** -- without `tools=`, feeding the tool's output back as a `role=tool` message so the model summarises the data in the user's language.
 
 The streaming endpoint emits four SSE event types in order: `stage` (every checkpoint, also reflected in `/chat/status`), `tool_result` (rich payload), `token` (LLM text chunks), `done` (final marker with provider metadata).
 
 ### Tool results and display hints
+
+When a buffered chat request has no model reply, the server can return a
+readable chat fallback with the `X-StratLab-Fallback: 1` response header.
+The report action offers a retry instead of saving that message or a tool
+receipt as a completed report.
 
 Each tool is mapped to a `DisplayType` hint via `TOOL_DISPLAY_MAP` (`models/tool_schemas.py`); the frontend's chat renderer chooses a component based on the hint:
 
@@ -152,7 +161,7 @@ class SimulateRequest(BaseModel):
     gp: str
     driver: str
     team: str
-    driver2: Optional[str] = None
+    driver2: Optional[str] = None  # Accepted for compatibility and ignored.
     lap_range: Optional[tuple[int, int]] = None
     risk_tolerance: float = 0.5  # 0-1
     no_llm: bool = False
@@ -161,6 +170,10 @@ class SimulateRequest(BaseModel):
     )
     interval_s: float = 0.0  # 0-10, artificial delay between laps
 ```
+
+This endpoint simulates one driver. Supplying `driver2` does not select a rival
+or add a gap to the summary. Use the CLI or Arcade for head-to-head strategy.
+The comparison endpoint still uses both drivers.
 
 Without a configured provider, LLM simulations return HTTP 503. Deterministic runs report `provider: null` in the start event.
 
