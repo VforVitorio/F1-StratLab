@@ -7,5 +7,5 @@
 
 ## 2. Integrate
 
-- [ ] 2.1 Coordinator promotes Telemetry after green checks and verifies the parent pin against its main tree.
-- [ ] 2.2 Verify mounted tests, parent consumers and the reviewed diff. Require GPT-6.3 Astra high approval and repeat corrections with Sol before promotion.
+- [x] 2.1 Coordinator promotes Telemetry after green checks and verifies the parent pin against its main tree.
+- [x] 2.2 Verify mounted tests, parent consumers and the reviewed diff. Require GPT-6.3 Astra high approval and repeat corrections with Sol before promotion.

@@ -14,6 +14,10 @@ Successful tool events SHALL contain a safe local summary without extra provider
 - **WHEN** either summary mode encounters empty results or nested non-finite numbers
 - **THEN** retain valid JSON, tool identity, event order and a nonempty safe summary
 
+#### Scenario: Missing report synthesis
+- **WHEN** the report action receives blank text or only the local tool summary
+- **THEN** keep the report history unchanged and offer a retry
+
 ### Requirement: Compatible simulation requests
 Simulation SHALL accept the optional driver2 input without altering the strategy result.
 
