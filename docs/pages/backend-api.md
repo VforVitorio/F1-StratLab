@@ -4,7 +4,18 @@
 
 The backend is a FastAPI application at `src/telemetry/backend/`. It serves telemetry data, driver comparisons, chat (LM Studio proxy), and the N25-N31 strategy agent pipeline. All endpoints are prefixed with `/api/v1`.
 
-Entry point: `backend/main.py`, creates the FastAPI app and registers all routers.
+`backend/main.py` creates the FastAPI app and registers all routers. From
+`src/telemetry`, run `uv run python scripts/verify_dependencies.py` to check
+core imports after installation.
+
+Use `GET /health` to check whether the server responds. For LM Studio and
+OpenAI API access, `GET /api/v1/chat/health` probes the provider's model list.
+For ChatGPT plan access, it checks the local account and model selection only.
+A healthy plan configuration does not confirm remote service availability.
+
+FastAPI runs blocking comparison and provider calls in worker threads so
+other requests can progress. Disconnecting an HTTP chat stream cancels
+upstream reads even when the provider sends only keepalives.
 
 ## Router map
 
@@ -76,7 +87,7 @@ and track coordinates still use linear interpolation.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/v1/chat/health` | LM Studio health check |
+| GET | `/api/v1/chat/health` | Provider probe or local ChatGPT plan configuration check |
 | GET | `/api/v1/chat/models` | List available LM Studio models |
 | GET | `/api/v1/chat/status` | Current backend stage for a `request_id` (smart-spinner poll) |
 | POST | `/api/v1/chat/message` | Non-streaming chat message (raw LLM, no tools) |
