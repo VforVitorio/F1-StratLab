@@ -102,6 +102,11 @@ The streaming endpoint emits four SSE event types in order: `stage` (every check
 
 ### Tool results and display hints
 
+When a buffered chat request has no model reply, the server can return a
+readable chat fallback with the `X-StratLab-Fallback: 1` response header.
+The report action offers a retry instead of saving that message or a tool
+receipt as a completed report.
+
 Each tool is mapped to a `DisplayType` hint via `TOOL_DISPLAY_MAP` (`models/tool_schemas.py`); the frontend's chat renderer chooses a component based on the hint:
 
 | DisplayType | Used by |
