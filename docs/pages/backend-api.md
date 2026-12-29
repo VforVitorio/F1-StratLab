@@ -4,7 +4,15 @@
 
 The backend is a FastAPI application at `src/telemetry/backend/`. It serves telemetry data, driver comparisons, chat (LM Studio proxy), and the N25-N31 strategy agent pipeline. All endpoints are prefixed with `/api/v1`.
 
-Entry point: `backend/main.py`, creates the FastAPI app and registers all routers.
+`backend/main.py` creates the FastAPI app and registers all routers. From
+`src/telemetry`, run `uv run python scripts/verify_dependencies.py` to check
+core imports after installation.
+
+Use `GET /health` to check whether the server responds. The separate
+`GET /api/v1/chat/health` checks the configured provider and can take longer.
+FastAPI runs blocking comparison and provider calls in worker threads so
+other requests can progress. Disconnecting an HTTP chat stream cancels
+upstream reads even when the provider sends only keepalives.
 
 ## Router map
 
