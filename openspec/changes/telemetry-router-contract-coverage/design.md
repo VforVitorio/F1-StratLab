@@ -41,4 +41,4 @@ Telemetry is pinned at 9b5190b in F1 StratLab. Its backend runs on Python 3.11 w
 
 ## Outcome so far
 
-Telemetry PR #282 merged to Telemetry `dev` at b57bb12ab2f48e80050f2228cfb4f17cc231a768. Its required checks passed, including the isolated test job (252 passed, 16 skips shown with reasons), the mounted boundary job (139 passed, zero skips), and mypy (13 files). The next delivery step is the parent `dev` PR with this OpenSpec and a gitlink to that exact Telemetry `dev` commit. The Telemetry issue remains open and neither `main` branch has been changed.
+Telemetry PR #282 merged to Telemetry `dev` at b57bb12ab2f48e80050f2228cfb4f17cc231a768. Its required checks passed, including the isolated test job (252 passed, 16 skips shown with reasons), the mounted boundary job (139 passed, zero skips), and mypy (13 files). Parent PR #1565 merged this OpenSpec and the matching Telemetry `dev` gitlink to F1 StratLab `dev` at 9997f71879ddeecf0202ac9f73f8c888f14f472c. Parent CI passed. Issue #58 remains open for its later promotion to `main`. Neither `main` branch has been changed.
