@@ -88,7 +88,7 @@ def failing_inference(request, monkeypatch, plan_agent_artifacts):
     )
 
 
-def test_simulator_stops_after_terminal_plan_failure(monkeypatch, tmp_path, failing_inference):
+def test_simulator_stops_after_terminal_plan_failure(monkeypatch, failing_inference):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "src" / "telemetry"))
     from backend.services.simulation import simulator
 
@@ -96,10 +96,8 @@ def test_simulator_stops_after_terminal_plan_failure(monkeypatch, tmp_path, fail
 
     run = failing_inference
     monkeypatch.setattr(engine, "run_lap", run.call)
-    monkeypatch.setattr(simulator, "RaceReplayEngine", TwoLapReplay)
-    monkeypatch.setattr(simulator, "_resolve_race_dir", lambda *_: tmp_path)
-    monkeypatch.setattr(simulator, "validate_radio_paths", lambda *_: None)
-    monkeypatch.setattr(simulator, "_load_laps_df", lambda *_: pd.DataFrame())
+    replay = simulator._PreparedReplay(TwoLapReplay(), pd.DataFrame(), 1, 2)
+    monkeypatch.setattr(simulator, "_prepare_replay", lambda _config: replay)
     monkeypatch.setattr(simulator, "_build_rcm_feed", lambda *_: (None, None))
     monkeypatch.setattr(simulator, "_rcm_events_for_lap", lambda *_: [])
     monkeypatch.setattr(simulator, "_local_build_race_state", lambda *_, **_kw: object())

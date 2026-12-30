@@ -27,7 +27,7 @@ services:
       - ./data/cache/fastf1:/app/data/cache/fastf1:rw
       - ./data/rag:/app/data/rag:rw
       - backend_cache:/root/.cache
-    command: uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+    command: uvicorn backend.main:app --host 0.0.0.0 --port 8000
     networks:
       - f1_network
     restart: unless-stopped
