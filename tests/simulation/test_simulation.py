@@ -258,7 +258,7 @@ def test_tire_range_uses_the_current_raw_compound_for_stint_selection(
 
     app = FastAPI()
     app.include_router(strategy.router, prefix="/api/v1")
-    app.dependency_overrides[strategy._require_laps_df] = lambda year=2025: laps
+    app.dependency_overrides[strategy._range_season_laps] = lambda: laps
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/strategy/tire-range",

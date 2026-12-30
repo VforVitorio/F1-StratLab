@@ -2,7 +2,7 @@
 
 ## Overview
 
-The backend is a FastAPI application at `src/telemetry/backend/`. It serves telemetry data, driver comparisons, chat (LM Studio proxy), and the N25-N31 strategy agent pipeline. All endpoints are prefixed with `/api/v1`.
+The FastAPI backend in `src/telemetry/backend/` serves the React web app, provider-backed chat, telemetry comparisons and strategy predictions. Its six REST routers use `/api/v1`.
 
 `backend/main.py` creates the FastAPI app and registers all routers. From
 `src/telemetry`, run `uv run python scripts/verify_dependencies.py` to check
@@ -27,6 +27,7 @@ There is no `auth` router. Authentication is a single ASGI middleware wrapping e
 | circuit_domination | `/api/v1/circuit-domination` | telemetry | `api/v1/endpoints/circuit_domination.py` |
 | comparison | `/api/v1/comparison` | comparison | `api/v1/endpoints/comparison.py` |
 | chat | `/api/v1/chat` | chat | `api/v1/endpoints/chat.py` |
+| strategy_warmup | `/api/v1/strategy` | strategy | `api/v1/endpoints/strategy_warmup.py` |
 | strategy | `/api/v1/strategy` | strategy | `api/v1/endpoints/strategy.py` |
 
 Two more mount points sit outside the router list:
@@ -55,6 +56,7 @@ Every prediction and strategy endpoint (and `/simulate`) sits behind an in-proce
 | `/pace-range`, `/tire-range`, `/rag` | 5 | 10/min |
 | `/recommend` | 5 | 10/min |
 | `/simulate` | 3 | 3/min |
+| `/warmup` | 2 | 2/min |
 
 An exhausted bucket returns `429` with a `Retry-After` hint. Set `F1_RATE_LIMIT_OFF=1` to disable limiting entirely (load tests, benchmarking). A token is consumed only at request admission, so a long-lived SSE stream (`/simulate`, `/chat/tool-message-stream`) is metered once and then runs unmetered.
 
@@ -68,8 +70,13 @@ An exhausted bucket returns `429` with a `Retry-After` hint. Set `F1_RATE_LIMIT_
 | GET | `/api/v1/telemetry/drivers` | List drivers for a session |
 | GET | `/api/v1/telemetry/race-data` | Full-field featured-parquet frame for a GP (positions, lap times, inter-driver gaps), optionally filtered to driver codes |
 | POST | `/api/v1/telemetry/prewarm` | Warm the session cache in the background; returns 202 immediately |
+| GET | `/api/v1/telemetry/lap-times` | Lap times, compound, validity and personal-best flags |
+| GET | `/api/v1/telemetry/lap-telemetry` | Sampled channels for a selected lap |
+| GET | `/api/v1/circuit-domination` | Circuit coordinates and fastest-driver segments |
 
-**Query parameters** vary by endpoint. `year` (int) and `gp` (str) are common to all of them; `session` (str) applies to the lap-time and telemetry endpoints; `drivers` (comma-separated) to the comparison ones. `/race-data` takes `driver`, **singular**, and treats it as an optional filter over the full-field frame.
+Use `year`, `gp` and `session` as required by the route. Pass multiple drivers as comma-separated codes. The optional `driver` filter on `/race-data` selects one driver.
+
+A slower accurate lap can still be valid. Use `is_valid` to decide whether to include a lap and `is_personal_best` to identify the driver's best effort.
 
 `/race-data` computes the inter-driver gap columns (`GapToCarAhead`, `GapToCarBehind`) over the whole field first, then applies the optional `driver` filter afterwards: a single-car frame has no second car to measure a gap against, so filtering before computing the gaps used to return `null` on every lap whenever a `driver` was supplied. The gap-annotated frame is cached per `(year, gp)`, since it is a pure function of the static featured parquet.
 
@@ -88,8 +95,8 @@ and track coordinates still use linear interpolation.
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/v1/chat/health` | Provider probe or local ChatGPT plan configuration check |
-| GET | `/api/v1/chat/models` | List available LM Studio models |
-| GET | `/api/v1/chat/status` | Current backend stage for a `request_id` (smart-spinner poll) |
+| GET | `/api/v1/chat/models` | List models for the configured provider |
+| GET | `/api/v1/chat/status` | Legacy stage lookup by request ID |
 | POST | `/api/v1/chat/message` | Non-streaming chat message (raw LLM, no tools) |
 | POST | `/api/v1/chat/stream` | Streaming chat response (raw LLM, no tools) |
 | POST | `/api/v1/chat/tool-message` | Tool-aware chat -- JSON response |
@@ -99,17 +106,9 @@ Chat uses LM Studio, the paid OpenAI API or a connected ChatGPT plan. Plan acces
 
 ### MCP-Driven Tool Routing
 
-`/chat/tool-message` and `/chat/tool-message-stream` are powered by `services/chatbot/chat_engine.py`. The engine pulls every tool from the FastMCP server (`backend.mcp_tools.mcp`) via the in-process `fastmcp.Client`, exposes them to the LLM as OpenAI-style `tools=[...]` schemas, and dispatches the model's chosen tool back through the MCP client. There is **no parallel keyword/regex registry** anymore -- tool definitions live in one place and the LLM sees the same schemas an external MCP client (Claude Desktop, Cursor) would see when it dials `/mcp`.
+The chat engine obtains the allowed tool catalog from FastMCP and dispatches calls in process. When a tool returns a result, the server sends the structured payload and a short summary. The model can then explain the result. The public MCP mount can stay disabled throughout.
 
-The flow per request:
-
-1. **Pull tool catalog** -- `mcp_bridge.list_openai_tools()` returns every Phase 1 `@mcp.tool` plus the Phase 2 telemetry tools auto-mounted from the FastAPI OpenAPI spec, formatted as `{"type": "function", "function": {...}}`.
-2. **First LLM call** -- with `tools=` populated. The model decides whether to call a tool or reply in plain text. Casual greetings, meta questions ("what tools do you have?"), and general F1 knowledge are answered directly without dispatching.
-3. **Tool dispatch** (only when the model returned a `tool_call`) -- `mcp_bridge.call_mcp_tool(name, args)` runs the tool through the FastMCP client and returns the structured data.
-4. **`tool_result` SSE event** carries `{tool_name, display_type, data, summary}`. The server builds a short summary locally, including for empty results. Clients can display it before the assistant responds. Non-finite numbers in the structured payload become JSON `null`.
-5. **Second LLM call** -- without `tools=`, feeding the tool's output back as a `role=tool` message so the model summarises the data in the user's language.
-
-The streaming endpoint emits four SSE event types in order: `stage` (every checkpoint, also reflected in `/chat/status`), `tool_result` (rich payload), `token` (LLM text chunks), `done` (final marker with provider metadata).
+The tool stream uses named SSE events. Each frame has an `event` field and a JSON `data` field. Clients can receive multiple `stage` and `token` events. A tool turn also produces `tool_result`. Read the final `done` payload for provider metadata and any error or fallback flag. The legacy `/chat/stream` endpoint sends plain text.
 
 ### Tool results and display hints
 
@@ -125,7 +124,7 @@ Each tool is mapped to a `DisplayType` hint via `TOOL_DISPLAY_MAP` (`models/tool
 | `METRICS` | `predict_pace`, `predict_situation` |
 | `STRATEGY_CARD` | `predict_tire`, `predict_pit`, `recommend_strategy` |
 | `TABLE` | `analyze_radio` |
-| `TEXT` | `query_regulations`, `list_gps`, `list_drivers`, `get_lap_range` |
+| `TEXT` | `query_regulations`, `list_available_gps`, `list_available_drivers`, `get_lap_range` |
 | `CHART` | `get_lap_times`, `get_telemetry`, `compare_drivers`, `get_race_data` |
 
 `chat_engine._trim_for_llm` caps long arrays before they are sent back to the LLM for summarisation; the unmodified payload still reaches the frontend on `tool_result.data` so charts retain the full series. The four telemetry tools are wired to `CHART` so the web app chat renders them as inline charts.
@@ -136,19 +135,9 @@ Each tool is mapped to a `DisplayType` hint via `TOOL_DISPLAY_MAP` (`models/tool
 
 Every Phase 1 tool (`predict_pace`/`predict_tire`/`predict_situation`/`predict_pit`/`analyze_radio`/`recommend_strategy`) also normalises its `gp`/`driver`/`lap`/`year` arguments in `mcp_tools.py` before building the `lap_state` (`_normalize_gp_name`, `_normalize_driver_code`, `_normalize_lap`, `_normalize_year`). An unparseable lap number used to silently become lap 1 (#442); it now raises `ToolInputError`, which the `_catch_tool_input_error` decorator turns into a plain "X is invalid, here are the valid options" string for the LLM instead of a traceback, the same REFUSED shape the agent-level tool guards described in [Agents API reference](#/agents-api) already use.
 
-### Smart-spinner stage tracker
+### Compatibility
 
-The frontend mints a UUID, sends it on every chat request via the `X-Request-Id` header, and polls `/api/v1/chat/status?request_id=...` every second. The backend writes the current stage (`preparing_tools`, `model_choosing_tool`, `calling_<tool>`, `summarizing_with_llm`, ...) into a process-global tracker (`services/chatbot/stage_tracker.py`) at every checkpoint, cleared in a `try/finally` so the dict never leaks. The web app chat maps these stages to humanised labels so the spinner narrates the slow phases (model loading, tool execution).
-
-### Module layout
-
-`services/chatbot/` now contains only what the MCP-driven flow needs:
-
-- `chat_engine.py`, async orchestrator (stream + sync entry points).
-- `mcp_bridge.py`, async adapter to the FastMCP server (`list_openai_tools`, `call_mcp_tool`).
-- `llm_service.py`, provider abstraction (LM Studio + OpenAI), now with `tools=` support.
-- `stage_tracker.py`, per-request stage dict for the smart-spinner.
-- `utils/`, empty placeholder; the legacy `tool_param_extractor`, `query_classifier`, `validators`, the per-handler files, the `router/` package and the `prompts/` directory were deleted along with the `/chat/query` endpoint.
+The web app receives progress through the tool stream. Existing clients can still send `X-Request-Id` and poll `/api/v1/chat/status` for a stage. The server clears the stage when the turn ends. The direct message and plain-text streaming routes remain available to clients that do not use tools.
 
 ## Voice endpoints (retired)
 
@@ -156,11 +145,7 @@ The `/api/v1/voice` router (STT, TTS and the STT to LLM to TTS pipeline) was ret
 
 ## Strategy endpoints (N25-N31)
 
-All strategy endpoints live under `/api/v1/strategy/`. They accept JSON bodies and return `StrategyResponse` envelopes.
-
-### Consumers
-
-The `/api/v1/strategy/simulate` SSE endpoint is consumed by the web app and by `curl` / `TestClient` smoke tests. The arcade replay no longer calls this endpoint, as of Phase 3.5 Proceso B (April 2026), the arcade owns its own strategy pipeline via [`src/arcade/strategy_pipeline.py`](#/arcade-strategy-pipeline).
+The web app uses the strategy routes below to select races, run predictions and stream replay results. Arcade runs its [own strategy pipeline](#/arcade-strategy-pipeline) in process.
 
 ### `POST /api/v1/strategy/simulate`
 
@@ -176,6 +161,7 @@ class SimulateRequest(BaseModel):
     lap_range: Optional[tuple[int, int]] = None
     risk_tolerance: float = 0.5  # 0-1
     no_llm: bool = False
+    profile: str = "rich"  # rich or fast, ignored when no_llm is true
     provider: Optional[str] = (
         None  # Ignored for no_llm. Otherwise must match the configured provider.
     )
@@ -186,9 +172,15 @@ This endpoint simulates one driver. Supplying `driver2` does not select a rival
 or add a gap to the summary. Use the CLI or Arcade for head-to-head strategy.
 The comparison endpoint still uses both drivers.
 
-Without a configured provider, LLM simulations return HTTP 503. Deterministic runs report `provider: null` in the start event.
+The server checks the request before opening a stream. An unknown GP or invalid path returns 400. A missing race or driver returns 404, a provider conflict returns 409 and an invalid lap window returns 422. Unavailable data or an unconfigured required provider returns 503. Deterministic runs report `provider: null` in the start event.
 
-Event stream: one `start` event, then one `lap` (or `error`) event per processed lap, closed with a `summary` event. A blank SSE comment (`:\n\n`) is sent every 15 `lap` events as a heartbeat so long runs survive proxy idle timeouts.
+Simulation sends JSON in a single SSE `data` field per frame. Read the event name from the JSON `type`. A successful replay sends `start`, a sequence of lap results and a final `summary`. A recoverable lap failure counts toward `error_laps`. A terminal failure after the stream opens can end it with an `error` frame instead.
+
+Both SSE endpoints send a comment every 15 seconds while idle, including before the first result. Ignore comment lines beginning with `:` and wait for a complete frame before decoding JSON. Disconnecting stops further delivery.
+
+### Prepare a race
+
+`POST /api/v1/strategy/warmup` accepts a 2025 GP and returns the canonical event, model readiness and optional race-control readiness. An invalid GP returns 400, an overlapping request returns 409 and unavailable resources return 503. The endpoint allows two requests per minute.
 
 ### Metadata (GET)
 
@@ -241,81 +233,25 @@ Every POST endpoint above (plus `/pace-range` and `/tire-range`) sits behind its
 
 ### Request schemas
 
-```python
-class PaceRequest(BaseModel):
-    lap_state: Dict[str, Any]
+For a single lap, send the `lap_state` returned by the replay service. Set the season in `lap_state.session_meta.year`. Omission defaults to 2025. The recommendation request also accepts an explicit body `year`. Do not send a separate year query parameter for these POSTs.
 
-
-class TireRequest(BaseModel):
-    lap_state: Dict[str, Any]
-
-
-class SituationRequest(BaseModel):
-    lap_state: Dict[str, Any]
-
-
-class PitRequest(BaseModel):
-    lap_state: Dict[str, Any]
-
-
-class RadioRequest(BaseModel):
-    lap_state: Dict[str, Any]
-    radio_msgs: List[Dict[str, Any]] = []
-    rcm_events: List[Dict[str, Any]] = []
-
-
-class PaceRangeRequest(BaseModel):
-    """Shared by /pace-range and /tire-range."""
-
-    year: int = 2025
-    gp: str
-    driver: str
-    lap_start: int
-    lap_end: int
-
-
-class RagRequest(BaseModel):
-    question: str
-    year: Optional[int] = None  # None = search every indexed regulation season
-
-
-class RecommendRequest(BaseModel):
-    lap_state: Dict[str, Any]
-    gp_name: str = ""
-    year: int = 2025
-    gap_ahead_s: float = 2.0
-    pace_delta_s: float = 0.0
-    risk_tolerance: float = 0.5
-    radio_msgs: Optional[List[Dict[str, Any]]] = None
-    rcm_events: Optional[List[Dict[str, Any]]] = None
-    # Three-letter code of the rival selected in the Strategy tab. When set,
-    # gap_ahead_s / pace_delta_s are measured against this car instead of the
-    # positional car ahead (#431). None keeps the old positional behaviour.
-    rival: Optional[str] = None
-```
+- `/radio` accepts `radio_msgs` and `rcm_events` arrays alongside the lap state.
+- `/recommend` can select a rival by driver code. Omit `gap_ahead_s` to derive it from the supplied lap state.
+- `/rag` accepts a question and an optional regulation year. Omit the year to search across indexed seasons.
 
 ### Response schemas
 
-All agent endpoints return the generic `StrategyResponse` envelope. Swagger also exposes a typed result model per agent (`PaceResult`, `TireResult`, `SituationResult`, `PitResult`, `RadioResult`, `RagResult`, mirroring the dataclass fields in [Agents API reference](#/agents-api)) for self-documentation, but the actual response body is the untyped envelope below:
-
-```python
-class StrategyResponse(BaseModel):
-    agent: str  # e.g. "pace", "tire", "radio", "orchestrator"
-    result: Dict[str, Any]
-```
+Agent responses identify the agent and its result. Consult the operation's response schema in `/docs` for the expected fields and nullable values. Range endpoints return series for the requested interval.
 
 ### Error handling
 
-Strategy endpoints catch `(KeyError, TypeError, ValueError)` from the underlying agent and return **422** (a bad/incomplete input); any other exception returns **500**. Both cases share the same structured `StrategyError` body:
+FastAPI reports invalid request fields in a 422 response whose `detail` is a list of validation errors. The location identifies the offending field. Errors raised by a strategy agent use a structured `detail` object. For example, invalid pace input can produce the following response.
 
 ```json
-{
-  "error": "ValueError",
-  "agent": "pace",
-  "detail": "Missing feature: compound_id"
-}
+{"detail":{"error":"invalid_request","agent":"pace","detail":"Invalid strategy input."}}
 ```
 
+A missing resource can produce 404. A provider or data dependency that is unavailable can produce 503. Unexpected failures return a sanitized 500. Check the route in `/openapi.json` for its declared responses.
 `/pace-range` and `/tire-range` also return `503` when the requested year's featured parquet is not cached, and `404` when the GP or driver is not found in it.
 
 ## CORS
