@@ -584,11 +584,18 @@ The post-TFG plan proposes four projects outside the core release train. Their r
 
 ## Maintenance before Rival Agent
 
-The remaining checks cover radio alerts (#306), Telemetry visual regression (#1407), Monte Carlo and recommendation quality (#208 and #209 under #205) and pit decisions (#724).
+The radio alert audit ([#306](https://github.com/VforVitorio/F1-StratLab/issues/306)) is complete. Telemetry now offers [session setup and a six-step tutorial](https://github.com/VforVitorio/F1_Telemetry_Manager/issues/41). Its screenshots cover the tutorial. The wider web app still needs regression checks.
 
-Usage measurement (#262) and caching (#265) under #261 are deferred until the project decides how to support ChatGPT plan usage in strategy and chat. Neither blocks the TFM.
+1. **Telemetry visual regression ([#1407](https://github.com/VforVitorio/F1-StratLab/issues/1407)).** Capture the 37 catalogued states in React. Verify that CI accepts an unchanged run and catches a deliberate visual defect.
+2. **Strategy stability ([#208](https://github.com/VforVitorio/F1-StratLab/issues/208)).** Measure how seeds, sample counts, routing and pit signals affect decisions. Keep the production default of 500 simulations.
+3. **Incomplete race data ([#209](https://github.com/VforVitorio/F1-StratLab/issues/209)).** Check recommendations against the information available on each lap. Close the tracking epic ([#205](https://github.com/VforVitorio/F1-StratLab/issues/205)) once both audits are on main and any outstanding findings have their own records.
+4. **Security review.** Recheck open advisories before starting the TFM. Evaluate PyArrow and NumPy 2 together in isolation. Verify clean installs, Parquet reads, model outputs and race replays in both repositories. Recheck Bleach and verify the full scan on main.
 
-For v2.8, freeze the 24-race benchmark (#210), build reproducible response data (#247) and define what a pit wall can observe (#282). Compare how rivals might respond if our driver stops now or stays out. Display forecasts in PITWALL only after validation (#286).
+**After the TFM.** Revisit [pit timing research (#724)](https://github.com/VforVitorio/F1-StratLab/issues/724) when evidence available before pit entry can establish that a team could choose when to stop. Of 573 events, four had forced windows and 569 lacked a confirmed choice. The [evidence review](https://github.com/VforVitorio/F1-StratLab/blob/main/documents/audits/DESIGN_724_final_decision.md) keeps the current scorer and both five-lap windows unchanged. Validate future tyre costs and legal alternatives before proposing any change.
+
+Usage measurement ([#262](https://github.com/VforVitorio/F1-StratLab/issues/262)) and prompt caching ([#265](https://github.com/VforVitorio/F1-StratLab/issues/265)) under [#261](https://github.com/VforVitorio/F1-StratLab/issues/261) remain deferred. Neither blocks the TFM.
+
+The v2.8 Rival Agent will live in a separate Git submodule and use 2025 races. Freeze the 24-race benchmark ([#210](https://github.com/VforVitorio/F1-StratLab/issues/210)), build reproducible response data ([#247](https://github.com/VforVitorio/F1-StratLab/issues/247)) and define what a pit wall can observe ([#282](https://github.com/VforVitorio/F1-StratLab/issues/282)). Compare how rivals might respond if our driver stops now or stays out. Display forecasts in PITWALL only after validation ([#286](https://github.com/VforVitorio/F1-StratLab/issues/286)).
 
 ### Model adaptation and live gaps
 
