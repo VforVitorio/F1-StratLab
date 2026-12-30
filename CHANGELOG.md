@@ -13,67 +13,33 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 ## [2.7.18](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.17...v2.7.18) (2026-12-30)
 
+### What's new
 
-### Features
+Open **Home → Set up session** to remember a year, Grand Prix, session and optional drivers. Choose **Help** from any page to explore six Bahrain 2025 examples. The tour leaves your session and chat draft in place and makes no model requests.
 
-* **telemetry:** pin the first-use tutorial and session setup ([b3ee05e](https://github.com/VforVitorio/F1-StratLab/commit/b3ee05e79c64c2ea1ad50e4d275334f3ce2d2cdb))
-* **telemetry:** pin the guided tutorial and saved Home sessions ([cb1d212](https://github.com/VforVitorio/F1-StratLab/commit/cb1d21233849e11ccb7b1d27af0f63391791a6da))
-* **telemetry:** promote the guided tutorial and saved sessions ([168e020](https://github.com/VforVitorio/F1-StratLab/commit/168e02088f1ec73c30d9196e553deeb40a33a340))
+Arcade now offers an optional 3D view and SL26 livery selection. Replay decisions use only information available at the decision cutoff. Radio alerts respect recognition times, and a failed refresh preserves the active season.
 
+### Faster comparisons
 
-### Bug Fixes
+The [Telemetry comparison benchmark](https://github.com/VforVitorio/F1_Telemetry_Manager/issues/137) measured the following changes in local Chromium with fixed data. The figures describe that benchmark, not a guarantee for every machine or race.
 
-* **arcade:** distinguish unchecked cache files and allow safe replay refresh ([cb5a6f6](https://github.com/VforVitorio/F1-StratLab/commit/cb5a6f6682d5bc930e7b5bfcd3eb588e2609e3a6))
-* **data:** treat empty raw timing as unavailable ([8583451](https://github.com/VforVitorio/F1-StratLab/commit/8583451becf923c439311d523898c58cd022c133))
-* promote historical race cutoffs and Arcade and Telemetry updates ([#1545](https://github.com/VforVitorio/F1-StratLab/issues/1545)) ([dc9d12d](https://github.com/VforVitorio/F1-StratLab/commit/dc9d12d2c3ec8493bd6f0c867b9db734b239f7cb))
-* **radio:** enforce recognition times across replay clocks and recover caches ([49c4328](https://github.com/VforVitorio/F1-StratLab/commit/49c43285f3a1078aaaf5d38038c36fb30e35700b))
-* **radio:** enforce recognition times across replay clocks and recover caches ([#1555](https://github.com/VforVitorio/F1-StratLab/issues/1555)) ([13941da](https://github.com/VforVitorio/F1-StratLab/commit/13941da0e98bb959ff5dc6b6be67772e84de7215))
-* **radio:** promote radio quality checks and historical evaluation ([#1554](https://github.com/VforVitorio/F1-StratLab/issues/1554)) ([d6bc2ae](https://github.com/VforVitorio/F1-StratLab/commit/d6bc2aef1d64c69f9aa1bbc8b8bc89001ac37c78))
-* **radio:** reject unusable transcripts and measure historical alert quality ([20e62e1](https://github.com/VforVitorio/F1-StratLab/commit/20e62e1e9125b67a74a05c089f4a56061739345e))
-* **radio:** reject unusable transcripts and measure historical alerts ([#1553](https://github.com/VforVitorio/F1-StratLab/issues/1553)) ([99c6ac6](https://github.com/VforVitorio/F1-StratLab/commit/99c6ac6da378ac9b7bf653ab1495d0e46bfdb2de))
-* restrict historical strategy decisions to available observations ([#1543](https://github.com/VforVitorio/F1-StratLab/issues/1543)) ([d4cd750](https://github.com/VforVitorio/F1-StratLab/commit/d4cd750581a65446ee0f242279c858d78fe37e4d))
-* retain race control on quiet laps and verify replay readiness ([#1546](https://github.com/VforVitorio/F1-StratLab/issues/1546)) ([5f79916](https://github.com/VforVitorio/F1-StratLab/commit/5f79916817fc479644252c8af642638a576d1b81))
-* retain race-control history and distinguish unverified replay data ([c1da8f4](https://github.com/VforVitorio/F1-StratLab/commit/c1da8f45faa08cc08c27306d9c43f0e6e099d45d))
-* **strategy:** restrict replay evidence to the decision cutoff ([4600e3e](https://github.com/VforVitorio/F1-StratLab/commit/4600e3ef79d8178ad6e04d0b6f9daa31b66920e9))
-* **telemetry:** align replay schedules and document backend restarts ([09a65c0](https://github.com/VforVitorio/F1-StratLab/commit/09a65c03a97936a12491e823d835d1d2cdabe06f))
-* **telemetry:** align replay schedules and document backend restarts ([7c8ae65](https://github.com/VforVitorio/F1-StratLab/commit/7c8ae6546c59679014665b16b12daeaec1d303e2))
-* **telemetry:** integrate validated race streams and historical lap state ([75e20a2](https://github.com/VforVitorio/F1-StratLab/commit/75e20a25ab3b6f9727589b959717e07b689017dd))
-* **telemetry:** integrate validated race streams and historical lap state ([99ddcca](https://github.com/VforVitorio/F1-StratLab/commit/99ddcca7bff50f67c805f8f7ad9299f1390834da))
-* **telemetry:** promote the backend audit and router contracts ([b247ab9](https://github.com/VforVitorio/F1-StratLab/commit/b247ab9490be145a03bc80eb65bac3932b1f3621))
+| Measurement | Before | After | Reduction |
+| --- | ---: | ---: | ---: |
+| JavaScript transferred on direct Comparison entry | 555,763 B | 404,289 B | 27.3% |
+| Additional JavaScript from Home | 397,161 B | 245,701 B | 38.1% |
+| Median time to four charts and playback readiness | 482.2 ms | 412.8 ms | 14.4% |
 
+Comparison still waits for **Compare** before loading results.
 
-### Performance
+### Regression coverage
 
-* **arcade:** release raw samples as each driver finishes resampling ([6afbdff](https://github.com/VforVitorio/F1-StratLab/commit/6afbdffa9b2dd7510fccbd3a03b10720924e7e52))
-* **telemetry:** pin modular chart delivery and record comparison measurements ([2bd07c2](https://github.com/VforVitorio/F1-StratLab/commit/2bd07c2be87d5cba36eb20d2721fe3c157cafd29))
-* **telemetry:** pin smaller chart runtime for Comparison ([106dc51](https://github.com/VforVitorio/F1-StratLab/commit/106dc516ec40c88ab6b06e8af758ab15558dcee8))
-* **telemetry:** promote smaller Comparison charts ([52a9d05](https://github.com/VforVitorio/F1-StratLab/commit/52a9d05f5e8caccf7f10bb018ff2bcb8ddbff4ad))
+Telemetry now checks [37 React states](https://github.com/VforVitorio/F1-StratLab/issues/1407) in isolated Chromium. The checks cover Dashboard, Comparison, Model Lab, Strategy, Race Analysis, Chat and light mode. A deliberate 24-pixel shift of the strategy banner failed the expected check.
 
+### Known issues
 
-### Documentation
+The parent dependency scan still reports [PyArrow](https://osv.dev/GHSA-9v8h-qqgm-4m35) and [Bleach](https://osv.dev/GHSA-g75f-g53v-794x). This release does not upgrade those packages.
 
-* align testing guides with the CI gates ([274c425](https://github.com/VforVitorio/F1-StratLab/commit/274c425f5e360e06c174c1d0edd4910d69ce07fe))
-* align testing guides with the CI gates ([#1552](https://github.com/VforVitorio/F1-StratLab/issues/1552)) ([fe6ade2](https://github.com/VforVitorio/F1-StratLab/commit/fe6ade22d46cf69147c6a1c36759fcbc2cb164b9))
-* defer pit timing research and order the remaining pre-TFM audits ([e864b92](https://github.com/VforVitorio/F1-StratLab/commit/e864b925a6fc4a4886d5b66314f5d8f785eced21))
-* distinguish local plan configuration from provider availability ([d2aa88d](https://github.com/VforVitorio/F1-StratLab/commit/d2aa88ddac908e5ba0a46a326a04a51cf3054f2e))
-* distinguish local plan configuration from provider availability ([#1561](https://github.com/VforVitorio/F1-StratLab/issues/1561)) ([2bfc7c0](https://github.com/VforVitorio/F1-StratLab/commit/2bfc7c067db806da9f6e2694678a8db1134dc504))
-* **openspec:** mark telemetry router contracts delivered ([8b5a2db](https://github.com/VforVitorio/F1-StratLab/commit/8b5a2db6cdd031e9971d878c8da6777334accec5))
-* **openspec:** mark telemetry router issue complete in dev ([291ba35](https://github.com/VforVitorio/F1-StratLab/commit/291ba356d1192b45b282a19c94d233e36f16d91a))
-* **openspec:** plan telemetry router type checks ([7f35d28](https://github.com/VforVitorio/F1-StratLab/commit/7f35d2821ab4d5efd375d0bb30406ef4eac435e2))
-* **openspec:** record telemetry audit decisions and evidence ([463ea4f](https://github.com/VforVitorio/F1-StratLab/commit/463ea4f85d806704177b698817f8485c445ebc84))
-* publish the pre-TFM roadmap and defer pit timing research ([020c2da](https://github.com/VforVitorio/F1-StratLab/commit/020c2daedaa593edb52dfd686ecd8491c85b2236))
-* **qa:** define visual regression coverage for Telemetry ([fd53d81](https://github.com/VforVitorio/F1-StratLab/commit/fd53d81cbcbca51d416e0b1be20d9b75d2c23539))
-* record CI timing and failure controls ([bdb56ef](https://github.com/VforVitorio/F1-StratLab/commit/bdb56ef5f225abfdc291c797e643cce93f82d6a3))
-* separate pit timing research from pre-TFM maintenance ([e353dc1](https://github.com/VforVitorio/F1-StratLab/commit/e353dc15585690d4e8869ed06c31b6a3144bc88b))
-* specify Telemetry brake, chat and simulation contracts ([3b75876](https://github.com/VforVitorio/F1-StratLab/commit/3b75876ff3a162e2c8721322dbbc65fe521670cd))
-* specify Telemetry responsiveness and cleanup checks ([643b561](https://github.com/VforVitorio/F1-StratLab/commit/643b5619939f47cdfea0ec3ca657396edac96115))
-* **telemetry:** specify session preferences and the isolated tutorial ([d3c7375](https://github.com/VforVitorio/F1-StratLab/commit/d3c73757f2913481a5e2f03273fd2605d7c324a8))
-
-
-### Continuous Integration
-
-* **telemetry:** pin the 37-state visual regression checks ([e32e6db](https://github.com/VforVitorio/F1-StratLab/commit/e32e6db20c91a1f5dd52170f7e3300d40ad240d5))
-* **telemetry:** promote the 37-state browser checks ([a7b4f85](https://github.com/VforVitorio/F1-StratLab/commit/a7b4f85a9868468b35fbb876055e8da98baa7a89))
+[Full changes since v2.7.17](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.17...v2.7.18)
 
 ## [2.7.17](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.16...v2.7.17) (2026-12-27)
 
