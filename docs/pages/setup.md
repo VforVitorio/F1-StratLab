@@ -240,7 +240,7 @@ graph TD
             NG[nginx<br/>serves the built SPA<br/>and reverse-proxies /api]
         end
         subgraph bsvc["backend service"]
-            API["uvicorn backend.main:app<br/>:8000, --reload"]
+            API["uvicorn backend.main:app<br/>:8000"]
         end
         NG -->|"/api -> backend:8000"| API
     end
@@ -259,7 +259,7 @@ The browser only talks to `:8501`; nginx reverse-proxies `/api` to the backend.
 
 `f1-webapp` wraps `docker compose up` on this file. `F1_STRAT_DATA_ROOT=/app/data` is what makes the container agree with a local checkout about where data lives.
 
-Two equivalent compose files exist, one at the repo root and one path-relative copy inside the submodule, both already mount volumes for live code reload and data access, so pick whichever working directory is convenient.
+Run Compose from the repository root or from `src/telemetry`. Both configurations mount the source and data directories. After editing backend code, run `docker compose restart backend` from the directory where you started the stack. For automatic reload during development, use the local Uvicorn command above.
 
 ### Root `docker-compose.yml`
 
