@@ -11,6 +11,36 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.18](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.17...v2.7.18) (2026-12-30)
+
+### What's new
+
+Open **Home → Set up session** to remember a year, Grand Prix, session and optional drivers. Choose **Help** from any page to explore six Bahrain 2025 examples. The tour leaves your session and chat draft in place and makes no model requests.
+
+Arcade now offers an optional 3D view and SL26 livery selection. Replay decisions use only information available at the decision cutoff. Radio alerts respect recognition times, and a failed refresh preserves the active season.
+
+### Faster comparisons
+
+The [Telemetry comparison benchmark](https://github.com/VforVitorio/F1_Telemetry_Manager/issues/137) measured the following changes in local Chromium with fixed data. The figures describe that benchmark, not a guarantee for every machine or race.
+
+| Measurement | Before | After | Reduction |
+| --- | ---: | ---: | ---: |
+| JavaScript transferred on direct Comparison entry | 555,763 B | 404,289 B | 27.3% |
+| Additional JavaScript from Home | 397,161 B | 245,701 B | 38.1% |
+| Median time to four charts and playback readiness | 482.2 ms | 412.8 ms | 14.4% |
+
+Comparison still waits for **Compare** before loading results.
+
+### Regression coverage
+
+Telemetry now checks [37 React states](https://github.com/VforVitorio/F1-StratLab/issues/1407) in isolated Chromium. The checks cover Dashboard, Comparison, Model Lab, Strategy, Race Analysis, Chat and light mode. A deliberate 24-pixel shift of the strategy banner failed the expected check.
+
+### Known issues
+
+The parent dependency scan still reports [PyArrow](https://osv.dev/GHSA-9v8h-qqgm-4m35) and [Bleach](https://osv.dev/GHSA-g75f-g53v-794x). This release does not upgrade those packages.
+
+[Full changes since v2.7.17](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.17...v2.7.18)
+
 ## [2.7.17](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.16...v2.7.17) (2026-12-27)
 
 ### Performance
