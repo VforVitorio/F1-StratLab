@@ -1,11 +1,12 @@
-"""Pin legacy Monte Carlo values and conditional specialist routing."""
+"""Pin Monte Carlo scores and routing with fixed specialist outputs."""
 
 from __future__ import annotations
 
 import pytest
 
-from tests.conftest import skip_no_tire_models as _skip_no_models
 from tests.mc.canned_outputs import canned_outputs as _canned_outputs
+
+pytestmark = pytest.mark.usefixtures("plan_agent_artifacts")
 
 # Seed 42 and 500 common draws. OVERCUT includes its stop cost.
 _GOLDEN_ALPHA_05 = {
@@ -21,7 +22,6 @@ _GOLDEN_ALPHA_05 = {
 # ---------------------------------------------------------------------------
 
 
-@_skip_no_models
 def test_mc_scores_match_the_frozen_golden():
     from src.agents.strategy_orchestrator import _run_mc_simulation
 
@@ -30,7 +30,6 @@ def test_mc_scores_match_the_frozen_golden():
     assert result == _GOLDEN_ALPHA_05
 
 
-@_skip_no_models
 def test_mc_is_deterministic_across_calls():
     from src.agents.strategy_orchestrator import _run_mc_simulation
 
@@ -40,7 +39,6 @@ def test_mc_is_deterministic_across_calls():
     assert first == second
 
 
-@_skip_no_models
 def test_alpha_1_reduces_score_to_expected_value():
     """score = alpha*E + (1-alpha)*P10, so alpha=1 must collapse score to E."""
     from src.agents.strategy_orchestrator import _run_mc_simulation
@@ -51,7 +49,6 @@ def test_alpha_1_reduces_score_to_expected_value():
         assert scores["score"] == pytest.approx(scores["E"]), strategy
 
 
-@_skip_no_models
 def test_alpha_0_reduces_score_to_p10():
     """alpha=0 must collapse score to the worst-case P10 (pure risk aversion)."""
     from src.agents.strategy_orchestrator import _run_mc_simulation
@@ -62,7 +59,6 @@ def test_alpha_0_reduces_score_to_p10():
         assert scores["score"] == pytest.approx(scores["P10"]), strategy
 
 
-@_skip_no_models
 def test_mc_pit_out_none_falls_back_to_conservative_prior():
     from dataclasses import replace
 
@@ -81,7 +77,6 @@ def test_mc_pit_out_none_falls_back_to_conservative_prior():
 # ---------------------------------------------------------------------------
 
 
-@_skip_no_models
 @pytest.mark.parametrize(
     "tire_warning,sc_prob,alerts,sc_active,expected",
     [
