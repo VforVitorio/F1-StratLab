@@ -5,8 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tests.conftest import HAS_TIRE_MODELS as _HAS_MODELS
 from tests.mc.canned_outputs import canned_outputs as _canned_outputs
+
+pytestmark = pytest.mark.usefixtures("plan_agent_artifacts")
 
 # FAR sits inside the sampled pit-loss support. AHEAD owes its stop.
 _RIVALS = [
@@ -88,26 +89,17 @@ def _projection_scores(alpha: float = 0.5, *, capture: dict | None = None) -> di
 
 
 # ---------------------------------------------------------------------------
-# Values — needs the model weights the canned outputs are shaped against
+# Values — score canned specialist outputs through the real projection path
 # ---------------------------------------------------------------------------
 
-pytestmark_values = pytest.mark.skipif(
-    not _HAS_MODELS,
-    reason="data/models/ not present (CI runner without model weights)",
-)
-
-
-@pytestmark_values
 def test_projection_scores_match_the_frozen_golden():
     assert _projection_scores() == _GOLDEN_PROJECTION_ALPHA_05
 
 
-@pytestmark_values
 def test_the_projection_is_deterministic_across_calls():
     assert _projection_scores() == _projection_scores()
 
 
-@pytestmark_values
 @pytest.mark.parametrize(("alpha", "key"), [(1.0, "E"), (0.0, "P10")])
 def test_alpha_collapses_the_score_onto_a_single_quantile(alpha, key):
     """Alpha 1 is pure expected value, alpha 0 is pure worst case."""
@@ -121,7 +113,6 @@ def test_alpha_collapses_the_score_onto_a_single_quantile(alpha, key):
 # Rejoin estimates reuse the candidate scorer's sampled pit loss.
 
 
-@pytestmark_values
 def test_the_capture_never_reaches_the_scored_return():
     watched: dict = {}
     with_capture = _projection_scores(capture=watched)
@@ -135,7 +126,6 @@ def test_the_capture_never_reaches_the_scored_return():
     assert set(watched) == {"pit_loss_s", "rival_states", "current_position"}
 
 
-@pytestmark_values
 def test_the_readout_prices_the_stop_the_candidates_were_scored_on(monkeypatch):
     from src.agents import position_projection
 
@@ -179,7 +169,6 @@ def test_the_readout_prices_the_stop_the_candidates_were_scored_on(monkeypatch):
     )
 
 
-@pytestmark_values
 def test_the_legacy_path_deposits_nothing():
     from src.agents.strategy_orchestrator import _run_mc_simulation
 

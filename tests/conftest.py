@@ -47,7 +47,7 @@ skip_no_tire_models = pytest.mark.skipif(
 
 @pytest.fixture(scope="module")
 def plan_agent_artifacts(tmp_path_factory):
-    """Supply import-time artifacts for plan tests that stub model inference."""
+    """Supply import-time artifacts for tests that pass fixed outputs to real scoring."""
     import joblib
     import pandas as pd
 

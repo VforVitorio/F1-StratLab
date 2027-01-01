@@ -127,6 +127,35 @@ jobs:
               for suite in suites for case in suite.findall("testcase") if case.find("skipped") is not None
           )
           print("Skipped by area", dict(by_area))
+          golden_minimums = {
+              "tests.mc.test_strategy_goldens": 11,
+              "tests.mc.test_projection_golden": 7,
+          }
+          golden_cases = [
+              case for suite in suites for case in suite.findall("testcase")
+              if case.get("classname", "") in golden_minimums
+          ]
+          golden_counts = Counter(case.get("classname", "") for case in golden_cases)
+          required_golden_ids = {
+              ("tests.mc.test_strategy_goldens", "test_mc_scores_match_the_frozen_golden"),
+              ("tests.mc.test_strategy_goldens", "test_mc_pit_out_none_falls_back_to_conservative_prior"),
+              ("tests.mc.test_projection_golden", "test_projection_scores_match_the_frozen_golden"),
+              ("tests.mc.test_projection_golden", "test_the_legacy_path_deposits_nothing"),
+          }
+          golden_ids = {
+              (case.get("classname", ""), case.get("name", "").split("[", 1)[0])
+              for case in golden_cases
+          }
+          missing_golden_ids = required_golden_ids - golden_ids
+          golden_skipped = [
+              case for case in golden_cases if case.find("skipped") is not None
+          ]
+          print("Monte Carlo goldens", dict(golden_counts), "skipped", len(golden_skipped))
+          assert all(golden_counts[module] >= minimum for module, minimum in golden_minimums.items()), (
+              f"Monte Carlo golden counts {dict(golden_counts)}, expected at least {golden_minimums}"
+          )
+          assert not missing_golden_ids, f"Required golden cases missing: {sorted(missing_golden_ids)}"
+          assert not golden_skipped, "Monte Carlo golden tests must execute, not skip"
           assert collected >= 2358, f"collected {collected}, expected at least 2358"
           assert executed >= 2071, f"executed {executed}, expected at least 2071"
           PY
