@@ -92,6 +92,7 @@ def _projection_scores(alpha: float = 0.5, *, capture: dict | None = None) -> di
 # Values — score canned specialist outputs through the real projection path
 # ---------------------------------------------------------------------------
 
+
 def test_projection_scores_match_the_frozen_golden():
     assert _projection_scores() == _GOLDEN_PROJECTION_ALPHA_05
 
