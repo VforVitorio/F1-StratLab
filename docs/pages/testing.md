@@ -176,7 +176,8 @@ The excluded checks remain explicit:
   whole test module was removed.
 - The parent repository carries a deterministic `mini_race.parquet` fixture;
   the telemetry submodule carries the FakeOpenAI server and recorded SSE
-  fixtures. Its latest hermetic run is 107 passed, 4 skipped, with no warnings.
+  fixtures. The hermetic run recorded during that pass had 107 passed, 4 skipped
+  and no warnings.
 - Interactive voice I/O is retired from the active tree. Team-radio audio and
   Whisper transcription remain active because they feed N29; the former voice
   implementation is preserved on the submodule's [`legacy_version` branch](https://github.com/VforVitorio/F1_Telemetry_Manager/tree/legacy_version).
@@ -186,7 +187,7 @@ The excluded checks remain explicit:
 The parent lock updates `accelerate` to 1.15.0 and `pytorch-lightning` to 2.6.6,
 uses Torch 2.13.0 with CUDA 13.0 on Windows and CPU wheels elsewhere, and removes
 unused `passlib` and `bcrypt`. Test environments use `httpx2` for Starlette's
-current `TestClient`. Filelock 4.2.7, SoupSieve 4.1.3, Tornado 6.6.1, and
+current `TestClient`. The current lock uses Filelock 4.3.0, SoupSieve 4.1.3, Tornado 6.6.1, and
 setuptools 84.2.1 address their locked dependency advisories. The project
 metadata carries the SoupSieve floor for wheel installs and the Tornado floor in
 the optional `dev` extra. Wheel `v2.7.6` was the first release to enforce those

@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/**"
       - "scripts/prerender_docs.mjs"
+      - "scripts/test_docs_routes.mjs"
       - ".github/workflows/docs.yml"
       - ".release-please-manifest.json"
       - "pyproject.toml"
@@ -41,6 +42,9 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Check documentation routes and anchors
+        run: node scripts/test_docs_routes.mjs
+
       - name: Prerender doc pages (crawlable HTML + real-URL sitemap + llms-full)
         # Renders each docs/pages/*.md to a real /<slug>/index.html with per-page
         # meta + JSON-LD so AI crawlers and Google see full content at real URLs
@@ -58,7 +62,7 @@ jobs:
             exit 1
           fi
           echo "Injecting version: ${VERSION}"
-          find _site -type f \( -name "*.jsx" -o -name "*.js" -o -name "*.html" -o -name "*.md" -o -name "*.css" \) \
+          find _site -type f \( -name "*.jsx" -o -name "*.js" -o -name "*.html" -o -name "*.md" -o -name "*.css" -o -name "*.txt" \) \
             -exec sed -i "s/__DOCS_VERSION__/${VERSION}/g" {} +
 
       - name: Configure git identity for gh-pages push

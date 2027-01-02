@@ -51,6 +51,6 @@ Match the prefix used in the commit:
 
 **Pull requests target `dev`, not `main`.** `main` is release-only: it is protected, and `release-please` tags from it. Work flows `feature branch -> dev -> main`, and only a promotion PR opens against `main`.
 
-CI runs `test-dev`, `lint-dev` and `typecheck-dev` on PRs to `dev`, with `-main` equivalents for promotions. The matching `pr-template-*` status validates the PR body. These contexts are not yet required by GitHub branch rules. Until the preflight succeeds on both bases and protection is applied, follow them manually.
+CI runs `test-dev`, `lint-dev` and `typecheck-dev` on PRs to `dev`, with `-main` equivalents for promotions. Select the pull request template for the base branch. GitHub currently lists no required status-check contexts for either branch and the repository does not publish a `pr-template-*` status.
 
-> **Two more references worth bookmarking.** The repo root carries [CONTRIBUTING.md](https://github.com/VforVitorio/F1-StratLab/blob/main/CONTRIBUTING.md) with the canonical contribution flow. For a code-level map of every module, open the [F1 StratLab DeepWiki](https://deepwiki.com/VforVitorio/F1-StratLab). It auto-regenerates on every push.
+> **Two more references worth bookmarking.** The repo root carries [CONTRIBUTING.md](https://github.com/VforVitorio/F1-StratLab/blob/main/CONTRIBUTING.md) with the canonical contribution flow. For another file-level view of the code, see the separately hosted [F1 StratLab DeepWiki](https://deepwiki.com/VforVitorio/F1-StratLab). Its refresh schedule is external to this repository.

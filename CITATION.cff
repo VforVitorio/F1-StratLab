@@ -9,10 +9,11 @@ authors:
 repository-code: https://github.com/VforVitorio/F1-StratLab
 url: https://docs.f1stratlab.com/
 abstract: >
-  Open-source multi-agent AI system for real-time Formula 1 race strategy
-  recommendations. Combines seven machine-learning models, six LangGraph
-  ReAct agents and one strategy orchestrator. Final-Degree Project on
-  Intelligent Systems Engineering at UIE.
+  Open-source system for replaying historical Formula 1 races and evaluating
+  strategy decisions. Six specialist agents provide evidence to an
+  orchestrator that scores eligible actions with Monte Carlo simulation.
+  Includes a command-line interface, Arcade replay and post-race web app.
+  Developed as a Final-Degree Project in Intelligent Systems Engineering at UIE.
 keywords:
   - formula-1
   - multi-agent
@@ -21,5 +22,5 @@ keywords:
   - machine-learning
   - thesis
 license: Apache-2.0
-version: 2.0.1
-date-released: 2026-07-22
+version: 2.7.18
+date-released: 2026-12-30

@@ -4,7 +4,7 @@
 
 Offline replay of a race from a stored parquet snapshot. It emits `lap_state`, the shared input to the strategy inference pipeline. N31 coordinates six specialist agents, each of which receives call-specific inputs.
 
-This is the **demo path** for the thesis defence. The live path will replace the iterator at the **v3.0.0** milestone ([roadmap](#/roadmap)) without touching any agent code, because agents only see `lap_state` dicts regardless of source.
+Replay supplied the demo for the thesis defence. The [v3.0.0 roadmap](#/roadmap) proposes live ingestion behind the same `lap_state` contract.
 
 ## Architecture
 

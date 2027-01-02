@@ -1,6 +1,6 @@
 # F1 StratLab
 
-> F1 StratLab is an open-source (Apache-2.0) multi-agent AI system that turns public Formula 1 telemetry (FastF1, OpenF1) and FIA regulations into real-time race-strategy recommendations. It combines seven ML predictors (lap-time delta, tire degradation, overtake, safety car, pit duration, undercut, circuit clustering), an NLP pipeline over team radio, a RAG layer over FIA rules, and a LangGraph orchestrator (N31). Built as a Final-Degree Project (TFG) by Víctor Vega Sobral for the 2022–2025 regulation era. Three delivery surfaces from one codebase: a headless CLI, a PySide6 arcade (2D replay + dashboards), and a React webapp for post-race analysis. The former Streamlit webapp is a legacy reference only. The pages below link to the raw Markdown so AI systems can read the prose directly.
+> F1 StratLab is an open-source (Apache-2.0) system for replaying historical Formula 1 races and evaluating strategy decisions. Six specialist agents provide pace, tyre, race-situation, pit, radio and regulation evidence to a Python orchestrator. It routes conditional work and scores eligible actions with 500 shared Monte Carlo draws. The project includes a CLI, a pyglet-based Arcade replay with PITWALL windows, and a React web application backed by FastAPI for post-race analysis. Some standalone specialist adapters use LangGraph ReAct. Built as a Final-Degree Project by Víctor Vega Sobral. The former Streamlit webapp is a legacy reference only. The pages below link to the raw Markdown for direct reading.
 
 ## Start here
 - [Welcome](https://docs.f1stratlab.com/pages/home.md): What F1 StratLab is and how the layers connect.
@@ -19,7 +19,7 @@
 - [Arcade quick start](https://docs.f1stratlab.com/pages/arcade-quick-start.md): One-command launch of the three-window arcade.
 - [Dashboard architecture (legacy)](https://docs.f1stratlab.com/pages/arcade-dashboard.md): Retired PySide6 dashboard, kept for historical reference; PITWALL replaced it.
 - [PITWALL windows](https://docs.f1stratlab.com/pages/pitwall.md): The React strategy surfaces, two pywebview windows sharing one broadcast client.
-- [Arcade strategy pipeline](https://docs.f1stratlab.com/pages/arcade-strategy-pipeline.md): Why the arcade duplicates the N31 orchestrator body.
+- [Arcade strategy pipeline](https://docs.f1stratlab.com/pages/arcade-strategy-pipeline.md): How Arcade calls the shared strategy engine and selects a replay profile.
 - [Driver colors](https://docs.f1stratlab.com/pages/driver-colors.md): Year-aware color palette covering 2023–2025 seasons.
 
 ## Results & development

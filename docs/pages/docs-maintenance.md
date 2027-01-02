@@ -1,6 +1,6 @@
 # Documentation maintenance
 
-How this documentation site is built, deployed and extended. Read this before adding new pages, changing the theme or pointing the site at a custom domain.
+GitHub Pages serves the documentation from the `gh-pages` branch. The repository keeps page Markdown, navigation and frontend scripts in `docs/`.
 
 ## Stack overview
 
@@ -74,15 +74,18 @@ A change to colours or fonts must update **both** repos:
 
 - `docs/**`
 - `scripts/prerender_docs.mjs`
+- `scripts/test_docs_routes.mjs`
 - `.github/workflows/docs.yml`
+- `.release-please-manifest.json`
+- `pyproject.toml`
 
 When any of these change on `main`, the workflow:
 
 1. Checks out the repo.
-2. Installs Node dependencies (`npm install marked`).
+2. Sets up Node.js, checks route and anchor handling, and installs `marked`.
 3. Stages `docs/` into `_site/`.
 4. Runs `node scripts/prerender_docs.mjs docs _site`, which renders each `docs/pages/*.md` to a crawlable `/<slug>/index.html` and also generates `sitemap.xml`, `llms-full.txt` and `404.html`.
-5. Replaces the `__DOCS_VERSION__` placeholder in the staged files with the current version from `pyproject.toml`.
+5. Fills the site's release-version marker in the staged files from `pyproject.toml`.
 6. Publishes `_site/` to the `gh-pages` branch via `peaceiris/actions-gh-pages@v4`.
 
 GitHub Pages picks up the new `gh-pages` commit and republishes the site, usually within 60 seconds.

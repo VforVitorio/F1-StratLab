@@ -518,6 +518,58 @@
   </div>
 </li>
 
+<li class="rl-item">
+  <div class="rl-dot done"></div>
+  <div class="rl-card">
+    <div class="rl-header">
+      <span class="rl-version"><span class="sr-only">Version: </span>v2.7.15</span>
+      <span class="rl-date"><span class="sr-only">Date: </span>2026-12-24</span>
+      <span class="rl-badge done-badge"><span class="sr-only">Status: </span>Shipped</span>
+    </div>
+    <p class="rl-title">Local ChatGPT plan access</p>
+    <p class="rl-summary">The CLI, Arcade and native Telemetry Chat share connected account and model settings. The <a href="https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.15" target="_blank" rel="noopener noreferrer">release notes</a> cover plan limits and inference profiles.</p>
+  </div>
+</li>
+
+<li class="rl-item">
+  <div class="rl-dot done"></div>
+  <div class="rl-card">
+    <div class="rl-header">
+      <span class="rl-version"><span class="sr-only">Version: </span>v2.7.16</span>
+      <span class="rl-date"><span class="sr-only">Date: </span>2026-12-26</span>
+      <span class="rl-badge done-badge"><span class="sr-only">Status: </span>Shipped</span>
+    </div>
+    <p class="rl-title">ChatGPT plan packaging fix</p>
+    <p class="rl-summary">Corrected package version metadata and test collection for ChatGPT plan support. See the <a href="https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.16" target="_blank" rel="noopener noreferrer">release notes</a>.</p>
+  </div>
+</li>
+
+<li class="rl-item">
+  <div class="rl-dot done"></div>
+  <div class="rl-card">
+    <div class="rl-header">
+      <span class="rl-version"><span class="sr-only">Version: </span>v2.7.17</span>
+      <span class="rl-date"><span class="sr-only">Date: </span>2026-12-27</span>
+      <span class="rl-badge done-badge"><span class="sr-only">Status: </span>Shipped</span>
+    </div>
+    <p class="rl-title">Faster Arcade replay preparation</p>
+    <p class="rl-summary">Arcade computes lap boundaries once per driver and checks whether older cached tyre windows agree with local timing. See the <a href="https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.17" target="_blank" rel="noopener noreferrer">release notes</a> for measured results.</p>
+  </div>
+</li>
+
+<li class="rl-item">
+  <div class="rl-dot done"></div>
+  <div class="rl-card">
+    <div class="rl-header">
+      <span class="rl-version"><span class="sr-only">Version: </span>v2.7.18</span>
+      <span class="rl-date"><span class="sr-only">Date: </span>2026-12-30</span>
+      <span class="rl-badge done-badge"><span class="sr-only">Status: </span>Shipped</span>
+    </div>
+    <p class="rl-title">Telemetry Help and optional Arcade 3D</p>
+    <p class="rl-summary">Home saves the session selection and Help opens six Bahrain 2025 examples. Arcade can open a Windows 3D view with an SL26 livery. Replay fixes align decisions with the information available at the cutoff. See the <a href="https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.18" target="_blank" rel="noopener noreferrer">release notes</a>.</p>
+  </div>
+</li>
+
 </ul>
 
 <p class="rl-section-label">Planned milestones</p>
@@ -604,7 +656,7 @@ Plan [2026 compatibility](https://github.com/VforVitorio/F1-StratLab/issues/193)
 - [#192](https://github.com/VforVitorio/F1-StratLab/issues/192). Ingest supported practice, qualifying, sprint qualifying, sprint, race and preseason sessions through the shared data cache and an era-aware Hugging Face layout. Record valid labels by session, validate the practice fuel estimator for tyre degradation and reconcile a full 2025 weekend against FastF1 within 5% per session or explain differences.
 - [#194](https://github.com/VforVitorio/F1-StratLab/issues/194). After the relevant prerequisites, compare RevIN, year embeddings, ShifTS and TAFAS with temporal ablations. Define cold starts, cluster pooling, mid-season refresh, calibration, acceptance and rollback against the previous model and accumulating 2026 holdouts. Keep PitLab separate.
 
-[PITWALL live gaps](https://github.com/VforVitorio/F1-StratLab/issues/931) depend on the observation contract in #282. Keep the lap-based display until a measured UTC anchor matches a known crossing. Compare OpenF1 intervals with replay timing, decide which of GAP and INT can refresh between laps, and label their source. Test stale samples and missing drivers. Melbourne 2025 covered 19 drivers at a median interval of 4.27 seconds.
+[PITWALL live gaps (#931)](https://github.com/VforVitorio/F1-StratLab/issues/931) was closed as not planned. PITWALL keeps the lap-based display. Reconsider sub-lap GAP and INT after the observation contract in #282 and a measured UTC anchor that matches a known crossing. Compare OpenF1 intervals with replay timing, label their source, and check stale samples and missing drivers. Melbourne 2025 covered 19 drivers at a median interval of 4.27 seconds.
 
 ## Deferred core proposals
 

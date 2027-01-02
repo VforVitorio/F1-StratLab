@@ -1,6 +1,6 @@
 # Arcade Quick Start
 
-> End-user guide for running the F1 StratLab arcade replay with the live strategy surfaces. Aimed at someone who has cloned the repository and wants everything on screen inside ten minutes.
+Arcade opens a pyglet race replay and, with strategy enabled, starts both PITWALL windows.
 
 One command launches everything. The arcade process owns the simulation loop and broadcasts merged state on a local TCP port; the follower surfaces subscribe and render.
 
@@ -15,9 +15,10 @@ One command launches everything. The arcade process owns the simulation loop and
 ## Prerequisites
 
 - Python `>=3.11.5,<3.13`. The project pins dependencies with `uv`.
-- Dependencies: run `uv sync` from the repo root. The lockfile pulls `arcade`, `pywebview`, `fastf1`, `langchain-openai`, the model stack (`xgboost`, `lightgbm`, `torch`), and the NLP stack (`transformers`, `sentence-transformers`, `setfit`). No manual install steps required beyond `uv sync`.
+- Run `uv sync` from the repo root. The lockfile includes `arcade`, `pywebview`, `fastf1`, `langchain-openai`, the model stack (`xgboost`, `lightgbm`, `torch`) and the NLP stack (`transformers`, `sentence-transformers`, `setfit`).
+- For a source checkout, [build PITWALL](#/pitwall#launching) before opening the strategy windows. Release wheels include the built bundle. Windows, Linux and macOS need OpenGL and a platform webview. Linux also needs WebKitGTK.
 - Select `chatgpt` for your ChatGPT plan, `lmstudio` for local inference or `openai` for the paid API. Only the API provider requires `OPENAI_API_KEY`. Use `--no-llm` for deterministic strategy.
-- Race data cache: the replay reads `data/raw/{year}/{Location}/laps.parquet` and optionally `weather.parquet`. The parquet files are produced by FastF1 on first run. Expect a 20-40 second delay on the first launch of a round.
+- The replay reads `data/raw/{year}/{Location}/laps.parquet` and optionally `weather.parquet`. FastF1 populates the cache on first use. Cold preparation varies by race, network and cache state.
 - Vector store (optional): the N30 RAG agent reads a local Qdrant index under `data/rag/`. If missing, the orchestrator degrades gracefully, regulation lookups return an empty context. Run `python scripts/build_rag_index.py` once to build it.
 
 ## Optional 3D view on Windows
@@ -86,10 +87,10 @@ If setup is missing, rerun `f1-chatgpt` and start the replay again. The plan nev
 
 ## One-command launch
 
-From the repository root:
+From the prepared repository root, launch deterministic strategy with the two PITWALL windows.
 
 ```bash
-python -m src.arcade.main --viewer --year 2025 --round 3 --driver VER --team "Red Bull Racing" --driver2 LEC --strategy
+python -m src.arcade.main --viewer --year 2025 --round 3 --driver VER --team "Red Bull Racing" --driver2 LEC --strategy --no-llm
 ```
 
 What happens:

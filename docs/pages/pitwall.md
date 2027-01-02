@@ -10,12 +10,9 @@ screenshots under `documents/dev_docs/migration/pitwall/`.
 
 ## Desktop surface, web technology
 
-The distinction matters and it was a deliberate decision.
-
-What renders inside those windows is React, ECharts and CSS in a real Chromium
-engine. What surrounds them is a native OS window, because the host process is
-Python and [pywebview](https://pywebview.flowrl.com/) embeds the browser engine
-in one.
+The Python host uses [pywebview](https://pywebview.flowrl.com/) to embed the
+platform browser engine in each native window. React and ECharts render the
+charts inside it. Linux requires WebKitGTK.
 
 The alternative (a page in a browser, served by a relay) was designed first
 and rejected for a concrete reason: **a browser cannot open a raw TCP socket**,
@@ -39,15 +36,15 @@ desktop.
 
 ## Launching
 
-Nothing extra to run. `f1-arcade --strategy` (or `python -m src.arcade.main …
---strategy`) spawns it.
+With the UI built, `f1-arcade --strategy` (or `python -m src.arcade.main …
+--strategy`) starts both follower windows. Add `--no-llm` for deterministic strategy.
 
 The first launch of any given race builds its replay telemetry, which takes
 minutes, so the menu reports the stages while a worker thread does the work.
 `f1-prefetch --year 2025` runs that same preparation for a whole season ahead
 of time, and skips the rounds already cached. That skip tests for the file, not
-for its version, so after a release that changes the replay format the stale
-rounds read as cached; `--force` rebuilds them.
+for version compatibility. `--force` checks cached rounds and rebuilds rejected
+replays. `--refresh` requests a new replay from FastF1.
 
 To develop against an already-running arcade:
 
@@ -56,9 +53,9 @@ python -m src.pitwall
 ```
 
 The UI is a Vite project under `src/pitwall/ui/`. It ships as built static
-files, so a source checkout needs `npm install && npm run build` in that
-directory once before the windows have anything to show, and the entry point
-says so rather than opening blank.
+files. In a source checkout, run `npm ci` and then `npm run build` in that
+directory. The entry point reports a missing bundle before opening a window.
+Run `f1-pitwall` to attach to an existing Arcade broadcast.
 
 ## The two windows
 

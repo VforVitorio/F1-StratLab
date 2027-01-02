@@ -6,7 +6,8 @@
   submodule has its own Python 3.11-3.12 requirement.
 - Node.js 20.19+ or 22.12+ and npm (for the React and PITWALL builds / dev servers)
 - Docker and Docker Compose (for containerized deployment)
-- LM Studio or OpenAI API key (for LLM-powered agents)
+- LM Studio for local inference, an OpenAI API key for API billing, or an eligible ChatGPT account for native plan access. Data browsing and deterministic strategy work without an LLM.
+- OpenGL and a platform webview for Arcade. Linux needs WebKitGTK to show the PITWALL windows.
 
 ## Local development
 
@@ -168,8 +169,9 @@ Create a `.env` file at the repo root:
 | `F1_LLM_PROVIDER` | for LLM runs | unset | Choose `chatgpt` for native plan usage, `openai` for the API or `lmstudio` for local models. |
 | `OPENAI_API_KEY` | only for `openai` | unset | Paid API key. ChatGPT plan users sign in through the browser. |
 | `F1_STRAT_DATA_ROOT` | no | repo `data/` | Override the data directory. Any writable directory name is supported. |
-| `F1_API_KEY` | no | unset | Shared secret for the `X-API-Key` header. Unset = unauthenticated (safe only on a loopback bind, see `F1_HOST` below) |
-| `F1_HOST` | no | `127.0.0.1` | Host expected by the startup auth guard and used by the backend Dockerfile. It must match any Uvicorn `--host` override |
+| `F1_API_KEY` | no | unset | Shared secret for external API access. Without a key, requests must come from loopback or the private Compose network. |
+| `F1_HOST` | no | `127.0.0.1` | Direct Uvicorn bind address checked by the startup guard. Compose binds `0.0.0.0` inside its private network. |
+| `F1_PUBLISH_HOST` | no | `127.0.0.1` | Compose host interface for the backend port. Publishing beyond loopback requires `F1_API_KEY`. The web app stays on loopback. |
 | `F1_MCP_ENABLED` | no | `false` | Mount the external `/mcp` Streamable-HTTP endpoint. The chat pipeline uses the same tools in-process regardless |
 | `F1_CHAT_MAX_TOKENS` | no | `2048` | Server-side cap on completion tokens per chat turn |
 | `F1_LLM_TIMEOUT` | no | `120` seconds for LM Studio, `60` for OpenAI | Telemetry chat request timeout. Set a finite value greater than 0 and at most 86,400 seconds. |
@@ -191,13 +193,11 @@ uv run --project src/telemetry python -m uvicorn backend.main:app --app-dir src/
 
 Verify at `http://localhost:8000/docs` (Swagger UI).
 
-> **Keep the Compose stack on a trusted host.**
-> `enforce_startup_security()` reads `F1_HOST`, not Uvicorn's actual command-line
-> `--host`. Both Compose files pass `--host 0.0.0.0` and publish the backend and
-> web app ports on all host interfaces. They leave `F1_HOST` at its loopback
-> default. With `F1_API_KEY` unset, that configuration bypasses the guard and
-> exposes an unauthenticated API on the published ports. The local command
-> above binds directly to loopback.
+> Compose binds the backend to `0.0.0.0` inside its private network so the web
+> container can reach it. The API host port is published on
+> `F1_PUBLISH_HOST`, which defaults to `127.0.0.1`. The web app is also
+> published on loopback. The startup guard refuses a non-loopback API
+> publication when `F1_API_KEY` is unset. Keep the defaults for local use.
 
 ### 5. Run the web app
 
@@ -215,7 +215,7 @@ Set `F1_LLM_PROVIDER=lmstudio` and serve a model at `http://localhost:1234/v1`. 
 
 ## Native Telemetry with a ChatGPT plan
 
-The same commands work in Windows PowerShell, Linux Bash and macOS Zsh. Use the paired Telemetry submodule and a current Node.js installation. From the parent repository root, prepare the backend and build the web interface once.
+The commands below use the same syntax in Windows PowerShell, Linux Bash and macOS Zsh. Use the paired Telemetry submodule and meet the Node.js version listed above. From the parent repository root, prepare the backend and build the web interface once.
 
 ```sh
 uv sync --project src/telemetry --locked
