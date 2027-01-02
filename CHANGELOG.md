@@ -13,21 +13,21 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 ## [2.7.19](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.18...v2.7.19) (2027-01-02)
 
+### Race strategy checks
+
+CI now runs 18 Monte Carlo regression cases even when trained model weights are unavailable. Eleven cover strategy scoring and seven cover position projection. The tests use fixed specialist outputs and the production scorer. The default 500 shared draws and race decisions are unchanged.
 
 ### Documentation
 
-* complete pre-TFM documentation and site checks ([56d889c](https://github.com/VforVitorio/F1-StratLab/commit/56d889cf834742dcff80802a0953a04ff7d7827c))
-* finalize pre-TFM maintenance handoff ([c39c57c](https://github.com/VforVitorio/F1-StratLab/commit/c39c57c60b4804901eadb903d3d7770395e28a45))
-* **openspec:** record golden gate completion ([eafae88](https://github.com/VforVitorio/F1-StratLab/commit/eafae884a9a9f952bd5727e0a9bc01b8b5e79d96))
-* **openspec:** record golden gate completion ([6804870](https://github.com/VforVitorio/F1-StratLab/commit/68048707f26a1e901564895dfff7d39313f6c52d))
-* preserve deferred research criteria in both roadmaps ([9ef9512](https://github.com/VforVitorio/F1-StratLab/commit/9ef9512eeca9011a935fad51a08cf9960dadb7c5))
-* preserve deferred research criteria in both roadmaps ([d91ade6](https://github.com/VforVitorio/F1-StratLab/commit/d91ade6fbbb3877e1703208389facf94a4f3e841))
-* promote pre-TFM documentation to main ([e05c3af](https://github.com/VforVitorio/F1-StratLab/commit/e05c3afd27ffdb58d46c818abc8c487526dfcc97))
-* promote pre-TFM OpenSpec status ([c99c200](https://github.com/VforVitorio/F1-StratLab/commit/c99c20079be92defe250bde02bb9df7fad125c17))
-* publish deferred research criteria ([540d876](https://github.com/VforVitorio/F1-StratLab/commit/540d87648be3483b95afd0290c9d23b5c388c593))
-* record pre-TFM deployment and handoff ([e67441d](https://github.com/VforVitorio/F1-StratLab/commit/e67441d31649216889260c1881923839e71835e1))
-* record pre-TFM deployment and handoff ([519d159](https://github.com/VforVitorio/F1-StratLab/commit/519d15985b172aba2256d570cebf19e0ca06fb7c))
-* update pre-TFM guides and verify site routes ([c393052](https://github.com/VforVitorio/F1-StratLab/commit/c3930520861cec8197521aaa0e20453f1d967261))
+- Links to sections now open the requested heading after the page loads. The [strategy guide](https://docs.f1stratlab.com/multi-agent/) explains when each specialist runs and how the orchestrator scores pit options.
+- The [installation guide](https://docs.f1stratlab.com/getting-started/) distinguishes the release wheel with bundled PITWALL assets from a source build. The web app still requires a checkout with Telemetry.
+- Both roadmaps retain the criteria for revisiting pit timing, model costs and 2026 season support.
+
+### Maintenance
+
+PITWALL development tools and the OSV scanning workflows were updated. The full dependency scan still flags PyArrow and Bleach. This patch leaves the Python runtime dependencies unchanged.
+
+[Full comparison](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.18...v2.7.19)
 
 ## [2.7.18](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.17...v2.7.18) (2026-12-30)
 
