@@ -14,10 +14,11 @@ function parseHash() {
   // No hash route: fall back to the real path so prerendered URLs like
   // /architecture/ render the right page on a direct visit (not home).
   const p = location.pathname.match(/^\/([a-z0-9-]+)\/?$/);
+  const heading = h && !h.startsWith("#/") ? h.slice(1) : null;
   if (p && window.PAGE_MAP && window.PAGE_MAP[p[1]]) {
-    return { slug: p[1], openGraph: false, heading: null };
+    return { slug: p[1], openGraph: false, heading };
   }
-  return { slug: "home", openGraph: false, heading: null };
+  return { slug: "home", openGraph: false, heading };
 }
 
 function App() {
@@ -136,6 +137,7 @@ function App() {
               React.createElement(window.TagChips, { page, onOpenGraph: openGraph }),
               React.createElement(window.MarkdownArticle, {
                 slug,
+                heading: route.heading,
                 onTOC: setTocItems,
               }),
               React.createElement(window.PageFooter, {

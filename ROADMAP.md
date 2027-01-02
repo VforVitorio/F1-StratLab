@@ -8,9 +8,9 @@ Timeline: legacy closure May 2025; TFG active development Feb 2026 - Apr 2026; t
 
 ## Overview
 
-This project develops an intelligent multi-agent system for Formula 1 telemetry analysis and race strategy optimization. The system integrates FastF1/OpenF1 historical telemetry, eight ML predictive models with circuit clustering, a coordinated multi-agent architecture using LangGraph, RAG-based FIA regulation knowledge, and three delivery surfaces (CLI, Arcade replay, and a React web app backed by FastAPI). Kafka + WebSocket streaming was descoped during v0.12.
+F1 StratLab replays historical Formula 1 telemetry and produces per-lap strategy recommendations. Six specialist agents provide evidence to a Python orchestrator, which routes conditional work and scores eligible actions with a shared 500-draw Monte Carlo simulation. The system uses FastF1 and OpenF1 data, FIA regulation retrieval, a CLI, Arcade with PITWALL, and a React web application backed by FastAPI. Live Kafka and WebSocket ingestion remains deferred.
 
-**Key Technologies:** FastAPI, React, Vite, TypeScript, FastMCP, XGBoost, LightGBM, PyTorch, LangGraph, Qdrant, BGE-M3, Arcade
+**Key Technologies:** FastAPI, React, Vite, TypeScript, FastMCP, XGBoost, LightGBM, PyTorch, LangChain, LangGraph adapters, Qdrant, BGE-M3, Arcade
 
 ---
 
@@ -635,9 +635,11 @@ Code freeze of the TFG software. Consolidates the interfaces closed in v0.12.0 (
 
 ## Next core releases (planned milestones)
 
-**Current release:** [v2.7.11](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.11), published 2026-12-11. The root dependency lock no longer includes vulnerable `orjson`, and Compose services bind to loopback by default.
+[v2.7.18](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.18) was published on 2026-12-30. It shipped Telemetry session setup and Help, optional Arcade 3D and SL26 liveries, and fixes for replay cutoffs, radio timing and failed refreshes. The [v2.7.19 release PR](https://github.com/VforVitorio/F1-StratLab/pull/1581) is open and unpublished.
 
-Core milestones after the current release, in order. Versions are targets, not commitments: directions, not deadlines. Tracked as GitHub milestones on the repo.
+[v2.7.17](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.17) shipped faster replay preparation and cache validation. [v2.7.15](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.15) introduced local ChatGPT plan access for CLI, Arcade and Telemetry. [v2.7.16](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.16) corrected the package version metadata and test collection for that support. In [v2.7.11](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.11), published 2026-12-11, the root dependency lock dropped vulnerable `orjson` and Compose services began binding to loopback by default.
+
+The remaining core milestones are tracked on GitHub. Versions are targets.
 
 **Numbers here are provisional by construction.** `release-please` derives the published version
 from the commits that actually land, so a sprint that ships first consumes the next number. That
@@ -678,7 +680,7 @@ Plan [2026 compatibility](https://github.com/VforVitorio/F1-StratLab/issues/193)
 - [#192](https://github.com/VforVitorio/F1-StratLab/issues/192). Ingest supported practice, qualifying, sprint qualifying, sprint, race and preseason sessions through the shared data cache and an era-aware Hugging Face layout. Record valid labels by session, validate the practice fuel estimator for tyre degradation and reconcile a full 2025 weekend against FastF1 within 5% per session or explain differences.
 - [#194](https://github.com/VforVitorio/F1-StratLab/issues/194). After the relevant prerequisites, compare RevIN, year embeddings, ShifTS and TAFAS with temporal ablations. Define cold starts, cluster pooling, mid-season refresh, calibration, acceptance and rollback against the previous model and accumulating 2026 holdouts. Keep PitLab separate.
 
-[PITWALL live gaps](https://github.com/VforVitorio/F1-StratLab/issues/931) depend on the observation contract in #282. Keep the lap-based display until a measured UTC anchor matches a known crossing. Compare OpenF1 intervals with replay timing, decide which of GAP and INT can refresh between laps, and label their source. Test stale samples and missing drivers. Melbourne 2025 covered 19 drivers at a median interval of 4.27 seconds.
+[PITWALL live gaps (#931)](https://github.com/VforVitorio/F1-StratLab/issues/931) was closed as not planned. PITWALL keeps the lap-based display. Reconsider sub-lap GAP and INT after the observation contract in #282 and a measured UTC anchor that matches a known crossing. Compare OpenF1 intervals with replay timing, label their source, and check stale samples and missing drivers. Melbourne 2025 covered 19 drivers at a median interval of 4.27 seconds.
 
 ## Deferred proposals
 

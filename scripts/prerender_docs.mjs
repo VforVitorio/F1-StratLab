@@ -42,7 +42,24 @@ function loadPages(navPath) {
 }
 
 // ---- Markdown → HTML ------------------------------------------------------
-marked.setOptions({ gfm: true, breaks: false });
+const renderer = new marked.Renderer();
+renderer.heading = (text, level, raw) => `<h${level} id="${slugify(raw)}">${text}</h${level}>\n`;
+marked.setOptions({ gfm: true, breaks: false, renderer });
+
+// Keep generated heading IDs aligned with docs/app/markdown.js.
+function slugify(value) {
+  let stripped = value.toLowerCase();
+  for (let before = null; before !== stripped; ) {
+    before = stripped;
+    stripped = stripped.replace(/<[^>]+>/g, "");
+  }
+  return stripped
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+}
 
 function renderMarkdown(md) {
   return marked.parse(md);
@@ -53,8 +70,22 @@ function renderMarkdown(md) {
 // URLs. Only rewrites slugs that are real pages; leaves #/graph and anchors alone.
 function rewriteInternalLinks(html, validSlugs) {
   return html.replace(/href="#\/([a-z0-9-]+)(#[^"]*)?"/g, (m, slug, hash) =>
-    validSlugs.has(slug) ? `href="/${slug}/${hash || ""}"` : m
+    validSlugs.has(slug) ? `href="${slug === "home" ? "/" : `/${slug}/`}${hash || ""}"` : m
   );
+}
+
+function assertPrerenderContracts() {
+  const slugs = new Set(["home", "setup"]);
+  const rewritten = rewriteInternalLinks(
+    '<a href="#/home">Home</a><a href="#/setup#native-chatgpt-plan">Setup</a>',
+    slugs,
+  );
+  if (rewritten !== '<a href="/">Home</a><a href="/setup/#native-chatgpt-plan">Setup</a>') {
+    throw new Error("internal route rewriting contract failed");
+  }
+  if (!renderMarkdown("## Native ChatGPT plan").includes('<h2 id="native-chatgpt-plan">')) {
+    throw new Error("heading anchor generation contract failed");
+  }
 }
 
 // ---- per-page <head> ------------------------------------------------------
@@ -190,6 +221,7 @@ function buildLlmsFull(pages, docsDir) {
 
 // ---- main -----------------------------------------------------------------
 function run() {
+  assertPrerenderContracts();
   const pages = loadPages(join(docsDir, "app", "nav.js"));
   const shell = readFileSync(join(docsDir, "index.html"), "utf8");
   const validSlugs = new Set(pages.map((p) => p.slug));

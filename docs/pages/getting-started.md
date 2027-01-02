@@ -1,8 +1,8 @@
 # Getting started
 
-**F1 StratLab is an open-source (Apache-2.0) multi-agent AI system for real-time Formula 1 race strategy**, combining seven ML models, six LangGraph sub-agents and one orchestrator. This page covers installation, for what it does and how it is wired, see the [architecture overview](#/architecture).
+**F1 StratLab is an open-source (Apache-2.0) multi-agent system for Formula 1 race replay and strategy decision support.** Six specialist agents feed an orchestrator that scores eligible actions and returns a recommendation. For more on the system, see the [architecture overview](#/architecture).
 
-Three ways to get F1 StratLab running locally, from fastest to deepest.
+The CLI runs strategy in a terminal, Arcade replays the race with PITWALL, and Telemetry opens post-race analysis in the browser.
 
 <p align="center">
   <video src="/assets/demo/arcade-demo.mp4" poster="/assets/demo/arcade-demo-poster.jpg" width="760" autoplay loop muted playsinline preload="metadata" aria-label="F1 StratLab Arcade replay in action"></video>
@@ -29,10 +29,11 @@ floor for Jupyter. Wheel `v2.7.5` does not carry those bounds; each wheel keeps
 the metadata from its release. See [INSTALL.md](https://github.com/VforVitorio/F1-StratLab/blob/main/INSTALL.md)
 for the override needed with a downloaded wheel.
 
-After install, seven console entry points are available:
+The installation provides eight console entry points.
 
 ```bash
 f1-strat       # interactive launcher (recommended starting point)
+f1-chatgpt     # connect an account and choose plan models
 f1-sim         # headless CLI simulation against a saved race
 f1-arcade      # pyglet 2D replay plus the two PITWALL windows
 f1-webapp      # source checkout, native ChatGPT or Docker Compose
@@ -43,8 +44,10 @@ f1-pitwall     # attach the two PITWALL windows to an arcade already running
 
 The wheel includes the `f1-webapp` command, but it cannot launch the web app
 by itself because the wheel does not include `docker-compose.yml`. The entry
-point wraps `docker compose up`; `uv run f1-webapp` starts the stack from a
-source checkout with its submodule initialized. The root `.env` is optional for data browsing.
+point wraps `docker compose up` for local or API inference and data browsing.
+`uv run f1-webapp` starts the stack from a source checkout with its submodule
+initialized. The native ChatGPT plan mode serves the built app on loopback.
+The root `.env` is optional for data browsing.
 Copy `.env.example` to `.env` to persist a provider.
 
 `f1-prefetch` exists because the first launch of any given race builds its replay telemetry, which takes minutes. It runs the same preparation the arcade menu runs, for a whole season or a rounds spec, so the wait can be paid in advance rather than while somebody is waiting to watch:
@@ -65,9 +68,12 @@ If any round fails and the run has no verified replays, prefetch returns exit co
 
 `f1-eval` and `f1-pitwall` are developer tools rather than end-user surfaces. The first writes versioned markdown and JSON reports under `documents/eval_reports/` (`f1-eval registry`, `f1-eval rag`, `f1-eval calibration`, `f1-eval all`, ...); the second opens the PITWALL windows against an arcade process that is already running, which is how the UI is developed without restarting the replay.
 
+Run `f1-strat --doctor` to check the local installation without fetching models.
 The CLI bootstraps models and common reference data on first use. Arcade reads
 those model files from the local cache and fetches race and radio data as
-needed. On a fresh cache, run a one-lap `f1-sim` command with `--no-llm` and
+needed. A source install with Arcade followers must build PITWALL before the
+`uv tool install` command. Release wheels include the built bundle.
+On a fresh cache, run a one-lap `f1-sim` command with `--no-llm` and
 `--no-real-radios` before enabling `--strategy` in Arcade. Arcade does not
 download model weights. A source checkout stores assets under `data/`; a
 global tool install uses `~/.f1-strat/data/`.
@@ -89,7 +95,7 @@ uv sync --all-extras
 
 The source-only `dev` dependency group retains Experta for archived rule-engine notebooks. The published wheel and its optional `dev` extra omit it because active commands do not import the legacy engine.
 
-`uv sync` reads `pyproject.toml`, resolves the lockfile and pulls the CUDA-routed PyTorch wheel automatically **on Windows**. Everything else, Linux and macOS included, resolves to the CPU wheel: CI runners and CPU-only Linux boxes were downloading about 5 GB of unused CUDA libraries, so the markers were narrowed deliberately (`pyproject.toml`, #251). A Linux GPU box opts back in by editing those markers.
+`uv sync` reads `pyproject.toml`, resolves the lockfile and pulls the CUDA-routed PyTorch wheel automatically **on Windows**. Everything else, Linux and macOS included, resolves to the CPU wheel: CI runners and CPU-only Linux boxes were downloading about 5 GB of unused CUDA libraries, so the markers were narrowed deliberately (`pyproject.toml`, #251). Linux also selects `xgboost-cpu==3.2.0`. The macOS lock includes wheels for macOS 14+ on Apple Silicon. Arcade needs OpenGL and a platform webview. Linux requires WebKitGTK for PITWALL.
 
 `uv sync --all-extras` does not cover one notebook. `N19_sentiment_vader.ipynb` is the VADER sentiment baseline that RoBERTa replaced, so nothing on the three surfaces reaches it, and nltk was dropped from the dependencies rather than waived against an advisory with no patched release (#1176). That notebook runs with `uv run --with nltk jupyter lab`.
 
@@ -109,7 +115,7 @@ the 2025 season.
 
 On Windows, Linux or macOS, run `uv run --locked f1-chatgpt` from the checkout. Choose an authorized account or **Continue with ChatGPT**, then approve access in the browser. Choose a model from your account and type a supported reasoning level. Press Enter to use the model default. Answer **N** to share these settings with the orchestrator or **Y** to configure it separately.
 
-Setup sends no prompts. Check [ChatGPT usage limits](https://chatgpt.com/settings/usage) before running a race. Connected apps may use extra credits if you allow it.
+Setup sends no prompts. Model availability depends on the connected account. A plan limit stops the affected request without switching to the paid API. Connected apps may use extra credits when enabled in [ChatGPT usage settings](https://chatgpt.com/settings/usage).
 
 - For the interactive CLI, run `uv run --locked f1-strat` and select ChatGPT.
 - For one scripted lap, run `uv run --locked f1-sim Lusail NOR McLaren --laps 8-8 --profile fast --provider chatgpt`.

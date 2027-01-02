@@ -9,10 +9,10 @@ servers. Alongside the role I'm pursuing a Master's in Artificial
 Intelligence Research (AEPIA / UIMP). F1 StratLab was my Final-Degree
 Project, defended in June 2026 with a 10/10 grade and Distinction
 (Matricula de Honor) and unanimously recommended by the tribunal for
-publication as a research article: an open-source multi-agent AI for
-real-time Formula 1 race strategy, built end-to-end from telemetry
-ingestion and ML modelling to a LangGraph orchestrator and three
-operator surfaces. I built it to see how far a single thesis could push
+publication as a research article: an open-source system for Formula 1
+race replay and strategy decision support. The thesis combined telemetry
+ingestion, machine-learning models and a LangGraph-based multi-agent
+prototype. I built it to see how far a single thesis could push
 a digital twin of an F1 race.
 
 ## Where to find me
@@ -26,15 +26,12 @@ a digital twin of an F1 race.
 
 ## About the project
 
-F1 StratLab is a multi-agent system that turns a live (or replayed)
-Formula 1 race into actionable strategy. Seven ML models cover the
-quantitative core, lap-time delta, tire degradation with MC Dropout,
-overtake probability, safety-car prior, pit duration and undercut
-success, and feed six LangGraph sub-agents (pace, tire, race
-situation, pit strategy, radio, RAG) which a single orchestrator
-(N31) fuses into a
-Pydantic-typed decision per lap: action, pace target, risk level,
-and a plan for the next pit window.
+F1 StratLab replays Formula 1 sessions and produces a strategy
+recommendation for each eligible lap. Six specialist agents cover pace,
+tyre degradation, race situation, pit strategy, radio and FIA regulations.
+The N31 orchestrator routes conditional work and compares eligible actions
+using 500 shared Monte Carlo draws. Depending on the selected profile, it
+may also use a language model to synthesize the recommendation.
 
 The same engine drives three operator surfaces: a React web app
 for analysts (backed by a FastAPI/MCP API for programmatic access and
