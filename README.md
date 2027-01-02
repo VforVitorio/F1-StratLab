@@ -42,7 +42,7 @@ F1 StratLab is an open-source multi-agent AI platform for Formula 1 race replay 
 
 ## What it is
 
-The current release is [v2.7.18](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.18), published on 30 December 2026.
+The current release is [v2.7.19](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.19), published on 2 January 2027.
 
 In Formula 1, strategic decisions must be made within seconds while juggling weather, tire wear, track position, and fuel. **F1 StratLab** packages a multi-agent AI system (six specialised agents coordinated by an orchestrator) plus a 2D race replay and a post-race analytics UI into a single repository. Data comes from FastF1 and OpenF1; models span XGBoost, TCN + MC Dropout, LightGBM, RoBERTa / SetFit / BERT-large, Whisper, and FIA RAG over Qdrant.
 

@@ -635,6 +635,8 @@ Code freeze of the TFG software. Consolidates the interfaces closed in v0.12.0 (
 
 ## Next core releases (planned milestones)
 
+[v2.7.19](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.19) adds checks for 18 Monte Carlo regression cases and fixes links to sections in the documentation.
+
 [v2.7.18](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.18) was published on 2026-12-30. It shipped Telemetry session setup and Help, optional Arcade 3D and SL26 liveries, and fixes for replay cutoffs, radio timing and failed refreshes.
 
 [v2.7.17](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.17) shipped faster replay preparation and cache validation. [v2.7.15](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.15) introduced local ChatGPT plan access for CLI, Arcade and Telemetry. [v2.7.16](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.16) corrected the package version metadata and test collection for that support. In [v2.7.11](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.11), published 2026-12-11, the root dependency lock dropped vulnerable `orjson` and Compose services began binding to loopback by default.
