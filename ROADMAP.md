@@ -635,7 +635,7 @@ Code freeze of the TFG software. Consolidates the interfaces closed in v0.12.0 (
 
 ## Next core releases (planned milestones)
 
-[v2.7.18](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.18) was published on 2026-12-30. It shipped Telemetry session setup and Help, optional Arcade 3D and SL26 liveries, and fixes for replay cutoffs, radio timing and failed refreshes. The [v2.7.19 release PR](https://github.com/VforVitorio/F1-StratLab/pull/1581) is open and unpublished.
+[v2.7.18](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.18) was published on 2026-12-30. It shipped Telemetry session setup and Help, optional Arcade 3D and SL26 liveries, and fixes for replay cutoffs, radio timing and failed refreshes.
 
 [v2.7.17](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.17) shipped faster replay preparation and cache validation. [v2.7.15](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.15) introduced local ChatGPT plan access for CLI, Arcade and Telemetry. [v2.7.16](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.16) corrected the package version metadata and test collection for that support. In [v2.7.11](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.11), published 2026-12-11, the root dependency lock dropped vulnerable `orjson` and Compose services began binding to loopback by default.
 
@@ -668,11 +668,22 @@ The radio alert audit ([#306](https://github.com/VforVitorio/F1-StratLab/issues/
 
 **After the TFM.** Revisit [pit timing research (#724)](https://github.com/VforVitorio/F1-StratLab/issues/724) when evidence available before pit entry can establish that a team could choose when to stop. Of 573 events, four had forced windows and 569 lacked a confirmed choice. The [evidence review](https://github.com/VforVitorio/F1-StratLab/blob/main/documents/audits/DESIGN_724_final_decision.md) keeps the current scorer and both five-lap windows unchanged. Validate future tyre costs and legal alternatives before proposing any change.
 
-Usage measurement ([#262](https://github.com/VforVitorio/F1-StratLab/issues/262)) and prompt caching ([#265](https://github.com/VforVitorio/F1-StratLab/issues/265)) under [#261](https://github.com/VforVitorio/F1-StratLab/issues/261) remain deferred. Neither blocks the TFM.
+Rebuild the [#715 cohort](https://github.com/VforVitorio/F1-StratLab/issues/715) using only pre-entry evidence. Report unknown and masked windows separately from missed calls, including the 81 unresolved cases in the 150-event review. Repeat the comparison if eligibility or the horizon changes. The 12.85 s mean absolute error measures uncertainty in the tyre cost estimate. It cannot tell us how much time a driver lost.
+
+Freeze each action before sampling outcomes. Compare legal continuations with zero, one or several required stops across both scoring paths. Preserve the 500 draws and their order, the cliff cost cap and pending rival stops. Evaluate deterministic and rich recommendations separately. Changing production scoring requires evidence on both discretionary stops and continuation costs, followed by separate approval.
+
+The [cost and latency review (#261)](https://github.com/VforVitorio/F1-StratLab/issues/261) delivered provider safeguards (#263), model selection (#264) and streaming feedback (#266). The following measurements can wait until after the TFM.
+
+1. [Measure usage (#262)](https://github.com/VforVitorio/F1-StratLab/issues/262). Start with `token_meter.py` and `scripts/llm_cost_probe.py`. Count each specialist, orchestrator, chat, summary and retry attempt once, including streamed calls. Reconcile recorded responses offline, including cache hits and missing usage. Report latency, input, output and cached tokens per race and chat by provider and model. Separate startup from steady state and distinguish local runs, plan usage and API charges. Cite dated prices and currency or mark costs unknown. Paid measurements require separate approval.
+2. [Reduce repeat work (#265)](https://github.com/VforVitorio/F1-StratLab/issues/265). Reuse summaries only for identical history in the same conversation. Test edits, resets, concurrent chats and failed summaries. Keep untrusted text out of system instructions. Check provider cache rules before moving stable prefixes first or compacting radio JSON. Preserve evidence and event order. Compare calls, cache hits, latency and cost on identical inputs. Require #209 before adopting N31 changes. Keep the existing path if quality drops or savings are negligible.
 
 The v2.8 Rival Agent will live in a separate Git submodule and use 2025 races. Freeze the 24-race benchmark ([#210](https://github.com/VforVitorio/F1-StratLab/issues/210)), build reproducible response data ([#247](https://github.com/VforVitorio/F1-StratLab/issues/247)) and define what a pit wall can observe ([#282](https://github.com/VforVitorio/F1-StratLab/issues/282)). Compare how rivals might respond if our driver stops now or stays out. Display forecasts in PITWALL only after validation ([#286](https://github.com/VforVitorio/F1-StratLab/issues/286)).
 
 ### Model adaptation and live gaps
+
+For [#193](https://github.com/VforVitorio/F1-StratLab/issues/193), compare a real 2026 race with a 2025 control on supported telemetry, replay and evaluation paths without paid inference. Record the commit, FIA revisions, driver, source, model versions and inputs. Check team, circuit and compound identifiers, clusters, stint limits, N12 features, DRS and overtaking modes. Trace radio and regulation terms where used. Check warnings, explicit refusals, silent defaults and future data leakage. Report missing data separately. Replay success alone cannot establish prediction quality.
+
+Keep the specialist and orchestrator roles, 500 draws and one decision per eligible lap. Require regression tests and green CI on main for confirmed defects, and record evidence for exclusions. Track live ingestion and RadioGate vocabulary separately.
 
 Plan [2026 compatibility](https://github.com/VforVitorio/F1-StratLab/issues/193) well after the Rival Agent TFM. Consider a dedicated release for data compatibility, model retraining, validation and rollback. The version and date remain open. The public strategy CLI stays on 2025. Retain the following proposals from [#189](https://github.com/VforVitorio/F1-StratLab/issues/189).
 
