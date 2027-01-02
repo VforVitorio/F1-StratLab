@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <!-- FOUC guard: each deployed page ships prerendered HTML inside #root (for
+       crawlers / no-JS). React mounts with createRoot (replace, not hydrate),
+       so without this the raw placeholder flashes before the app renders. Mark
+       JS as available so docs.css can hide that placeholder until React mounts.
+       Crawlers run no JS, so they keep the prerendered content. Safety net:
+       reveal it again if React never mounts. -->
+  <script>
+    (function () {
+      var d = document.documentElement;
+      d.classList.add("js");
+      setTimeout(function () { d.classList.remove("js"); }, 3000);
+
+      /* The theme, stamped before the first paint.
+         It shares this block with the .js gate because both have the same deadline: land before
+         the body paints. A stored choice wins over the system preference, which is only the
+         opening guess. Both reads are wrapped, because a browser set to block site data throws on
+         the property access itself rather than returning null.
+         This runs before the stylesheet links below, so the page paints in the right colour
+         rather than painting dark and correcting. prerender_docs.mjs uses this file verbatim as
+         the shell for all 22 routes, so the guard covers every one of them. */
+      var stored = null;
+      try { stored = localStorage.getItem("f1sl.docs.theme"); } catch (e) {}
+      var theme = stored === "light" || stored === "dark" ? stored
+        : window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      d.setAttribute("data-theme", theme);
+    })();
+  </script>
+
+  <title>Strategy pipeline · F1 StratLab docs</title>
+  <meta name="description" content="The shared run_lap engine behind all three surfaces, and its two profiles." />
+
+  <!-- Canonical -->
+  <link rel="canonical" href="https://docs.f1stratlab.com/arcade-strategy-pipeline/" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://docs.f1stratlab.com/arcade-strategy-pipeline/" />
+  <meta property="og:title" content="Strategy pipeline · F1 StratLab docs" />
+  <meta property="og:description" content="The shared run_lap engine behind all three surfaces, and its two profiles." />
+  <meta property="og:image" content="https://docs.f1stratlab.com/assets/og-card.jpg" />
+  <meta property="og:image:alt" content="F1 StratLab documentation banner with purple gradient and the F1 StratLab wordmark" />
+  <meta property="og:site_name" content="F1 StratLab Documentation" />
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:url" content="https://docs.f1stratlab.com/arcade-strategy-pipeline/" />
+  <meta name="twitter:title" content="Strategy pipeline · F1 StratLab docs" />
+  <meta name="twitter:description" content="The shared run_lap engine behind all three surfaces, and its two profiles." />
+  <meta name="twitter:image" content="https://docs.f1stratlab.com/assets/og-card.jpg" />
+
+  <!-- Structured data — entity graph for AI/search discovery.
+       Global (site-level) graph: lives in the shell so it ships in the initial
+       HTML and survives client-side rendering. Per-page TechArticle/BreadcrumbList
+       is added by the deploy-time prerender step (see .github/workflows/docs.yml). -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://docs.f1stratlab.com/#website",
+        "url": "https://docs.f1stratlab.com/",
+        "name": "F1 StratLab Documentation",
+        "description": "Open-source system for Formula 1 race replay and strategy decision support. Architecture, agent API, Arcade and deployment guides.",
+        "inLanguage": "en",
+        "about": { "@id": "https://docs.f1stratlab.com/#software" },
+        "publisher": { "@id": "https://docs.f1stratlab.com/#author" }
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "@id": "https://docs.f1stratlab.com/#software",
+        "name": "F1 StratLab",
+        "alternateName": "F1 Strategy Manager",
+        "description": "System for replaying historical Formula 1 races and evaluating strategy decisions. Six specialist agents provide evidence to a Python orchestrator that routes conditional work and scores eligible actions with Monte Carlo simulation.",
+        "url": "https://f1stratlab.com",
+        "codeRepository": "https://github.com/VforVitorio/F1-StratLab",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "programmingLanguage": "Python",
+        "applicationCategory": "DeveloperApplication",
+        "author": { "@id": "https://docs.f1stratlab.com/#author" },
+        "sameAs": [
+          "https://github.com/VforVitorio/F1-StratLab",
+          "https://deepwiki.com/VforVitorio/F1-StratLab",
+          "https://huggingface.co/datasets/VforVitorio/f1-strategy-dataset"
+        ]
+      },
+      {
+        "@type": "Person",
+        "@id": "https://docs.f1stratlab.com/#author",
+        "name": "Víctor Vega Sobral",
+        "alternateName": "VforVitorio",
+        "url": "https://victorvegasobral.com",
+        "jobTitle": "Intelligent Systems Engineering student; AI & Data Intern",
+        "affiliation": "UIE Campus Coruña",
+        "sameAs": [
+          "https://github.com/VforVitorio",
+          "https://www.linkedin.com/in/victorvegasobral/",
+          "https://huggingface.co/VforVitorio",
+          "https://victorvegasobral.com",
+          "https://f1stratlab.com"
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <!-- Theme color (mobile browsers). One tag, no media query: a manual theme choice cannot be
+       expressed as prefers-color-scheme, and both values here used to be the same dark hex
+       anyway. components.js keeps it in step with data-theme. -->
+  <meta name="theme-color" content="#0c0d14" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <!-- Inter (body) uses display=swap; the secondary display families use
+       display=optional so they never hold up first paint. Split into two
+       requests so each family can set its own font-display. -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=optional" rel="stylesheet" />
+
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/docs.css" />
+
+  <!-- Favicon — F1 StratLab brand icon -->
+  <link rel="icon" type="image/png" href="/assets/favicon.png" />
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Strategy pipeline",
+  "name": "Strategy pipeline",
+  "description": "The shared run_lap engine behind all three surfaces, and its two profiles.",
+  "url": "https://docs.f1stratlab.com/arcade-strategy-pipeline/",
+  "inLanguage": "en",
+  "isPartOf": {
+    "@id": "https://docs.f1stratlab.com/#website"
+  },
+  "about": {
+    "@id": "https://docs.f1stratlab.com/#software"
+  },
+  "author": {
+    "@id": "https://docs.f1stratlab.com/#author"
+  },
+  "speakable": {
+    "@type": "SpeakableSpecification",
+    "cssSelector": [
+      "h1",
+      ".prerender-content > p"
+    ]
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://docs.f1stratlab.com/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Strategy pipeline",
+      "item": "https://docs.f1stratlab.com/arcade-strategy-pipeline/"
+    }
+  ]
+}
+</script>
+</head>
+<body>
+  <div id="root"><main class="prerender-content">
+<h1 id="strategy-pipeline-the-shared-engine">Strategy Pipeline, the shared engine</h1>
+<p><code>src/strategy/inference/engine.py::run_lap</code> is the shared strategy engine for
+<code>f1-strat</code>, <code>f1-sim</code>, Arcade and backend race simulation. The engine supports
+<code>rich</code>, <code>fast</code> and <code>no-llm</code>. The single-lap <code>/recommend</code> endpoint calls
+<code>run_strategy_orchestrator_from_state</code> directly.</p>
+<h2 id="call-paths">Call paths</h2>
+<pre><code class="language-mermaid">graph LR
+    subgraph cli[&quot;CLI&quot;]
+        subgraph parent[&quot;f1-strat parent&quot;]
+            C1[&quot;2025 preflight&quot;] --&gt;|validated selection| C2[&quot;Worker supervisor&quot;]
+        end
+        subgraph child[&quot;Worker process · one provider mode&quot;]
+            C3[&quot;Worker loop&quot;] --&gt;|validated arguments| C4[&quot;simulate.py · fresh run state&quot;]
+        end
+        C2 --&gt;|RUN over private pipe| C3
+        C3 --&gt;|READY and run replies| C2
+        C2 -. eligible startup failure before RUN .-&gt; C5[&quot;One-shot f1-sim · PMV or shared runner&quot;]
+    end
+    subgraph arc[&quot;Arcade&quot;]
+        A1[SimConnector thread] --&gt;|prepare race| AS[strategy_setup.py]
+        A1 --&gt;|collect radio and race control| AC[strategy_context.py]
+        A1 --&gt;|check eligibility| AP[strategy_policy.py]
+        A1 --&gt;|eligible lap| A2[strategy_pipeline.py]
+    end
+    subgraph web[&quot;Backend API&quot;]
+        W1[React SPA] --&gt;|HTTP| W2[&quot;/api/v1/strategy/recommend&quot;]
+        W4[Simulation API client] --&gt;|POST with SSE response| W3[&quot;/api/v1/strategy/simulate&quot;]
+    end
+
+    C4 --&gt;|lap inputs| ENG
+    C5 --&gt;|lap inputs| ENG
+    A2 --&gt;|lap inputs| ENG
+    W3 --&gt;|lap inputs| ENG
+
+    ENG[&quot;run_lap wrapper&lt;br/&gt;input scoping + profile&quot;]
+    W2 -. direct endpoint call .-&gt; N31[&quot;Standalone N31 adapter&lt;br/&gt;routing · agents · Monte Carlo · synthesis&quot;]
+    ENG --&gt;|rich or fast profile| ONLINE[&quot;Shared N31 stages&lt;br/&gt;direct specialists · routing · Monte Carlo · profile-specific synthesis&quot;]
+    ENG --&gt;|no-llm profile| OFF[&quot;Deterministic agents&lt;br/&gt;Monte Carlo with pit priors · deterministic synthesis&quot;]
+    N31 --&gt;|returns| OUT[StrategyRecommendation]
+    ONLINE --&gt;|returns| OUT
+    OFF --&gt;|returns| OUT
+</code></pre>
+<p>The wizard reuses a live worker for the same provider mode and replaces it
+on a mode change. The one-shot <code>f1-sim</code> fallback is available for eligible
+startup failures before <code>RUN</code> sending begins. The ChatGPT plan mode has no
+one-shot fallback.</p>
+<p>The wrapper scopes the laps frame to the GP, applies the decision-lap data
+cutoff and accepts caller-owned decision memory. The stateless <code>/recommend</code>
+handler builds its own <code>RaceState</code> and uses the standalone agent adapters.
+That path shares N31 routing, scoring and assembly code with the engine.</p>
+<pre><code>src/strategy/inference/engine.py
+    run_lap(race_state, laps_df, lap_state=None, *, profile=&quot;rich&quot;,
+            return_agent_outputs=True, memory=None, rich_interval=None)
+        -&gt; tuple[StrategyRecommendation, dict | None, dict[str, float]]
+</code></pre>
+<ul>
+<li><code>StrategyRecommendation</code> carries the 14-field decision.</li>
+<li><code>agent_outputs</code> includes <code>pace_out</code>, <code>tire_out</code>, <code>situation_out</code>, <code>radio_out</code>, <code>pit_out</code>, <code>regulation_context</code>, <code>rag</code>, <code>active</code>, <code>guardrail_reason</code> and <code>pit_exit</code>. PITWALL renders cards and charts from these outputs.</li>
+<li>Stage timings are wall-clock seconds per stage. Arcade logs them at DEBUG level.</li>
+</ul>
+<p>The result types live in the agent modules. See the <a href="/agents-api/">agents API reference</a> for the public <code>*_from_state</code> adapters.</p>
+<h2 id="profiles">Profiles</h2>
+<table>
+<thead>
+<tr>
+<th>profile</th>
+<th>what runs</th>
+<th>use it for</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>rich</code></td>
+<td>Direct specialist inference, routed N28/N30, specialist explanations where applicable, N31 synthesis</td>
+<td>Default for <code>run_lap</code> and Arcade online</td>
+</tr>
+<tr>
+<td><code>fast</code></td>
+<td>Direct specialist inference and routed N28/N30. Only N31 calls the LLM, on events or at the synthesis interval</td>
+<td>Event-driven synthesis</td>
+</tr>
+<tr>
+<td><code>no-llm</code></td>
+<td>Local N25/N26/N27/N29, routing flags, Monte Carlo with pit priors, deterministic guardrails. N28 and N30 are skipped</td>
+<td>Provider-free inference</td>
+</tr>
+</tbody></table>
+<p>All three profiles score each eligible lap they receive on the same default
+budget of 500 shared draws. N26 can also use its own 50 dropout samples to
+estimate tyre uncertainty. In <code>fast</code>, quiet laps use the current Monte Carlo
+winner with deterministic guardrails. With caller-owned memory, N31
+synthesizes on the first or a nonconsecutive lap, on changes to routing, the
+Monte Carlo winner, tyre warnings or neutralisation, on new alerts, or at the
+interval set by <code>F1_STRAT_FAST_INTERVAL</code> (default 4 laps). A pit winner
+without N28 evidence also triggers synthesis. Without memory it synthesizes
+on each call.</p>
+<p>The shared engine passes a <code>memory_block</code> to N31 when the caller provides
+history. The argument-forwarding test
+<code>tests/engine/test_engine_threads_every_argument.py</code> checks which inputs
+reach synthesis and assembly.</p>
+<h2 id="the-arcade-delegates">The arcade delegates</h2>
+<p><code>src/arcade/strategy_pipeline.py::run_strategy_pipeline</code> selects the engine
+profile through <code>replay_profile</code>. Offline mode takes precedence over
+<code>F1_STRAT_PROFILE</code>, and the online path resolves a launch provider for the
+duration of the lap.</p>
+<pre><code class="language-python">profile = replay_profile(no_llm=no_llm)
+interval = arcade_interval() if profile == &quot;rich&quot; and memory is not None else None
+rich_options = {&quot;rich_interval&quot;: interval} if interval is not None else {}
+with _lap_provider(provider, no_llm=no_llm):
+    rec, agent_outputs, timings = run_lap(
+        race_state, laps_df, lap_state, profile=profile, memory=memory, **rich_options
+    )
+return rec, agent_outputs
+</code></pre>
+<p><code>memory</code> is the <code>DecisionMemory</code> for this replay. With
+<code>F1_STRAT_RICH_CADENCE=1</code>, Arcade can reuse a still-valid rich synthesis
+between model calls. Set <code>F1_STRAT_RICH_INTERVAL</code> to 3, 4 or 5 laps (default
+4). Specialist results and scores are fresh on each evaluated lap.</p>
+<h2 id="why-this-replaced-a-duplicate">Why this replaced a duplicate</h2>
+<p>Arcade delegates to the shared engine after its copy of the orchestrator
+drifted and crashed (#166). <code>src/simulation/race_state_manager.py</code> supplies
+the replay&#39;s lap inputs and handles missing values, elapsed-time gaps and
+the live roster.</p>
+<h2 id="simconnector-threading">SimConnector threading</h2>
+<p><code>F1ArcadeView._init_strategy_layer</code> starts one <code>SimConnector</code> thread per replay.
+The thread owns playback waits, manual activation and decision memory. Arcade
+and PITWALL read snapshots of the same locked <code>StrategyState</code>.</p>
+<ol>
+<li>The connector loads the race via <code>strategy_setup</code>, publishes <code>StartEventDTO</code>,
+then warms the models and loads optional radio data in that order.</li>
+<li><code>ReplayContext</code> reads <code>RadioPipelineRunner</code> once per lap and updates its
+<code>RaceControlStateTracker</code>,
+including laps before the selected range. A Safety Car deployment can
+therefore affect a later lap even when inference skipped the deployment lap.</li>
+<li><code>strategy_policy</code> checks playback lag and incomplete data. The <code>no-llm</code>
+profile also wakes on manual activation, tracked SC/VSC, raw track status
+or an admissible stop on this lap or the next. The next-lap check uses
+lap number and tyre age, without reading the next recorded row.</li>
+<li>On eligible laps the connector passes the canonical race state, featured
+data, raw lap and decision memory to <code>run_strategy_pipeline</code>. Monte Carlo
+needs the raw lap for position projections. A successful call publishes
+one <code>LapDecisionDTO</code> and appends it to history under the same lock.</li>
+</ol>
+<p>Escape and the window close button both request strategy cancellation,
+stop the broadcast and terminate the PITWALL companion.</p>
+<h2 id="why-not-sse-from-the-backend">Why not SSE from the backend</h2>
+<p>Arcade runs strategy in-process and publishes to PITWALL over its TCP
+broadcast. Phase 3.5 retired its <code>httpx.stream</code> consumer of
+<code>GET /api/v1/strategy/simulate/stream</code> and removed the need to start
+<code>uvicorn</code> alongside Arcade. API clients can stream a backend simulation
+with <code>POST /api/v1/strategy/simulate</code>.</p>
+<h2 id="smoke-test">Smoke test</h2>
+<pre><code class="language-bash"># CLI path
+f1-sim Melbourne VER &quot;Red Bull Racing&quot; --no-llm
+
+# Arcade path
+python -m src.arcade.main --viewer --year 2025 --round 3 --driver VER --team &quot;Red Bull Racing&quot; --strategy --no-llm
+</code></pre>
+<p>With the required race data and local models installed, both replays should
+reach lap 2 without tracebacks. Arcade may skip early strategy decisions
+while its offline wake gate is closed.</p>
+
+</main></div>
+
+  <!-- React (pinned + integrity) — production builds: smaller, faster, no dev warnings -->
+  <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous"></script>
+
+  <!-- Markdown + diagrams + syntax highlighting -->
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/prism.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-python.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-bash.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-json.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-yaml.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-typescript.min.js"></script>
+
+  <!-- App — plain React.createElement scripts (no JSX, no Babel, no build step).
+       Loaded in dependency order; they share window globals. -->
+  <script src="/app/nav.js?v=11"></script>
+  <script src="/app/markdown.js?v=9"></script>
+  <script src="/app/components.js?v=10"></script>
+  <script src="/app/graph.js?v=9"></script>
+  <script src="/app/home.js?v=7"></script>
+  <script src="/app/main.js?v=7"></script>
+
+  <!-- Cloudflare Web Analytics -->
+  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "990410867d3e4ee5afb262861e771b0e"}'></script>
+</body>
+</html>

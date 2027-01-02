@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <!-- FOUC guard: each deployed page ships prerendered HTML inside #root (for
+       crawlers / no-JS). React mounts with createRoot (replace, not hydrate),
+       so without this the raw placeholder flashes before the app renders. Mark
+       JS as available so docs.css can hide that placeholder until React mounts.
+       Crawlers run no JS, so they keep the prerendered content. Safety net:
+       reveal it again if React never mounts. -->
+  <script>
+    (function () {
+      var d = document.documentElement;
+      d.classList.add("js");
+      setTimeout(function () { d.classList.remove("js"); }, 3000);
+
+      /* The theme, stamped before the first paint.
+         It shares this block with the .js gate because both have the same deadline: land before
+         the body paints. A stored choice wins over the system preference, which is only the
+         opening guess. Both reads are wrapped, because a browser set to block site data throws on
+         the property access itself rather than returning null.
+         This runs before the stylesheet links below, so the page paints in the right colour
+         rather than painting dark and correcting. prerender_docs.mjs uses this file verbatim as
+         the shell for all 22 routes, so the guard covers every one of them. */
+      var stored = null;
+      try { stored = localStorage.getItem("f1sl.docs.theme"); } catch (e) {}
+      var theme = stored === "light" || stored === "dark" ? stored
+        : window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      d.setAttribute("data-theme", theme);
+    })();
+  </script>
+
+  <title>Multi-agent system · F1 StratLab docs</title>
+  <meta name="description" content="N25–N31 agents, MoE routing, MC simulation, LLM synthesis." />
+
+  <!-- Canonical -->
+  <link rel="canonical" href="https://docs.f1stratlab.com/multi-agent/" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://docs.f1stratlab.com/multi-agent/" />
+  <meta property="og:title" content="Multi-agent system · F1 StratLab docs" />
+  <meta property="og:description" content="N25–N31 agents, MoE routing, MC simulation, LLM synthesis." />
+  <meta property="og:image" content="https://docs.f1stratlab.com/assets/og-card.jpg" />
+  <meta property="og:image:alt" content="F1 StratLab documentation banner with purple gradient and the F1 StratLab wordmark" />
+  <meta property="og:site_name" content="F1 StratLab Documentation" />
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:url" content="https://docs.f1stratlab.com/multi-agent/" />
+  <meta name="twitter:title" content="Multi-agent system · F1 StratLab docs" />
+  <meta name="twitter:description" content="N25–N31 agents, MoE routing, MC simulation, LLM synthesis." />
+  <meta name="twitter:image" content="https://docs.f1stratlab.com/assets/og-card.jpg" />
+
+  <!-- Structured data — entity graph for AI/search discovery.
+       Global (site-level) graph: lives in the shell so it ships in the initial
+       HTML and survives client-side rendering. Per-page TechArticle/BreadcrumbList
+       is added by the deploy-time prerender step (see .github/workflows/docs.yml). -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://docs.f1stratlab.com/#website",
+        "url": "https://docs.f1stratlab.com/",
+        "name": "F1 StratLab Documentation",
+        "description": "Open-source system for Formula 1 race replay and strategy decision support. Architecture, agent API, Arcade and deployment guides.",
+        "inLanguage": "en",
+        "about": { "@id": "https://docs.f1stratlab.com/#software" },
+        "publisher": { "@id": "https://docs.f1stratlab.com/#author" }
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "@id": "https://docs.f1stratlab.com/#software",
+        "name": "F1 StratLab",
+        "alternateName": "F1 Strategy Manager",
+        "description": "System for replaying historical Formula 1 races and evaluating strategy decisions. Six specialist agents provide evidence to a Python orchestrator that routes conditional work and scores eligible actions with Monte Carlo simulation.",
+        "url": "https://f1stratlab.com",
+        "codeRepository": "https://github.com/VforVitorio/F1-StratLab",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "programmingLanguage": "Python",
+        "applicationCategory": "DeveloperApplication",
+        "author": { "@id": "https://docs.f1stratlab.com/#author" },
+        "sameAs": [
+          "https://github.com/VforVitorio/F1-StratLab",
+          "https://deepwiki.com/VforVitorio/F1-StratLab",
+          "https://huggingface.co/datasets/VforVitorio/f1-strategy-dataset"
+        ]
+      },
+      {
+        "@type": "Person",
+        "@id": "https://docs.f1stratlab.com/#author",
+        "name": "Víctor Vega Sobral",
+        "alternateName": "VforVitorio",
+        "url": "https://victorvegasobral.com",
+        "jobTitle": "Intelligent Systems Engineering student; AI & Data Intern",
+        "affiliation": "UIE Campus Coruña",
+        "sameAs": [
+          "https://github.com/VforVitorio",
+          "https://www.linkedin.com/in/victorvegasobral/",
+          "https://huggingface.co/VforVitorio",
+          "https://victorvegasobral.com",
+          "https://f1stratlab.com"
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <!-- Theme color (mobile browsers). One tag, no media query: a manual theme choice cannot be
+       expressed as prefers-color-scheme, and both values here used to be the same dark hex
+       anyway. components.js keeps it in step with data-theme. -->
+  <meta name="theme-color" content="#0c0d14" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <!-- Inter (body) uses display=swap; the secondary display families use
+       display=optional so they never hold up first paint. Split into two
+       requests so each family can set its own font-display. -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=optional" rel="stylesheet" />
+
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/docs.css" />
+
+  <!-- Favicon — F1 StratLab brand icon -->
+  <link rel="icon" type="image/png" href="/assets/favicon.png" />
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Multi-agent system",
+  "name": "Multi-agent system",
+  "description": "N25–N31 agents, MoE routing, MC simulation, LLM synthesis.",
+  "url": "https://docs.f1stratlab.com/multi-agent/",
+  "inLanguage": "en",
+  "isPartOf": {
+    "@id": "https://docs.f1stratlab.com/#website"
+  },
+  "about": {
+    "@id": "https://docs.f1stratlab.com/#software"
+  },
+  "author": {
+    "@id": "https://docs.f1stratlab.com/#author"
+  },
+  "speakable": {
+    "@type": "SpeakableSpecification",
+    "cssSelector": [
+      "h1",
+      ".prerender-content > p"
+    ]
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://docs.f1stratlab.com/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Multi-agent system",
+      "item": "https://docs.f1stratlab.com/multi-agent/"
+    }
+  ]
+}
+</script>
+</head>
+<body>
+  <div id="root"><main class="prerender-content">
+<h1 id="multi-agent-strategy-architecture-n25-n31">Multi-Agent Strategy Architecture (N25-N31)</h1>
+<p>Six specialists (N25-N30) supply evidence to the strategy orchestrator (N31). The system takes a per-lap <code>lap_state</code> and returns a typed <code>StrategyRecommendation</code>.</p>
+<h2 id="purpose">Purpose</h2>
+<p>The pipeline combines model inference, deterministic routing and Monte Carlo scoring. The replay profile determines when a language model explains specialist results or synthesizes the final decision. Some standalone specialist adapters use LangGraph ReAct.</p>
+<h2 id="system-overview">System overview</h2>
+<pre><code class="language-mermaid">graph TD
+    RSM[RaceStateManager] --&gt;|lap_state dict| ORCH[Strategy Orchestrator N31]
+
+    subgraph &quot;Layer 1: always-on agents&quot;
+        N25[N25 Pace Agent&lt;br/&gt;XGBoost + Bootstrap CI]
+        N26[N26 Tire Agent&lt;br/&gt;TireDegTCN + MC Dropout]
+        N27[N27 Race Situation Agent&lt;br/&gt;LightGBM Overtake + SC]
+        N29[N29 Radio Agent&lt;br/&gt;RoBERTa + SetFit + BERT NER]
+    end
+
+    subgraph &quot;Layer 1: conditional agents (MoE routing)&quot;
+        N28[N28 Pit Strategy Agent&lt;br/&gt;N15 Quantiles + N16 Undercut]
+        N30[N30 RAG Agent&lt;br/&gt;Qdrant + BGE-M3]
+    end
+
+    ORCH --&gt; N25
+    ORCH --&gt; N26
+    ORCH --&gt; N27
+    ORCH --&gt; N29
+
+    N26 --&gt;|warning_level == PIT_SOON| N28
+    N29 --&gt;|PROBLEM or WARNING alert| N28
+    N27 --&gt;|SC probability above 0.30 by default| N30
+    N29 --&gt;|WARNING intent or RCM RED_FLAG / TIME_PENALTY alert| N30
+    N28 --&gt;|always when N28 active| N30
+    N27 --&gt;|sc_currently_active routes regardless of thresholds| N28
+    N27 --&gt;|sc_currently_active routes regardless of thresholds| N30
+
+    subgraph &quot;Layer 2: Monte Carlo simulation&quot;
+        MC[&quot;500 shared draws across up to 4 eligible candidates&lt;br/&gt;N26 cliff / N27 SC / N28 pit and undercut or priors&lt;br/&gt;N25 pace_i draw retained for RNG order, not scored&lt;br/&gt;STAY_OUT / PIT_NOW / UNDERCUT / OVERCUT&lt;br/&gt;score = alpha * E + (1-alpha) * P10&quot;]
+    end
+
+    subgraph &quot;Layer 3: synthesis&quot;
+        LLM[Provider client with_structured_output&lt;br/&gt;_LLMSynthesis, 12 fields]
+        DET[Deterministic synthesis on offline and quiet fast laps]
+        REUSE[Still-valid prior rich synthesis, Arcade opt-in]
+    end
+
+    N25 --&gt;|pace_i draw only, not scored| MC
+    N26 --&gt;|cliff distribution| MC
+    N27 --&gt;|SC distribution| MC
+    N28 --&gt;|pit and undercut distributions| MC
+    MC --&gt;|when profile and cadence call the model| LLM
+    MC --&gt;|Monte Carlo winner and guardrails| DET
+    MC --&gt;|fresh scores with reusable synthesis| REUSE
+    N29 --&gt; LLM
+    N30 --&gt; LLM
+    LLM --&gt;|N31 adds MC scores + N30 context| REC[StrategyRecommendation, 14 fields]
+    DET --&gt;|N31 adds MC scores + available N30 context| REC
+    REUSE --&gt;|N31 adds current MC scores + N30 context| REC
+</code></pre>
+<p>Each evaluated lap runs N25 Pace, N26 Tire, N27 Race Situation and N29 Radio.
+The standalone RSM adapter runs N25 and N27 together, then N26 and N29 in
+sequence. The shared online engine uses that schedule by default.
+<code>F1_STRAT_PARALLEL_AGENTS=1</code> enables four-way scheduling in <code>fast</code>. In
+<code>rich</code>, that opt-in applies to <code>chatgpt</code> and standard <code>openai</code>. LM Studio
+and custom OpenAI endpoints keep the pairwise schedule in <code>rich</code>. A lap
+that initializes the radio models also keeps the pairwise schedule.</p>
+<p>N28 routes on <code>warning_level == PIT_SOON</code>, a PROBLEM or WARNING radio alert,
+or an active SC or VSC. N30 routes whenever N28 does, when N27&#39;s
+<code>sc_prob_3lap</code> exceeds <code>CFG.sc_prob_threshold</code> (0.30 by default), or when
+N29 delivers a WARNING intent, RED_FLAG or TIME_PENALTY alert. N29 treats both
+RCM events as safety flags and forwards them as alerts. In <code>no-llm</code>, N31
+reports the routing flags and skips N28 and N30 execution.</p>
+<p>The Monte Carlo uses 500 shared draws for eligible candidates from STAY_OUT,
+PIT_NOW, UNDERCUT and OVERCUT. N26 cliff, N27 neutralisation and N28 pit and
+undercut inputs inform the payoff. The N25 pace draw preserves the seeded RNG
+sequence. See <a href="/multi-agent/#what-the-monte-carlo-actually-scores">What the Monte Carlo actually scores</a>.</p>
+<h2 id="three-window-arcade">Three-window arcade</h2>
+<p><code>python -m src.arcade.main ... --strategy</code> runs the replay and its strategy
+engine in the Arcade process. The two <a href="/pitwall/">PITWALL windows</a> follow a
+shared telemetry stream from a single child process.</p>
+<pre><code class="language-mermaid">graph LR
+    subgraph arcade[&quot;Arcade process (pyglet)&quot;]
+        REPLAY[F1ArcadeView&lt;br/&gt;race replay]
+        PIPE[StrategyPipeline&lt;br/&gt;shared run_lap engine]
+        STREAM[TelemetryStreamServer&lt;br/&gt;TCP 127.0.0.1:9998]
+    end
+
+    subgraph pw[&quot;PITWALL subprocess&quot;]
+        HOST[PitwallHost&lt;br/&gt;ONE ArcadeStreamClient]
+        AGENTS[PITWALL - AGENTS&lt;br/&gt;orchestrator + 6 cards]
+        DATA[PITWALL - DATA&lt;br/&gt;tower, bests, traces, race pace]
+        HOST --&gt;|poll by seq| AGENTS
+        HOST --&gt;|poll by seq| DATA
+    end
+
+    REPLAY --&gt; PIPE
+    PIPE --&gt; STREAM
+    REPLAY --&gt; STREAM
+    STREAM --&gt;|TCP broadcast ~10 Hz| HOST
+</code></pre>
+<p><code>RaceStateManager</code> supplies the lap snapshot. <code>TelemetryStreamServer</code> in
+<code>src/arcade/stream.py</code> publishes the merged arcade
+and strategy snapshot. Arcade starts both follower windows with one
+<code>subprocess.Popen</code>. The child <code>PitwallHost</code> owns one <code>ArcadeStreamClient</code>. DATA polls
+<code>get_tick()</code> and AGENTS polls <code>get_agents_view()</code>, which reads through
+<code>get_tick()</code> independently. A payload can arrive between polls, so the
+windows can show different sequence numbers. Closing one leaves the other
+subscribed.</p>
+<p><code>src/arcade/strategy_pipeline.py</code> delegates to the shared engine
+(<code>src/strategy/inference/engine.py::run_lap</code>) in the Arcade process.</p>
+<p>See <a href="/arcade-strategy-pipeline/">Arcade strategy pipeline</a> for the shared engine and its profiles, and <a href="/pitwall/">PITWALL windows</a> for the follower architecture.</p>
+<h2 id="agent-details">Agent details</h2>
+<h3 id="n25-pace-agent-paceagentpy">N25: Pace Agent (<code>pace_agent.py</code>)</h3>
+<p>Wraps the N06 XGBoost delta-lap-time model. Returns predicted lap time, delta signals against previous lap and session median, and bootstrap confidence intervals (N=200 draws with 2% Gaussian noise on continuous features).</p>
+<ul>
+<li>Model training and validation use 2023-2024 featured laps. The feature manifest lists 22,106 training rows and 23,256 validation rows. The 2025 season is held out.</li>
+<li>Output: <code>PaceOutput</code> (lap_time_pred, delta_vs_prev, delta_vs_median, ci_p10, ci_p90)</li>
+<li><code>mean_sector_speed</code> comes from a circuit-level lookup keyed by GP. See the operating-envelope section under N28.</li>
+<li>N25 invokes XGBoost directly and formats <code>reasoning</code> from the model output. See the <a href="/agents-api/">agents API reference</a>.</li>
+</ul>
+<h3 id="n26-tire-agent-tireagentpy">N26: Tire Agent (<code>tire_agent.py</code>)</h3>
+<p>N26 estimates the laps remaining before the degradation cliff with the per-compound TireDegTCN models (N09/N10).</p>
+<ul>
+<li>Model: causal TCN per compound with per-compound dropout calibration</li>
+<li>Output: <code>TireOutput</code> (laps_to_cliff_p10/p50/p90, warning_level, deg_rate)</li>
+<li>Warning levels are OK, MONITOR and PIT_SOON. N26 derives them from <code>laps_to_cliff_p10</code> and circuit-cluster thresholds.</li>
+</ul>
+<p>N26 uses 50 dropout predictions by default when the tyre model can evaluate
+the stint. On supported CPU models the replay path generates masks in sample
+order and evaluates the 50 together. Other cases use the scalar sampler when
+dropout is available. The two tyre tools can reuse identical stint features
+within one evaluation, while the fresh-tyre reference keeps its own history.
+N26 estimates tyre uncertainty from these samples. N31&#39;s separate 500-draw
+simulation uses the resulting cliff percentiles.</p>
+<h3 id="n27-race-situation-agent-racesituationagentpy">N27: Race Situation Agent (<code>race_situation_agent.py</code>)</h3>
+<p>Combines N12 (overtake probability via LightGBM) and N14 (safety car probability via LightGBM) into a single threat assessment per lap.</p>
+<ul>
+<li>Models: LightGBM overtake (AUC-PR 0.5491) + LightGBM SC (AUC-PR 0.0723)</li>
+<li>Output: <code>RaceSituationOutput</code> (overtake_prob, sc_prob_3lap, threat_level, <strong>sc_currently_active</strong>, <strong>vsc_active</strong>)</li>
+</ul>
+<h4 id="rcm-safety-car-override">RCM Safety Car override</h4>
+<p>N14 forecasts a future Safety Car. N27 uses the lap&#39;s <code>rcm_events</code> to identify
+an active deployment. <code>SAFETY_CAR_DEPLOYED</code> or
+<code>VIRTUAL_SAFETY_CAR_DEPLOYED</code> sets <code>sc_prob_3lap = 1.0</code>,
+<code>sc_currently_active = True</code> and <code>threat_level = HIGH</code>. Release events
+take priority over deployment. <code>VIRTUAL_SAFETY_CAR_ENDING</code> clears the
+override on the announcement lap. <code>SAFETY_CAR_ENDING</code> and
+<code>SAFETY_CAR_IN_PIT_LANE</code> keep that lap neutralised. N27 includes an
+<code>[RCM OVERRIDE: ...]</code> notice in <code>reasoning</code> on active laps.</p>
+<p><code>sc_currently_active</code> covers both a full Safety Car (Art. 55) and a Virtual
+Safety Car (Art. 56). <code>vsc_active</code> tells N28 and Monte Carlo which kind is
+out, since the pit-time savings differ (#471). The derived <code>sc_active</code>
+property identifies a full SC with <code>sc_currently_active and not vsc_active</code>.</p>
+<h3 id="n28-pit-strategy-agent-pitstrategyagentpy">N28: Pit Strategy Agent (<code>pit_strategy_agent.py</code>)</h3>
+<p>N28 uses N15 for physical stop duration (P05/P50/P95 via HistGBT) and N16
+for undercut success probability (LightGBM). It also recommends a compound
+and supplies a pit assessment to N31.</p>
+<ul>
+<li>Models: HistGBT quantile pit duration + LightGBM undercut</li>
+<li>Output: <code>PitStrategyOutput</code> (action, compound_recommendation, stop_duration_p05/p50/p95, undercut_prob, sc_reactive)</li>
+<li>Routing activates it on PIT_SOON, a PROBLEM or WARNING alert, or <code>sc_currently_active = True</code>.</li>
+</ul>
+<p>In the shared replay engine, N28 calculates its action and applies guardrails
+in Python. A viable undercut can produce UNDERCUT in green-flag running.
+Otherwise a cliff P50 of 3 laps or less can produce PIT_NOW. The late-stop
+guard checks the P10 cliff estimate. In <code>rich</code>, the specialist can add an
+explanation to that result. The standalone N28 adapter has its own ReAct path.
+N31 uses N28&#39;s simulated-stop inputs and chooses the final lap action.</p>
+<h4 id="honoring-an-active-safety-car">Honoring an active Safety Car</h4>
+<p>An active SC or VSC changes the pit calculation and waives the deterministic
+opening-lap and minimum-stint bounds. The standalone N28 prompt names the deployment, for example
+<code>SC STATUS: SAFETY CAR DEPLOYED RIGHT NOW</code>. A full SC reduces the relative
+cost of a stop as the field queues at reduced speed. A VSC has a smaller
+pit-time saving. N31 still weighs the cost of giving up track position.</p>
+<table>
+<thead>
+<tr>
+<th>Fact</th>
+<th>Regulation</th>
+<th>Value</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>No overtaking on track</td>
+<td><strong>Art. 55.8</strong> (SC) / <strong>56.6</strong> (VSC)</td>
+<td><code>overtake_prob = 0</code></td>
+<td>N27</td>
+</tr>
+<tr>
+<td>An SC is deployed</td>
+<td>Art. 55.4</td>
+<td><code>sc_prob_3lap = 1.0</code></td>
+<td>N27</td>
+</tr>
+<tr>
+<td>DRS unavailable</td>
+<td><strong>Art. 22.1(c)</strong></td>
+<td><code>drs_window = 0</code></td>
+<td>N27, feature build</td>
+</tr>
+<tr>
+<td>No green-flag lap-time target</td>
+<td><strong>Art. 55.7</strong></td>
+<td><code>target_lap_time_s = None</code></td>
+<td>final assembly</td>
+</tr>
+</tbody></table>
+<p>N12 models racing overtakes. Its inputs describe green-flag pace and DRS,
+while SC rules restrict overtaking and compress gaps toward ten car lengths
+(Art. 55.7/55.10). The model has no feature for exceptions such as a car
+slowing with an obvious problem. N06 also estimates green-flag pace. The
+telemetry lacks the FIA ECU minimum time needed for a valid neutralised
+lap-time target, so assembly returns <code>None</code>.</p>
+<h5 id="why-the-old-rail-was-removed">Why the old rail was removed</h5>
+<p>If the race finishes behind the SC under Art. 55.17, a driver who gives up
+track position to pit has no racing laps to recover it. The scorer considers
+the stop saving, the rivals a car would rejoin among, the remaining tyre
+life and any known mandatory-stop obligation. A deployment makes every
+draw neutralised. The legacy scorer applies <code>SC_PIT_BONUS</code> for a full SC
+or the smaller <code>VSC_PIT_BONUS</code>. The projection scorer uses that saving
+with its race geometry. Final assembly preserves the synthesis action,
+including <code>STAY_OUT</code>.</p>
+<p>See <code>tests/mc/test_sc_regulatory_rails.py</code>.</p>
+<h5 id="the-bounds-that-stayed-and-the-test-they-have-to-pass">The bounds that stayed, and the test they have to pass</h5>
+<p>The deterministic guardrails can turn a pit action into <code>STAY_OUT</code>. They
+block stops before lap 5, in the last 3 laps when cliff P10 is at least 2
+laps away, or before the tyre reaches its minimum stint age. An active SC
+or VSC suspends the opening-lap and minimum-stint checks. The closing-lap
+check still applies. The standalone N28 ReAct prompt describes its own
+bounds and exceptions.</p>
+<p>The minimum-stint calibration uses a ceiling of 5% vetoed green-flag stints.
+The 2026-08-06 report in <code>documents/eval_reports/stint_lengths.md</code> counted
+1,852 eligible stints across 70 races from 2023-2025. All four minimum-stint
+thresholds in that report clear the ceiling. The opening and closing lap
+percentages come from the separate 1,900-stop sample documented in
+<code>src/strategy/inference/guard_rails.py</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Bound</th>
+<th>Was</th>
+<th>Vetoed</th>
+<th>Now</th>
+<th>Vetoes</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Minimum stint, SOFT</td>
+<td>8 laps</td>
+<td>15.5%</td>
+<td><strong>2</strong></td>
+<td>3.4%</td>
+</tr>
+<tr>
+<td>Minimum stint, MEDIUM</td>
+<td>12 laps</td>
+<td>17.0%</td>
+<td><strong>7</strong></td>
+<td>4.6%</td>
+</tr>
+<tr>
+<td>Minimum stint, HARD</td>
+<td>15 laps</td>
+<td>12.2%</td>
+<td><strong>8</strong></td>
+<td>4.9%</td>
+</tr>
+<tr>
+<td>Minimum stint, wet fallback</td>
+<td>10 laps</td>
+<td>20.0%</td>
+<td><strong>6</strong></td>
+<td>4.5%</td>
+</tr>
+<tr>
+<td>No pit before lap 5</td>
+<td>5</td>
+<td>2.21%</td>
+<td>unchanged</td>
+<td>2.21%</td>
+</tr>
+<tr>
+<td>No pit in the last 3 laps</td>
+<td>3</td>
+<td>1.37%</td>
+<td>unchanged</td>
+<td>1.37%</td>
+</tr>
+</tbody></table>
+<p>Stops excluded by the bounds are outside the scored sample in the
+decision-agreement evaluation. This comparison uses the same product inputs
+on both sides and varies the bounds alone.</p>
+<table>
+<thead>
+<tr>
+<th>decision-agreement tier, the retired six-race 2025 subset, 178 eligible stops</th>
+<th>old bounds (8 / 12 / 15, wet 10)</th>
+<th>shipped bounds (2 / 7 / 8, wet 6)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>min_stint</code> exclusion bucket</td>
+<td>17 stops</td>
+<td><strong>5</strong></td>
+</tr>
+<tr>
+<td>scored sample</td>
+<td>54</td>
+<td><strong>66</strong></td>
+</tr>
+<tr>
+<td>exact lap</td>
+<td>25.9%</td>
+<td>21.2%</td>
+</tr>
+<tr>
+<td>within one lap</td>
+<td>40.7%</td>
+<td>37.9%</td>
+</tr>
+<tr>
+<td>within two laps</td>
+<td>46.3%</td>
+<td><strong>51.5%</strong></td>
+</tr>
+<tr>
+<td>mean signed error</td>
+<td>-2.20 laps</td>
+<td>-1.97</td>
+</tr>
+</tbody></table>
+<p>The recalibrated bounds admit 12 more scored stops on this sample. Exact
+and within-one agreement fall, while within-two agreement rises and the mean
+signed error moves closer to zero. The full-season evaluation in
+<code>documents/eval_reports/decision_modes.md</code> records 573 eligible stops and
+204 scored with the shipped bounds. Agreement is 18.6% exactly, 34.3% within
+one lap and 50.0% within two. Mean signed error is -2.21 laps.</p>
+<p>The 2026-08-06 measurements use the product&#39;s <code>RaceState</code> inputs. An input
+comparison on the same six races (#829) replaced a fixed 2.0 s gap, a fixed
+0.0 s pace delta and a <code>rainfall</code> default of <code>False</code> that had persisted at
+wet Silverstone. Exact agreement went from 31.3% to 21.2%, within-one from
+47.8% to 37.9% and within-two from 61.2% to 51.5%. Declines went from 78
+stops to 72.</p>
+<p>These are deterministic <code>profile=&quot;no-llm&quot;</code> evaluations of Monte Carlo
+and guardrails. The rich path can use N28 and N30 evidence and uses the
+12-field synthesis schema for the 14-field recommendation.</p>
+<h5 id="operating-envelopes-knowing-when-a-model-is-answering-outside-what-it-learned">Operating envelopes: knowing when a model is answering outside what it learned</h5>
+<p>An <code>OperatingEnvelope</code> (<code>src/strategy/inference/envelope.py</code>) labels
+features outside the model&#39;s training range. The check leaves the input
+vector and prediction intact and reports missing features separately.</p>
+<ul>
+<li>N15 declares the 50-lap tyre-life ceiling. Its feature builder also clips tyre life before prediction.</li>
+<li>N06 declares eleven ranges measured on its training seasons. The envelope flags out-of-range values for inspection.</li>
+</ul>
+<p>The N06 check exposed a substitution in <code>mean_sector_speed</code>. Without a
+circuit value, the agent used <code>prev_speed_st</code>, a speed-trap reading.
+The two inputs averaged 256.8 and 303.0 km/h, respectively, in the
+comparison. N06 now looks up the circuit value and treats unresolved
+circuits as missing.</p>
+<p>N04 removes race lap 1 before N06 training. N06 then drops rows without
+<code>LapTime_Delta</code> or <code>Prev_LapTime</code>, which removes the first retained lap
+of each stint. <code>PaceAgent.run_from_state()</code> can still predict on those
+out-of-training states. It uses <code>MISSING_PREV_LAP_TIME_S</code> (90.0 seconds)
+when the previous lap time is missing.</p>
+<h3 id="n29-radio-agent-radioagentpy">N29: Radio Agent (<code>radio_agent.py</code>)</h3>
+<p>N29 classifies the sentiment, intent and named entities in driver radio.
+A rule-based parser classifies race-control messages. Radio alerts come
+from eligible PROBLEM or WARNING messages, and race-control alerts come
+from the parser&#39;s configured event flags. The explanation is a separate
+output.</p>
+<ul>
+<li>Radio models are RoBERTa-base, SetFit and BERT-large-conll03.</li>
+<li>Output: <code>RadioOutput</code> (radio_events, rcm_events, alerts, corrections)</li>
+</ul>
+<h3 id="n30-rag-agent-ragagentpy">N30: RAG Agent (<code>rag_agent.py</code>)</h3>
+<p>N30 retrieves FIA Sporting Regulation passages from a local Qdrant index
+built by <code>scripts/build_rag_index.py</code> with BGE-M3 embeddings. Its
+<code>RegulationContext</code> carries the answer, articles and source chunks.</p>
+<p>The shared replay engine queries for the race season and keeps only passages
+from that year. In <code>rich</code>, it can summarize them in one model call. In
+<code>fast</code>, it formats the passages directly. The standalone LangGraph ReAct
+adapter can retry an empty scoped search without a year filter.</p>
+<h3 id="n31-strategy-orchestrator-strategyorchestratorpy">N31: Strategy Orchestrator (<code>strategy_orchestrator.py</code>)</h3>
+<p>N31 routes N28 and N30 from the always-on outputs and runs the Monte Carlo
+scorer. When the profile calls for model synthesis, the client uses
+<code>with_structured_output</code> to validate the 12-field <code>_LLMSynthesis</code>. N31 attaches
+<code>scenario_scores</code> and <code>regulation_context</code> to produce the 14-field
+<code>StrategyRecommendation</code>.</p>
+<ul>
+<li>Output: <code>StrategyRecommendation</code> (action, reasoning, confidence, scenario_scores, contingencies)</li>
+<li>Action values: STAY_OUT, PIT_NOW, UNDERCUT, OVERCUT, ALERT</li>
+<li>Pace modes: PUSH, NEUTRAL, MANAGE, LIFT_AND_COAST</li>
+<li>Risk levels: AGGRESSIVE, BALANCED, DEFENSIVE</li>
+</ul>
+<h2 id="what-the-monte-carlo-actually-scores">What the Monte Carlo actually scores</h2>
+<pre><code class="language-mermaid">graph TD
+    LS[lap_state] --&gt; CTX[race_context_from_lap_state&lt;br/&gt;gp_name, traversal_s, mandatory_stop_pending,&lt;br/&gt;rival_stop_pending per driver]
+    LS --&gt; RIV[rivals list]
+    RIV --&gt; GATE{any usable gap?}
+    GATE --&gt;|no| LEG[legacy path&lt;br/&gt;seconds / 1.5, unchanged&lt;br/&gt;pinned by the strategy goldens]
+    GATE --&gt;|yes| STATES[RivalState per car&lt;br/&gt;gap_s, is_pitting, stop_pending]
+
+    subgraph draws[&quot;Shared samples, n=500 by default, seed 42&quot;]
+        D0[pace_s from N25&lt;br/&gt;drawn first to preserve RNG order]
+        D1[cliff_s from N26 percentiles]
+        D2[sc_s from N27 probability]
+        D3[pit_s from N28 / N15 or duration prior]
+        D4[ucut_s from N28 / N16 or probability prior]
+    end
+
+    subgraph tables[&quot;data/mc_measured_v1.json&quot;]
+        T1[undercut_band 4.91 s]
+        T2[neutralisation_rate per circuit&lt;br/&gt;floored: an observed zero means&lt;br/&gt;never seen, not impossible]
+        T3[clean_air per circuit]
+        T4[racing laps by regime&lt;br/&gt;full SC mean 2.61]
+    end
+
+    STATES --&gt; ELIG{eligibility}
+    T1 --&gt; ELIG
+    ELIG --&gt;|&quot;ahead and inside the band&lt;br/&gt;and not already in the pit lane&quot;| UC[UNDERCUT]
+    ELIG --&gt;|&quot;ahead and in the pit lane now&quot;| OC[OVERCUT]
+    ELIG --&gt;|&quot;no target&quot;| NULL[&quot;eligible: false, score: null&lt;br/&gt;never a numeric sentinel&quot;]
+
+    CTX --&gt; CFG[two ProjectionConfigs]
+    T2 --&gt; CFG
+    T3 --&gt; CFG
+    T4 --&gt; CFG
+    CFG --&gt; GC[racing config&lt;br/&gt;clean air and in-window SC waiting gain]
+    CFG --&gt; NC[neutralised config&lt;br/&gt;clean air and in-window waiting gain zero&lt;br/&gt;the field runs to a delta]
+
+    D1 --&gt; PROJ
+    D3 --&gt; PROJ
+    STATES --&gt; PROJ[project_positions per candidate&lt;br/&gt;gap_r + delta_r - delta_us,&lt;br/&gt;a crossing is a place]
+    GC --&gt; PROJ
+    NC --&gt; PROJ
+
+    D2 --&gt;|selects which config each draw uses| PROJ
+    PROJ --&gt; PAY[payoff&lt;br/&gt;positions plus a clipped margin tie-break]
+    PAY --&gt; LIAB[terminal_liability&lt;br/&gt;when candidate defers a known mandatory stop&lt;br/&gt;discounted by future-neutralisation probability q_f]
+    D4 --&gt;|&quot;only on racing draws, Art. 55.8&quot;| PAY
+
+    LIAB --&gt; SCORE[&quot;score = alpha·E + (1-alpha)·P10&quot;]
+    UC --&gt; SCORE
+    OC --&gt; SCORE
+    SCORE --&gt; ARG[best_mc_candidate&lt;br/&gt;argmax over scoreable candidates only]
+    NULL --&gt; ARG
+    LEG --&gt; ARG
+    ARG --&gt; OUT[scenario_scores attached to all recommendations&lt;br/&gt;also sent to N31 when it calls the model]
+</code></pre>
+<p>Eligibility determines which candidates have a score. Measured tables set
+the projection configuration, and the neutralisation draw selects between
+racing and neutralised projections. The terminal liability applies to
+STAY_OUT when a mandatory stop is known to be pending.</p>
+<p>The projection uses a five-lap window capped by race distance. Within it,
+payoff is terminal positions gained plus a clipped margin tie-break. With
+no finite rival interval, the legacy scorer converts
+<code>time_delta / POS_GAP_S</code> to position-equivalent units
+(<code>POS_GAP_S = 1.5 s/position</code>). In both paths the score is
+<code>score = α·E[S] + (1−α)·P10[S]</code>.</p>
+<p>The replay&#39;s rival <code>is_pitting</code> flag comes from that lap&#39;s recorded
+<code>PitInTime</code>. It can make an ahead rival eligible for an overcut. The
+driver&#39;s <code>is_in_lap</code> and <code>is_out_lap</code> come from <code>PitInTime</code> and
+<code>PitOutTime</code>, respectively. These timing observations are distinct from
+N28&#39;s pit assessment and from the known or unknown
+<code>mandatory_stop_pending</code> and <code>rival_stop_pending</code> values. The PIT EXIT
+readout reuses the scoring run&#39;s projected pit-loss samples.</p>
+<p>Across 70 races, the measured median gap between consecutive cars was
+2.23 s while racing and 1.48 s under a Safety Car. A 20 s stop loss can
+cost zero places with a 25 s cushion or three with cars at +2, +8 and
++15 s. The per-rival calculation in <code>src/agents/position_projection.py</code>
+updates each gap with the difference between the two cars&#39; simulated losses.
+Each gap crossing zero changes the projected position by one.</p>
+<p>The projection charges lane traversal and stop time per car. That lets some
+of the loss cancel when a rival also serves a stop. A still-owed two-compound
+stop under Art. 30.5(m) (30.5(n) in 2023) is a terminal liability for staying
+out, discounted by the chance of a future neutralisation. When the racing
+window falls to zero, fresh tyres have no racing laps to earn back the cost
+of a stop. That covers the projection case in which the race finishes
+behind the SC under Art. 55.17.</p>
+<p>An undercut needs a live rival ahead within the measured band who has yet
+to enter the pits. An overcut needs an ahead rival with a recorded pit
+entry. Ineligible candidates carry <code>eligible: false</code> and <code>score: null</code>.
+The projection reads measured inputs such as traversal and neutralisation
+rates from <code>data/mc_measured_v1.json</code>. To regenerate the tables, use
+<code>scripts/measure_mc_tables.py</code>. The scorer also has assumptions, including
+the five-lap window, a fallback fresh-tyre gain of 0.25 s/lap, and a
+triangular physical-stop prior of 2.2/2.8/3.8 s with a separate 0.5
+undercut probability prior when those N28 inputs are missing.</p>
+<p>Within the projection window, an overcut delays PIT_NOW by one lap. It
+has one less lap on fresh tyres, and it may gain a lap of clear track
+or catch a neutralisation before the stop. The clean-air measurement
+uses 479 cases where a follower was within two seconds of a driver
+who then pitted. The measured gain was +0.77 s/lap at Suzuka, +0.65 at
+Monaco and +0.63 at Silverstone. It was −0.015 at Monza and −0.285 at
+Spielberg, where losing the tow can cost lap time. Melbourne illustrates
+the waiting term with a clean-air estimate of +0.008 s/lap and a larger
+expected gain from the chance of a neutralisation.</p>
+<p>The table gives the clean-air and waiting terms in seconds for the example
+window. The full scorer also accounts for tyre costs and relative positions.</p>
+<table>
+<thead>
+<tr>
+<th>circuit</th>
+<th>clean air</th>
+<th>waiting</th>
+<th>total</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Suzuka</td>
+<td>+0.771</td>
+<td>+0.158</td>
+<td><strong>+0.93</strong></td>
+</tr>
+<tr>
+<td>Lusail</td>
+<td>+0.646</td>
+<td>+0.214</td>
+<td>+0.86</td>
+</tr>
+<tr>
+<td>Melbourne</td>
+<td>+0.008</td>
+<td>+0.597</td>
+<td>+0.61</td>
+</tr>
+<tr>
+<td>Monza</td>
+<td>−0.015</td>
+<td>+0.143</td>
+<td>+0.13</td>
+</tr>
+<tr>
+<td>Spielberg</td>
+<td>−0.285</td>
+<td>+0.161</td>
+<td>−0.12</td>
+</tr>
+</tbody></table>
+<p>The scorer tests compare OVERCUT against PIT_NOW in fixed scenarios. The
+overcut scores higher at Suzuka and Melbourne and lower at Monza in those
+cases. Clear track is priced for the lap that the car ahead boxes. The
+projection does not accumulate a dirty-air penalty across the window.</p>
+<h2 id="rsm-adapter-pattern">RSM adapter pattern</h2>
+<p>The standalone APIs support session-backed inference and replay input.
+The RSM adapters take the nested <code>lap_state</code> and the laps frame where needed.</p>
+<pre><code class="language-python">run_pace_agent_from_state(lap_state)  # no laps_df, unlike every other adapter
+run_tire_agent(stint_state)  # a stint state, not a lap state
+run_tire_agent_from_state(lap_state, laps_df)
+run_race_situation_agent_from_state(lap_state, laps_df)
+run_pit_strategy_agent_from_state(lap_state, laps_df)
+run_radio_agent_from_state(lap_state, laps_df, persist=False)
+run_rag_agent_from_state(lap_state, laps_df=None)
+run_strategy_orchestrator_from_state(race_state, laps_df, lap_state=None)
+</code></pre>
+<p>The standalone orchestrator can build a minimal state when called without
+<code>lap_state</code>. That state has no rival intervals, so Monte Carlo uses
+the time-based fallback in position-equivalent units. See the <a href="/agents-api/">agents API reference</a>.</p>
+<h2 id="decision-memory-three-surfaces-not-five">Decision memory: three surfaces, not five</h2>
+<p>A replay can pass <code>DecisionMemory</code>
+(<code>src/strategy/inference/decision_memory.py</code>) to N31. The memory block
+includes the last action and its duration, recent <code>pit_lap_target</code> values
+and previous contingencies. The replay caller owns the race history.
+The engine also keeps cadence state in that object when the profile uses it.</p>
+<table>
+<thead>
+<tr>
+<th>Surface</th>
+<th>Decision memory</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>CLI (<code>f1-sim</code>)</td>
+<td>yes</td>
+<td>owns a race-scoped loop</td>
+</tr>
+<tr>
+<td>Arcade</td>
+<td>yes</td>
+<td>owns a race-scoped connector</td>
+</tr>
+<tr>
+<td>Backend <code>/simulate</code> stream, <code>rich</code> profile</td>
+<td>yes</td>
+<td>owns a race-scoped simulator</td>
+</tr>
+<tr>
+<td><code>/recommend</code></td>
+<td><strong>no</strong></td>
+<td>stateless per request</td>
+</tr>
+<tr>
+<td>MCP <code>strategy</code> tool, and the webapp Strategy tab</td>
+<td><strong>no</strong></td>
+<td>stateless per request</td>
+</tr>
+</tbody></table>
+<p>The two request-scoped paths have no race loop.
+<code>tests/engine/test_memory_scope_is_deliberate.py</code> checks that only race
+surfaces carry the memory block.</p>
+<p>In a recorded test with a client that honoured <code>temperature=0</code>, N31 acted
+on a prior contingency under the Safety Car on Lusail 2025 lap 42 in 8 of 8
+runs with the memory block and 0 of 8 without it (Fisher p=0.000155).
+Over a full race the count of distinct contingency triggers fell from
+about 27 to 5. On the 41 green-flag laps compared, actions differed on 0
+laps. The eight changed decisions did not mention the prior plan in their
+<code>reasoning</code>. The memory block shows which plan N31 received.</p>
+<h2 id="llm-configuration">LLM configuration</h2>
+<p>Choose the provider separately from the inference profile. An explicit
+launch choice takes precedence over <code>F1_LLM_PROVIDER</code>. Offline inference
+skips provider resolution. In the backend, a simulation request can assert
+the configured process provider. A different provider requires restarting
+the backend with that setting. For the local plan route use
+<code>F1_LLM_PROVIDER=chatgpt</code> or the explicit launch option.</p>
+<table>
+<thead>
+<tr>
+<th>Provider</th>
+<th>Client path</th>
+<th>Model selection</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>openai</code></td>
+<td>OpenAI API client</td>
+<td><code>F1_LLM_MODEL_AGENTS</code> defaults to <code>gpt-4.1-mini</code> for specialists. <code>F1_LLM_MODEL_ORCHESTRATOR</code> defaults to <code>gpt-5.4-mini</code>.</td>
+</tr>
+<tr>
+<td><code>lmstudio</code></td>
+<td>OpenAI-compatible client pointed at LM Studio</td>
+<td>Same model settings. Set model names that your local server serves.</td>
+</tr>
+<tr>
+<td><code>chatgpt</code></td>
+<td>Local plan client</td>
+<td>Select a model and reasoning effort with <code>f1-chatgpt</code>. N31 inherits the specialist settings unless you set separate ones. The web launcher supports this mode on loopback.</td>
+</tr>
+</tbody></table>
+<p>N25 calls XGBoost directly. See <a href="/multi-agent/#n25-pace-agent-paceagentpy">N25: Pace Agent</a>.
+The inference profile controls when the selected provider is used.
+<code>rich</code> can explain specialist results and synthesize the recommendation.
+<code>fast</code> calls only N31 at its event or interval cadence. <code>no-llm</code> uses
+local models and deterministic synthesis. Provider and profile selection
+leave the default of 500 shared strategy draws in place. See <a href="/setup/">setup</a>
+and the <a href="/arcade-strategy-pipeline/#profiles">shared engine profiles</a>.</p>
+<h2 id="data-flow">Data flow</h2>
+<pre><code>Replay (CLI / Arcade / backend simulation):
+data/raw/2025/&lt;GP&gt;/laps.parquet
+  -&gt; RaceReplayEngine -&gt; RaceStateManager.get_lap_state()
+  -&gt; lap_state dict + caller RaceState + laps_df
+  -&gt; run_lap -&gt; StrategyRecommendation -&gt; caller&#39;s output
+Single-lap web Strategy request:
+web app Strategy tab -&gt; FastAPI /api/v1/strategy/recommend
+  -&gt; run_strategy_orchestrator_from_state -&gt; StrategyRecommendation -&gt; JSON response
+</code></pre>
+<h2 id="references">References</h2>
+<ul>
+<li>Heilmeier et al. (2020) ApplSci 10/4229: MC motorsport simulation</li>
+<li>Wang et al. (2024) arXiv:2406.04692: MoA reasoning aggregation</li>
+<li>Liu et al. (2024) arXiv:2402.02392: DeLLMa decision under uncertainty with LLM</li>
+</ul>
+
+</main></div>
+
+  <!-- React (pinned + integrity) — production builds: smaller, faster, no dev warnings -->
+  <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous"></script>
+
+  <!-- Markdown + diagrams + syntax highlighting -->
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/prism.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-python.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-bash.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-json.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-yaml.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-typescript.min.js"></script>
+
+  <!-- App — plain React.createElement scripts (no JSX, no Babel, no build step).
+       Loaded in dependency order; they share window globals. -->
+  <script src="/app/nav.js?v=11"></script>
+  <script src="/app/markdown.js?v=9"></script>
+  <script src="/app/components.js?v=10"></script>
+  <script src="/app/graph.js?v=9"></script>
+  <script src="/app/home.js?v=7"></script>
+  <script src="/app/main.js?v=7"></script>
+
+  <!-- Cloudflare Web Analytics -->
+  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "990410867d3e4ee5afb262861e771b0e"}'></script>
+</body>
+</html>

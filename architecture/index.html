@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <!-- FOUC guard: each deployed page ships prerendered HTML inside #root (for
+       crawlers / no-JS). React mounts with createRoot (replace, not hydrate),
+       so without this the raw placeholder flashes before the app renders. Mark
+       JS as available so docs.css can hide that placeholder until React mounts.
+       Crawlers run no JS, so they keep the prerendered content. Safety net:
+       reveal it again if React never mounts. -->
+  <script>
+    (function () {
+      var d = document.documentElement;
+      d.classList.add("js");
+      setTimeout(function () { d.classList.remove("js"); }, 3000);
+
+      /* The theme, stamped before the first paint.
+         It shares this block with the .js gate because both have the same deadline: land before
+         the body paints. A stored choice wins over the system preference, which is only the
+         opening guess. Both reads are wrapped, because a browser set to block site data throws on
+         the property access itself rather than returning null.
+         This runs before the stylesheet links below, so the page paints in the right colour
+         rather than painting dark and correcting. prerender_docs.mjs uses this file verbatim as
+         the shell for all 22 routes, so the guard covers every one of them. */
+      var stored = null;
+      try { stored = localStorage.getItem("f1sl.docs.theme"); } catch (e) {}
+      var theme = stored === "light" || stored === "dark" ? stored
+        : window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      d.setAttribute("data-theme", theme);
+    })();
+  </script>
+
+  <title>How it is wired · F1 StratLab docs</title>
+  <meta name="description" content="End-to-end tour of the codebase, layer by layer." />
+
+  <!-- Canonical -->
+  <link rel="canonical" href="https://docs.f1stratlab.com/architecture/" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://docs.f1stratlab.com/architecture/" />
+  <meta property="og:title" content="How it is wired · F1 StratLab docs" />
+  <meta property="og:description" content="End-to-end tour of the codebase, layer by layer." />
+  <meta property="og:image" content="https://docs.f1stratlab.com/assets/og-card.jpg" />
+  <meta property="og:image:alt" content="F1 StratLab documentation banner with purple gradient and the F1 StratLab wordmark" />
+  <meta property="og:site_name" content="F1 StratLab Documentation" />
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:url" content="https://docs.f1stratlab.com/architecture/" />
+  <meta name="twitter:title" content="How it is wired · F1 StratLab docs" />
+  <meta name="twitter:description" content="End-to-end tour of the codebase, layer by layer." />
+  <meta name="twitter:image" content="https://docs.f1stratlab.com/assets/og-card.jpg" />
+
+  <!-- Structured data — entity graph for AI/search discovery.
+       Global (site-level) graph: lives in the shell so it ships in the initial
+       HTML and survives client-side rendering. Per-page TechArticle/BreadcrumbList
+       is added by the deploy-time prerender step (see .github/workflows/docs.yml). -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://docs.f1stratlab.com/#website",
+        "url": "https://docs.f1stratlab.com/",
+        "name": "F1 StratLab Documentation",
+        "description": "Open-source system for Formula 1 race replay and strategy decision support. Architecture, agent API, Arcade and deployment guides.",
+        "inLanguage": "en",
+        "about": { "@id": "https://docs.f1stratlab.com/#software" },
+        "publisher": { "@id": "https://docs.f1stratlab.com/#author" }
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "@id": "https://docs.f1stratlab.com/#software",
+        "name": "F1 StratLab",
+        "alternateName": "F1 Strategy Manager",
+        "description": "System for replaying historical Formula 1 races and evaluating strategy decisions. Six specialist agents provide evidence to a Python orchestrator that routes conditional work and scores eligible actions with Monte Carlo simulation.",
+        "url": "https://f1stratlab.com",
+        "codeRepository": "https://github.com/VforVitorio/F1-StratLab",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "programmingLanguage": "Python",
+        "applicationCategory": "DeveloperApplication",
+        "author": { "@id": "https://docs.f1stratlab.com/#author" },
+        "sameAs": [
+          "https://github.com/VforVitorio/F1-StratLab",
+          "https://deepwiki.com/VforVitorio/F1-StratLab",
+          "https://huggingface.co/datasets/VforVitorio/f1-strategy-dataset"
+        ]
+      },
+      {
+        "@type": "Person",
+        "@id": "https://docs.f1stratlab.com/#author",
+        "name": "Víctor Vega Sobral",
+        "alternateName": "VforVitorio",
+        "url": "https://victorvegasobral.com",
+        "jobTitle": "Intelligent Systems Engineering student; AI & Data Intern",
+        "affiliation": "UIE Campus Coruña",
+        "sameAs": [
+          "https://github.com/VforVitorio",
+          "https://www.linkedin.com/in/victorvegasobral/",
+          "https://huggingface.co/VforVitorio",
+          "https://victorvegasobral.com",
+          "https://f1stratlab.com"
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <!-- Theme color (mobile browsers). One tag, no media query: a manual theme choice cannot be
+       expressed as prefers-color-scheme, and both values here used to be the same dark hex
+       anyway. components.js keeps it in step with data-theme. -->
+  <meta name="theme-color" content="#0c0d14" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <!-- Inter (body) uses display=swap; the secondary display families use
+       display=optional so they never hold up first paint. Split into two
+       requests so each family can set its own font-display. -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=optional" rel="stylesheet" />
+
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/docs.css" />
+
+  <!-- Favicon — F1 StratLab brand icon -->
+  <link rel="icon" type="image/png" href="/assets/favicon.png" />
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "How it is wired",
+  "name": "How it is wired",
+  "description": "End-to-end tour of the codebase, layer by layer.",
+  "url": "https://docs.f1stratlab.com/architecture/",
+  "inLanguage": "en",
+  "isPartOf": {
+    "@id": "https://docs.f1stratlab.com/#website"
+  },
+  "about": {
+    "@id": "https://docs.f1stratlab.com/#software"
+  },
+  "author": {
+    "@id": "https://docs.f1stratlab.com/#author"
+  },
+  "speakable": {
+    "@type": "SpeakableSpecification",
+    "cssSelector": [
+      "h1",
+      ".prerender-content > p"
+    ]
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://docs.f1stratlab.com/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "How it is wired",
+      "item": "https://docs.f1stratlab.com/architecture/"
+    }
+  ]
+}
+</script>
+</head>
+<body>
+  <div id="root"><main class="prerender-content">
+<h1 id="how-f1-stratlab-is-wired">How F1 StratLab is wired</h1>
+<p>A race replay can turn each eligible lap into one strategy recommendation. Four specialists supply the baseline evidence, two more run when their routing rules and profile allow, and N31 returns the decision.</p>
+<h2 id="one-lap-end-to-end">One lap, end to end</h2>
+<p>In replay, the caller builds the decision inputs from the lap and passes them to the shared <code>run_lap</code> engine.</p>
+<pre><code class="language-mermaid">sequenceDiagram
+    autonumber
+    participant Engine as RaceReplayEngine
+    participant State as RaceStateManager
+    participant Caller as Replay caller
+    participant Orch as N31 Orchestrator
+    participant Subs as Sub-agents (6)
+    participant MC as Monte-Carlo sim
+    participant LLM as LLM synthesis
+    participant UI as Operator surface
+
+    Engine-&gt;&gt;State: request lap_state(driver, lap_n)
+    State--&gt;&gt;Engine: lap_state
+    Engine--&gt;&gt;Caller: yield lap_state
+    Caller-&gt;&gt;Orch: run_lap(RaceState, laps_df, lap_state)
+    Orch-&gt;&gt;Subs: four baseline queries and routed N28/N30, subject to profile
+    Subs--&gt;&gt;Orch: structured outputs
+    Orch-&gt;&gt;MC: score eligible candidates on 500 shared draws
+    MC--&gt;&gt;Orch: scored outcomes
+    alt Profile and cadence call the model
+        Orch-&gt;&gt;LLM: synthesise recommendation
+        LLM--&gt;&gt;Orch: Decision (ACTION · PACE · RISK · Plan)
+    else Deterministic decision or reusable rich synthesis
+        Orch-&gt;&gt;Orch: assemble from fresh scores and profile rules
+    end
+    Orch--&gt;&gt;Caller: StrategyRecommendation, agent outputs, timings
+    Caller--&gt;&gt;UI: publish recommendation in the surface&#39;s payload
+</code></pre>
+<p>The CLI, Arcade and backend race simulation call the shared engine. The web Strategy tab&#39;s single-lap request and the chat strategy tool call the standalone N31 adapter. Arcade publishes snapshots to the two PITWALL windows.</p>
+<h2 id="where-to-go-next">Where to go next</h2>
+<ul>
+<li>Agent routing, Monte Carlo and synthesis in the <a href="/multi-agent/">multi-agent system</a>.</li>
+<li><code>RaceReplayEngine</code>, <code>RaceStateManager</code> and the <code>lap_state</code> schema in the <a href="/simulation/">simulation engine</a>.</li>
+<li>Input and output types, model artefacts and entry-point signatures in the <a href="/agents-api/">agents API reference</a>.</li>
+<li>FastAPI request contracts and simulation SSE in the <a href="/backend-api/">backend API</a>.</li>
+<li>The retired <a href="/streamlit/">Streamlit frontend</a>.</li>
+<li>Arcade launch instructions and follower windows in the <a href="/arcade-quick-start/">Arcade quick start</a>.</li>
+</ul>
+<p>For a file-level index of <code>src/agents/</code>, <code>src/arcade/</code> and notebooks N06 to N34, see the <a href="https://deepwiki.com/VforVitorio/F1-StratLab">F1 StratLab DeepWiki</a>.</p>
+<h2 id="key-data-contracts">Key data contracts</h2>
+<h3 id="lapstate"><code>lap_state</code></h3>
+<p>The replay yields one <code>lap_state</code> per selected driver and lap. It carries lap and sector times, tyre compound and age, gap to the leader, signed rival intervals, pit timing flags, weather and session metadata. The driver&#39;s <code>stint_flags</code> includes stop count and compounds used. The <code>rival_stop_pending</code> map records each rival&#39;s known or unknown two-compound obligation under Art. 30.5(m). The driver and rival pit-entry flags come from the lap timing rows. Replay callers also track radio and race control for inference.</p>
+<h3 id="racestate"><code>RaceState</code></h3>
+<p>The caller builds this per-lap Pydantic model from the selected driver&#39;s context. <code>RaceState</code> in <code>src/agents/strategy_orchestrator.py</code> carries driver, lap, total laps, position, compound, tyre age, gap and pace delta to the car ahead, weather, radio and RCM windows, and risk tolerance. The specialists use the nested <code>lap_state</code> and, where needed, the race laps frame for their features. See the <a href="/simulation/">race replay engine</a>.</p>
+<h3 id="strategyrecommendation"><code>StrategyRecommendation</code></h3>
+<p>The 14-field recommendation carries the <code>action</code>, pit instructions (<code>pit_lap_target</code>, <code>compound_next</code>, <code>undercut_target</code>), driver instructions (<code>pace_mode</code>, <code>target_lap_time_s</code>, <code>risk_posture</code>), planning (<code>contingencies</code>, <code>key_risks</code>, <code>expected_stint_end</code>), <code>reasoning</code> and <code>confidence</code>. The engine attaches <code>scenario_scores</code> and <code>regulation_context</code> during assembly. Arcade&#39;s <code>StrategyState</code> is its replay state container for decisions and other events. See the <a href="/agents-api/">agents API reference</a> for the recommendation schema.</p>
+<h2 id="how-the-pieces-ship">How the pieces ship</h2>
+<ul>
+<li>R1 ships the headless CLI as a wheel. Install it from a GitHub release with <code>uv tool install</code>. The inference path can run on CPU.</li>
+<li>R2 ships the pyglet 2D replay in the same wheel. <code>f1-arcade</code> starts the GUI, runs strategy in-process and launches the PITWALL companion.</li>
+<li>R3 pairs FastAPI, including simulation SSE and MCP tools, with the React SPA. The Docker Compose recipe ships the stack and <code>f1-webapp</code> launches it.</li>
+</ul>
+<p>See <a href="/setup/">Setup and deployment</a> for the full install matrix per surface and platform.</p>
+
+</main></div>
+
+  <!-- React (pinned + integrity) — production builds: smaller, faster, no dev warnings -->
+  <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous"></script>
+
+  <!-- Markdown + diagrams + syntax highlighting -->
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/prism.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-python.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-bash.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-json.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-yaml.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-typescript.min.js"></script>
+
+  <!-- App — plain React.createElement scripts (no JSX, no Babel, no build step).
+       Loaded in dependency order; they share window globals. -->
+  <script src="/app/nav.js?v=11"></script>
+  <script src="/app/markdown.js?v=9"></script>
+  <script src="/app/components.js?v=10"></script>
+  <script src="/app/graph.js?v=9"></script>
+  <script src="/app/home.js?v=7"></script>
+  <script src="/app/main.js?v=7"></script>
+
+  <!-- Cloudflare Web Analytics -->
+  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "990410867d3e4ee5afb262861e771b0e"}'></script>
+</body>
+</html>

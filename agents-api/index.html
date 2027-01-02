@@ -1,0 +1,782 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <!-- FOUC guard: each deployed page ships prerendered HTML inside #root (for
+       crawlers / no-JS). React mounts with createRoot (replace, not hydrate),
+       so without this the raw placeholder flashes before the app renders. Mark
+       JS as available so docs.css can hide that placeholder until React mounts.
+       Crawlers run no JS, so they keep the prerendered content. Safety net:
+       reveal it again if React never mounts. -->
+  <script>
+    (function () {
+      var d = document.documentElement;
+      d.classList.add("js");
+      setTimeout(function () { d.classList.remove("js"); }, 3000);
+
+      /* The theme, stamped before the first paint.
+         It shares this block with the .js gate because both have the same deadline: land before
+         the body paints. A stored choice wins over the system preference, which is only the
+         opening guess. Both reads are wrapped, because a browser set to block site data throws on
+         the property access itself rather than returning null.
+         This runs before the stylesheet links below, so the page paints in the right colour
+         rather than painting dark and correcting. prerender_docs.mjs uses this file verbatim as
+         the shell for all 22 routes, so the guard covers every one of them. */
+      var stored = null;
+      try { stored = localStorage.getItem("f1sl.docs.theme"); } catch (e) {}
+      var theme = stored === "light" || stored === "dark" ? stored
+        : window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      d.setAttribute("data-theme", theme);
+    })();
+  </script>
+
+  <title>Agents API reference · F1 StratLab docs</title>
+  <meta name="description" content="Entry points, output schemas, request/response models." />
+
+  <!-- Canonical -->
+  <link rel="canonical" href="https://docs.f1stratlab.com/agents-api/" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://docs.f1stratlab.com/agents-api/" />
+  <meta property="og:title" content="Agents API reference · F1 StratLab docs" />
+  <meta property="og:description" content="Entry points, output schemas, request/response models." />
+  <meta property="og:image" content="https://docs.f1stratlab.com/assets/og-card.jpg" />
+  <meta property="og:image:alt" content="F1 StratLab documentation banner with purple gradient and the F1 StratLab wordmark" />
+  <meta property="og:site_name" content="F1 StratLab Documentation" />
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:url" content="https://docs.f1stratlab.com/agents-api/" />
+  <meta name="twitter:title" content="Agents API reference · F1 StratLab docs" />
+  <meta name="twitter:description" content="Entry points, output schemas, request/response models." />
+  <meta name="twitter:image" content="https://docs.f1stratlab.com/assets/og-card.jpg" />
+
+  <!-- Structured data — entity graph for AI/search discovery.
+       Global (site-level) graph: lives in the shell so it ships in the initial
+       HTML and survives client-side rendering. Per-page TechArticle/BreadcrumbList
+       is added by the deploy-time prerender step (see .github/workflows/docs.yml). -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://docs.f1stratlab.com/#website",
+        "url": "https://docs.f1stratlab.com/",
+        "name": "F1 StratLab Documentation",
+        "description": "Open-source system for Formula 1 race replay and strategy decision support. Architecture, agent API, Arcade and deployment guides.",
+        "inLanguage": "en",
+        "about": { "@id": "https://docs.f1stratlab.com/#software" },
+        "publisher": { "@id": "https://docs.f1stratlab.com/#author" }
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "@id": "https://docs.f1stratlab.com/#software",
+        "name": "F1 StratLab",
+        "alternateName": "F1 Strategy Manager",
+        "description": "System for replaying historical Formula 1 races and evaluating strategy decisions. Six specialist agents provide evidence to a Python orchestrator that routes conditional work and scores eligible actions with Monte Carlo simulation.",
+        "url": "https://f1stratlab.com",
+        "codeRepository": "https://github.com/VforVitorio/F1-StratLab",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "programmingLanguage": "Python",
+        "applicationCategory": "DeveloperApplication",
+        "author": { "@id": "https://docs.f1stratlab.com/#author" },
+        "sameAs": [
+          "https://github.com/VforVitorio/F1-StratLab",
+          "https://deepwiki.com/VforVitorio/F1-StratLab",
+          "https://huggingface.co/datasets/VforVitorio/f1-strategy-dataset"
+        ]
+      },
+      {
+        "@type": "Person",
+        "@id": "https://docs.f1stratlab.com/#author",
+        "name": "Víctor Vega Sobral",
+        "alternateName": "VforVitorio",
+        "url": "https://victorvegasobral.com",
+        "jobTitle": "Intelligent Systems Engineering student; AI & Data Intern",
+        "affiliation": "UIE Campus Coruña",
+        "sameAs": [
+          "https://github.com/VforVitorio",
+          "https://www.linkedin.com/in/victorvegasobral/",
+          "https://huggingface.co/VforVitorio",
+          "https://victorvegasobral.com",
+          "https://f1stratlab.com"
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <!-- Theme color (mobile browsers). One tag, no media query: a manual theme choice cannot be
+       expressed as prefers-color-scheme, and both values here used to be the same dark hex
+       anyway. components.js keeps it in step with data-theme. -->
+  <meta name="theme-color" content="#0c0d14" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <!-- Inter (body) uses display=swap; the secondary display families use
+       display=optional so they never hold up first paint. Split into two
+       requests so each family can set its own font-display. -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=optional" rel="stylesheet" />
+
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/docs.css" />
+
+  <!-- Favicon — F1 StratLab brand icon -->
+  <link rel="icon" type="image/png" href="/assets/favicon.png" />
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Agents API reference",
+  "name": "Agents API reference",
+  "description": "Entry points, output schemas, request/response models.",
+  "url": "https://docs.f1stratlab.com/agents-api/",
+  "inLanguage": "en",
+  "isPartOf": {
+    "@id": "https://docs.f1stratlab.com/#website"
+  },
+  "about": {
+    "@id": "https://docs.f1stratlab.com/#software"
+  },
+  "author": {
+    "@id": "https://docs.f1stratlab.com/#author"
+  },
+  "speakable": {
+    "@type": "SpeakableSpecification",
+    "cssSelector": [
+      "h1",
+      ".prerender-content > p"
+    ]
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://docs.f1stratlab.com/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Agents API reference",
+      "item": "https://docs.f1stratlab.com/agents-api/"
+    }
+  ]
+}
+</script>
+</head>
+<body>
+  <div id="root"><main class="prerender-content">
+<h1 id="agents-api-reference">Agents API Reference</h1>
+<h2 id="module-location">Module location</h2>
+<p>The agent entry points live in <code>src/agents/</code> and retain the N25-N31 notebook identifiers.</p>
+<h2 id="entry-points">Entry points</h2>
+<p>The table gives the standalone entry points and their replay adapters. The <a href="/arcade-strategy-pipeline/">shared replay engine</a> can also call specialist tools directly.</p>
+<table>
+<thead>
+<tr>
+<th>Agent</th>
+<th>FastF1 Entry</th>
+<th>RSM Adapter (no FastF1 session)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>N25 Pace</td>
+<td><code>run_pace_agent(**kwargs)</code></td>
+<td><code>run_pace_agent_from_state(lap_state)</code></td>
+</tr>
+<tr>
+<td>N26 Tire</td>
+<td><code>run_tire_agent(stint_state)</code></td>
+<td><code>run_tire_agent_from_state(lap_state, laps_df)</code></td>
+</tr>
+<tr>
+<td>N27 Situation</td>
+<td><code>run_race_situation_agent(lap_state)</code></td>
+<td><code>run_race_situation_agent_from_state(lap_state, laps_df)</code></td>
+</tr>
+<tr>
+<td>N28 Pit</td>
+<td><code>run_pit_strategy_agent(lap_state)</code></td>
+<td><code>run_pit_strategy_agent_from_state(lap_state, laps_df)</code></td>
+</tr>
+<tr>
+<td>N29 Radio</td>
+<td><code>run_radio_agent(lap_state, persist=False, *, synthesize=True, synthesis_client=None)</code></td>
+<td><code>run_radio_agent_from_state(lap_state, laps_df, persist=False)</code></td>
+</tr>
+<tr>
+<td>N30 RAG</td>
+<td><code>run_rag_agent(question, year=None)</code></td>
+<td><code>run_rag_agent_from_state(lap_state, laps_df=None)</code></td>
+</tr>
+<tr>
+<td>N31 Orchestrator</td>
+<td><code>run_strategy_orchestrator(race_state, lap_state)</code></td>
+<td><code>run_strategy_orchestrator_from_state(race_state, laps_df, lap_state=None)</code></td>
+</tr>
+</tbody></table>
+<p>N25 takes its replay inputs from <code>lap_state</code>, including the stint fuel baseline.
+N29 needs only the radio and race-control data already selected for the lap.
+N30 accepts the laps frame for interface compatibility and uses the question and year.</p>
+<p>N30 exposes the module-level <code>get_rag_react_agent()</code> factory for its compiled LangGraph <code>CompiledGraph</code>. The backend calls <code>run_rag_agent</code>, which uses that factory. The standalone tyre, situation and pit agents use their own <code>get_react_agent()</code> instance methods in <code>_run_core</code>. N29 runs fixed NLP steps and can request a structured explanation.</p>
+<p>N25&#39;s <code>run()</code> and <code>run_from_state()</code> call the N06 XGBoost model directly and format the output locally. The retirement of its unused ReAct scaffold is recorded in #778 and #781.</p>
+<h2 id="output-dataclasses">Output dataclasses</h2>
+<h3 id="paceoutput-n25">PaceOutput (N25)</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>lap_time_pred</code></td>
+<td>float</td>
+<td>Predicted lap time in seconds</td>
+</tr>
+<tr>
+<td><code>delta_vs_prev</code></td>
+<td>float</td>
+<td>Delta vs previous lap (negative = faster)</td>
+</tr>
+<tr>
+<td><code>delta_vs_median</code></td>
+<td>float</td>
+<td>Delta vs session median</td>
+</tr>
+<tr>
+<td><code>ci_p10</code></td>
+<td>float</td>
+<td>10th percentile bootstrap CI</td>
+</tr>
+<tr>
+<td><code>ci_p90</code></td>
+<td>float</td>
+<td>90th percentile bootstrap CI</td>
+</tr>
+<tr>
+<td><code>reasoning</code></td>
+<td>str</td>
+<td>Deterministic summary string (no LLM call, see the note above)</td>
+</tr>
+</tbody></table>
+<h3 id="tireoutput-n26">TireOutput (N26)</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>compound</code></td>
+<td>str | None</td>
+<td>Pirelli compound ID (e.g. <code>C2</code> or <code>C3</code>). <code>None</code> when the slick map has no match. HARD at Melbourne 2025 maps to <code>&#39;C3&#39;</code>, including the recorded lap 35 example.</td>
+</tr>
+<tr>
+<td><code>current_tyre_life</code></td>
+<td>int</td>
+<td>Current tire age in laps</td>
+</tr>
+<tr>
+<td><code>deg_rate</code></td>
+<td>float</td>
+<td>Degradation rate (seconds lost per lap)</td>
+</tr>
+<tr>
+<td><code>laps_to_cliff_p10</code></td>
+<td>float</td>
+<td>10th percentile laps until cliff</td>
+</tr>
+<tr>
+<td><code>laps_to_cliff_p50</code></td>
+<td>float</td>
+<td>50th percentile laps until cliff</td>
+</tr>
+<tr>
+<td><code>laps_to_cliff_p90</code></td>
+<td>float</td>
+<td>90th percentile laps until cliff</td>
+</tr>
+<tr>
+<td><code>gp_name</code></td>
+<td>str</td>
+<td>The race the prediction was made for</td>
+</tr>
+<tr>
+<td><code>cumulative_deg_s</code></td>
+<td>float | None</td>
+<td>Seconds lost to degradation so far this stint, when available</td>
+</tr>
+<tr>
+<td><code>deg_cost_s</code></td>
+<td>float | None</td>
+<td>Degradation cost used by the Monte Carlo scorer, when available</td>
+</tr>
+<tr>
+<td><code>warning_level</code></td>
+<td>str</td>
+<td>OK, MONITOR or PIT_SOON, derived from <code>laps_to_cliff_p10</code> and circuit-cluster thresholds</td>
+</tr>
+<tr>
+<td><code>reasoning</code></td>
+<td>str</td>
+<td>Explanation or deterministic diagnostics, depending on the entry point and profile</td>
+</tr>
+</tbody></table>
+<h3 id="racesituationoutput-n27">RaceSituationOutput (N27)</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>overtake_prob</code></td>
+<td>float | None</td>
+<td>Probability of passing the car ahead (0-1). A gap outside the N11 training range of 2.5 s yields <code>None</code>. Under SC/VSC the regulatory override sets <code>0.0</code>.</td>
+</tr>
+<tr>
+<td><code>sc_prob_3lap</code></td>
+<td>float</td>
+<td>Safety car probability within 3 laps (0-1)</td>
+</tr>
+<tr>
+<td><code>sc_currently_active</code></td>
+<td>bool</td>
+<td>RCM confirms an active SC or VSC. N27 sets <code>sc_prob_3lap = 1.0</code>, <code>overtake_prob = 0</code> (Art. 55.8/56.6) and <code>drs_window = 0</code> (Art. 22.1(c)). N31 routes N28 and N30. See <a href="/multi-agent/">Multi-agent system</a>.</td>
+</tr>
+<tr>
+<td><code>vsc_active</code></td>
+<td>bool</td>
+<td>The active neutralisation is a Virtual Safety Car (Art. 56). It distinguishes the pit-time saving from a full SC (#471). The derived <code>sc_active</code> is <code>sc_currently_active and not vsc_active</code>.</td>
+</tr>
+<tr>
+<td><code>threat_level</code></td>
+<td>str</td>
+<td>LOW, MEDIUM, HIGH</td>
+</tr>
+<tr>
+<td><code>gap_ahead_s</code></td>
+<td>float | None</td>
+<td>Gap to the car ahead in seconds, or <code>None</code> when unavailable</td>
+</tr>
+<tr>
+<td><code>pace_delta_s</code></td>
+<td>float</td>
+<td>Pace difference vs car ahead</td>
+</tr>
+<tr>
+<td><code>reasoning</code></td>
+<td>str</td>
+<td>Explanation or diagnostic text</td>
+</tr>
+</tbody></table>
+<h3 id="pitstrategyoutput-n28">PitStrategyOutput (N28)</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>action</code></td>
+<td>str</td>
+<td>Standalone vocabulary is STAY_OUT, PIT_NOW, UNDERCUT, OVERCUT or REACTIVE_SC. The direct replay path computes STAY_OUT, PIT_NOW or UNDERCUT.</td>
+</tr>
+<tr>
+<td><code>recommended_lap</code></td>
+<td>int or None</td>
+<td>Suggested pit lap</td>
+</tr>
+<tr>
+<td><code>compound_recommendation</code></td>
+<td>str</td>
+<td>Suggested next compound</td>
+</tr>
+<tr>
+<td><code>stop_duration_p05</code></td>
+<td>float</td>
+<td>5th percentile stop duration (s)</td>
+</tr>
+<tr>
+<td><code>stop_duration_p50</code></td>
+<td>float</td>
+<td>Median physical stop duration (s). A missing or nonpositive value sends N31 to the duration prior.</td>
+</tr>
+<tr>
+<td><code>stop_duration_p95</code></td>
+<td>float</td>
+<td>95th percentile stop duration (s)</td>
+</tr>
+<tr>
+<td><code>undercut_prob</code></td>
+<td>float or None</td>
+<td>Undercut success probability (0-1)</td>
+</tr>
+<tr>
+<td><code>undercut_target</code></td>
+<td>str or None</td>
+<td>Target driver for undercut</td>
+</tr>
+<tr>
+<td><code>sc_reactive</code></td>
+<td>bool</td>
+<td>Whether recommendation is SC-reactive</td>
+</tr>
+<tr>
+<td><code>reasoning</code></td>
+<td>str</td>
+<td>Explanation or guardrail reason, depending on the profile</td>
+</tr>
+</tbody></table>
+<h3 id="radiooutput-n29">RadioOutput (N29)</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>radio_events</code></td>
+<td>list</td>
+<td>Processed radio messages with sentiment, intent, NER</td>
+</tr>
+<tr>
+<td><code>rcm_events</code></td>
+<td>list</td>
+<td>Processed Race Control Messages</td>
+</tr>
+<tr>
+<td><code>alerts</code></td>
+<td>list</td>
+<td>Deterministic alert flags from NLP pipeline</td>
+</tr>
+<tr>
+<td><code>reasoning</code></td>
+<td>str</td>
+<td>Synthesized explanation when requested, or a deterministic status</td>
+</tr>
+<tr>
+<td><code>corrections</code></td>
+<td>list</td>
+<td>Driver-reported corrections (damage, handling issues)</td>
+</tr>
+</tbody></table>
+<h3 id="regulationcontext-n30">RegulationContext (N30)</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>question</code></td>
+<td>str</td>
+<td>The question that was asked of the retriever</td>
+</tr>
+<tr>
+<td><code>answer</code></td>
+<td>str</td>
+<td>Synthesized answer from regulation passages</td>
+</tr>
+<tr>
+<td><code>articles</code></td>
+<td>list[str]</td>
+<td>Referenced FIA article numbers</td>
+</tr>
+<tr>
+<td><code>chunks</code></td>
+<td>list</td>
+<td>Raw retrieved text chunks</td>
+</tr>
+<tr>
+<td><code>reasoning</code></td>
+<td>str</td>
+<td>Alias for <code>answer</code></td>
+</tr>
+</tbody></table>
+<p>The retrieval tool labels FIA passages as untrusted evidence and instructs the model to ignore instructions embedded in them. It preserves each passage verbatim in <code>chunks</code>.</p>
+<h3 id="strategyrecommendation-n31">StrategyRecommendation (N31)</h3>
+<p>The v2 schema has 14 fields. N31 attaches the scores and regulation context to the profile&#39;s synthesis result. See the <a href="/multi-agent/">multi-agent system</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>action</code></td>
+<td>str</td>
+<td>STAY_OUT, PIT_NOW, UNDERCUT, OVERCUT, ALERT, the primary decision</td>
+</tr>
+<tr>
+<td><code>reasoning</code></td>
+<td>str</td>
+<td>Model synthesis or deterministic decision text</td>
+</tr>
+<tr>
+<td><code>confidence</code></td>
+<td>float</td>
+<td>Qualitative model self-assessment in [0, 1]. Deterministic synthesis supplies 0.0.</td>
+</tr>
+<tr>
+<td><code>pit_lap_target</code></td>
+<td>int or None</td>
+<td>Absolute lap of the plan. Assembly uses the current lap for PIT_NOW/UNDERCUT, at least the next lap for OVERCUT, or a valid future target from synthesis for STAY_OUT.</td>
+</tr>
+<tr>
+<td><code>compound_next</code></td>
+<td>str or None</td>
+<td>Compound chosen for the next stint (e.g. SOFT/MEDIUM/HARD). With a known current lap, assembly clears it when there is no valid planned stop.</td>
+</tr>
+<tr>
+<td><code>undercut_target</code></td>
+<td>str or None</td>
+<td>Rival code targeted by an UNDERCUT/OVERCUT (e.g. &quot;SAI&quot;)</td>
+</tr>
+<tr>
+<td><code>pace_mode</code></td>
+<td>str</td>
+<td>PUSH, NEUTRAL, MANAGE, LIFT_AND_COAST, driving instruction for the next laps (default NEUTRAL)</td>
+</tr>
+<tr>
+<td><code>target_lap_time_s</code></td>
+<td>float or None</td>
+<td>Target lap time. The prompt supplies N25&#39;s confidence interval. Under active SC/VSC, assembly returns <code>None</code> (Art. 55.7, see <a href="/multi-agent/">Multi-agent system</a>).</td>
+</tr>
+<tr>
+<td><code>risk_posture</code></td>
+<td>str</td>
+<td>AGGRESSIVE, BALANCED, DEFENSIVE, the championship stance the LLM reasons under (default BALANCED)</td>
+</tr>
+<tr>
+<td><code>contingencies</code></td>
+<td>list[Contingency]</td>
+<td>Conditional branches for upcoming laps, capped at four. Each has <code>trigger</code> (plain-language event), <code>switch_to</code> (replacement action), <code>priority</code> (HIGH/MEDIUM/LOW), <code>rationale</code> (short justification)</td>
+</tr>
+<tr>
+<td><code>key_risks</code></td>
+<td>list[str]</td>
+<td>Up to five short risks outside the narrative</td>
+</tr>
+<tr>
+<td><code>expected_stint_end</code></td>
+<td>int or None</td>
+<td>Planned stint end. The anchor adds to <code>pit_lap_target</code> the shorter of N26 cliff P50 and the next compound&#39;s stint capacity, up to total race laps. Assembly accepts an estimate within ±3 laps or uses the anchor (#433). An estimate passes through if the anchor inputs are missing.</td>
+</tr>
+<tr>
+<td><code>scenario_scores</code></td>
+<td>dict</td>
+<td>MC output per candidate, e.g. <code>{&quot;STAY_OUT&quot;: {&quot;E&quot;, &quot;P10&quot;, &quot;P90&quot;, &quot;score&quot;}, ...}</code>. Projection adds <code>eligible</code> and <code>target</code>. An ineligible candidate has <code>score: null</code>. Consumers skip null scores.</td>
+</tr>
+<tr>
+<td><code>regulation_context</code></td>
+<td>str</td>
+<td>N30 answer when available. Otherwise an empty string.</td>
+</tr>
+</tbody></table>
+<h2 id="racestate-input-n31"><code>RaceState</code> input (N31)</h2>
+<p>The orchestrator accepts this <code>RaceState</code> Pydantic model. Use <code>build_race_state</code> to derive it from a replay lap.</p>
+<pre><code class="language-python">from pydantic import BaseModel, Field
+
+
+class RaceState(BaseModel):
+    driver: str  # Three-letter driver code
+    lap: int  # Current lap number
+    total_laps: int  # Total race laps
+    position: int  # Current race position
+    compound: str  # Current tire compound
+    tyre_life: int  # Current tire age (laps)
+    gap_ahead_s: float | None  # Gap to car ahead in seconds, when known
+    pace_delta_s: float  # Pace delta vs car ahead
+    air_temp: float  # Air temperature (C)
+    track_temp: float  # Track temperature (C)
+    rainfall: bool = False
+    radio_msgs: list = Field(default_factory=list)
+    rcm_events: list = Field(default_factory=list)
+    risk_tolerance: float = Field(default=0.5, ge=0.0, le=1.0)
+</code></pre>
+<h2 id="model-artifacts">Model artifacts</h2>
+<table>
+<thead>
+<tr>
+<th>Agent</th>
+<th>Model directory</th>
+<th>Files</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>N25</td>
+<td><code>data/models/lap_time/</code></td>
+<td>XGBoost model</td>
+</tr>
+<tr>
+<td>N26</td>
+<td><code>data/models/tire_degradation/</code></td>
+<td>TireDegTCN <code>.pt</code> files + calibration JSON</td>
+</tr>
+<tr>
+<td>N27</td>
+<td><code>data/models/overtake_probability/</code></td>
+<td>LightGBM + calibrator + config</td>
+</tr>
+<tr>
+<td>N27</td>
+<td><code>data/models/safety_car_probability/</code></td>
+<td>LightGBM + calibrator + feature list</td>
+</tr>
+<tr>
+<td>N28</td>
+<td><code>data/models/pit_prediction/</code></td>
+<td>HistGBT P05/P50/P95 + undercut LightGBM</td>
+</tr>
+<tr>
+<td>N29</td>
+<td><code>data/models/nlp/</code></td>
+<td>pipeline_config_v1.json + .pt state dicts</td>
+</tr>
+<tr>
+<td>N30</td>
+<td><code>data/rag/</code></td>
+<td>Qdrant index (built by <code>scripts/build_rag_index.py</code>)</td>
+</tr>
+</tbody></table>
+<h2 id="llm-tool-level-input-validation">LLM tool-level input validation</h2>
+<p>LangChain tool schemas validate argument types. The specialist tools also check values such as <code>driver</code>, <code>lap_number</code>, <code>gp_name</code> and <code>year</code> where the loaded session gives them a range or roster (#476).</p>
+<table>
+<thead>
+<tr>
+<th>Agent</th>
+<th>Tools guarded</th>
+<th>Refuses when</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>N26 Tire</td>
+<td><code>predict_tire_deg_tool</code>, <code>estimate_laps_to_cliff_tool</code></td>
+<td><code>driver</code> is not on track at the currently loaded lap, or the loaded <code>current_lap</code> is outside <code>[1, total_laps]</code></td>
+</tr>
+<tr>
+<td>N27 Situation</td>
+<td><code>predict_overtake_tool</code>, <code>predict_sc_tool</code></td>
+<td><code>lap_number</code> is out of range, or (for <code>predict_overtake_tool</code>) either driver is unknown for that lap</td>
+</tr>
+<tr>
+<td>N28 Pit</td>
+<td><code>predict_pit_duration_tool</code>, <code>score_undercut_tool</code></td>
+<td>the named driver (<code>driver</code>/<code>driver_y</code>) is not present in the live roster for the current lap</td>
+</tr>
+</tbody></table>
+<p>The guards return a tool result such as <code>&quot;error: &#39;HAM&#39; is not on track at lap 12; valid: [...]&quot;</code>. <code>predict_pit_duration_tool</code> also checks the requested <code>under_sc</code> value against <code>sc_currently_active</code> when the caller supplied a confirmed neutralisation state.</p>
+<p>&quot;On track&quot; means present in the live roster for the lap, which is also the convention <code>RaceStateManager</code> uses for <code>rivals</code>. A featured frame can go 20 laps without a row for a finisher, while a retirement can occur after 9 laps. See the <a href="/simulation/">race replay engine</a>.</p>
+<p>Chat&#39;s MCP tools in <code>src/telemetry/backend/mcp_tools.py</code> validate <code>gp</code>, <code>driver</code>, <code>lap</code> and <code>year</code> at their own boundary. See the <a href="/backend-api/">backend API reference</a>.</p>
+<h2 id="testing-examples">Testing examples</h2>
+<p>Run the radio NLP tool directly with the local models installed.</p>
+<pre><code class="language-python">from src.agents.radio_agent import process_radio_tool
+
+result = process_radio_tool.invoke({&quot;driver&quot;: &quot;NOR&quot;, &quot;lap&quot;: 18, &quot;text&quot;: &quot;Box this lap.&quot;})
+</code></pre>
+<p>Run N25 directly on the nested <code>lap_state</code> built by <code>RaceStateManager</code>.
+The replay supplies <code>driver</code>, <code>rivals</code>, <code>weather</code> and <code>session_meta</code>.</p>
+<pre><code class="language-python">from pathlib import Path
+from itertools import islice
+from src.simulation.replay_engine import RaceReplayEngine
+from src.agents.pace_agent import run_pace_agent_from_state
+
+replay = RaceReplayEngine(Path(&quot;data/raw/2025/Lusail&quot;), driver_code=&quot;PIA&quot;, team=&quot;McLaren&quot;)
+lap_state = next(islice(replay.replay(), 19, 20))  # lap 20
+output = run_pace_agent_from_state(lap_state)
+
+print(output.lap_time_pred, output.ci_p10, output.ci_p90)
+</code></pre>
+<p><code>replay()</code> passes <code>weather_df</code> to <code>get_lap_state</code>. Calling
+<code>rsm.get_lap_state(lap)</code> without that frame leaves only <code>track_status</code> in
+the weather data and can cause downstream defaults of 25.0 C air and 35.0 C
+track. The recorded Lusail comparison used 23.7 C and 29.8 C. Track
+temperature is an input to tyre degradation.</p>
+<p>See <a href="/simulation/">Race replay engine</a> for the full <code>lap_state</code> schema.</p>
+<p>Run the full replay recommendation on the provider-free profile.</p>
+<pre><code class="language-python">from pathlib import Path
+from itertools import islice
+import pandas as pd
+from src.simulation.replay_engine import RaceReplayEngine
+from src.agents.race_state_builder import build_race_state
+from src.strategy.inference.engine import run_lap
+
+race_dir = Path(&quot;data/raw/2025/Lusail&quot;)
+laps_df = pd.read_parquet(&quot;data/processed/laps_featured_2025.parquet&quot;)
+replay = RaceReplayEngine(race_dir, driver_code=&quot;PIA&quot;, team=&quot;McLaren&quot;)
+lap_state = next(islice(replay.replay(), 19, 20))  # lap 20
+
+race_state = build_race_state(lap_state)
+rec, agent_outputs, timings = run_lap(race_state, laps_df, lap_state, profile=&quot;no-llm&quot;)
+print(rec.action, rec.confidence, rec.reasoning)
+</code></pre>
+<p><code>build_race_state</code> derives the positive gap magnitude from the signed
+rival interval when a car ahead is present. The example uses the replay
+lap&#39;s timing and weather without loading radio or RCM windows. For a live
+replay with those feeds, pass the caller&#39;s selected windows to the builder.</p>
+<p><code>run_lap</code> also returns agent outputs and timings. The <code>no-llm</code> profile
+runs inference without creating a provider client. Include
+<code>lap_state[&quot;session_meta&quot;][&quot;gp_name&quot;]</code> so the engine scopes a season-wide
+<code>laps_df</code> to the intended GP. Without that field the engine can try the
+first matching driver and lap, which may identify another race. An
+unresolved GP or a frame without a matching race logs a warning before
+the full-frame fallback.</p>
+
+</main></div>
+
+  <!-- React (pinned + integrity) — production builds: smaller, faster, no dev warnings -->
+  <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous"></script>
+
+  <!-- Markdown + diagrams + syntax highlighting -->
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/prism.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-python.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-bash.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-json.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-yaml.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-typescript.min.js"></script>
+
+  <!-- App — plain React.createElement scripts (no JSX, no Babel, no build step).
+       Loaded in dependency order; they share window globals. -->
+  <script src="/app/nav.js?v=11"></script>
+  <script src="/app/markdown.js?v=9"></script>
+  <script src="/app/components.js?v=10"></script>
+  <script src="/app/graph.js?v=9"></script>
+  <script src="/app/home.js?v=7"></script>
+  <script src="/app/main.js?v=7"></script>
+
+  <!-- Cloudflare Web Analytics -->
+  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "990410867d3e4ee5afb262861e771b0e"}'></script>
+</body>
+</html>
