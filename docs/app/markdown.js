@@ -61,10 +61,10 @@ function configureMarked() {
 }
 
 function currentHashBase() {
-  // returns the current page slug portion of the hash, e.g. "/architecture"
-  const h = location.hash;
-  const m = h.match(/^#\/([a-z0-9-]+)/);
-  return m ? "/" + m[1] : "/home";
+  const hashRoute = location.hash.match(/^#\/([a-z0-9-]+)/);
+  if (hashRoute) return "/" + hashRoute[1];
+  const pathRoute = location.pathname.match(/^\/([a-z0-9-]+)\/?$/);
+  return pathRoute && window.PAGE_MAP && window.PAGE_MAP[pathRoute[1]] ? "/" + pathRoute[1] : "/home";
 }
 
 function escapeHTML(s) {
@@ -323,7 +323,7 @@ window.addEventListener("f1sl:themechange", function () {
 });
 
 // React component — renders markdown for a given slug
-function MarkdownArticle({ slug, onTOC }) {
+function MarkdownArticle({ slug, heading, onTOC }) {
   const [html, setHtml] = useState("");
   const [loading, setLoading] = useState(true);
   const containerRef = useRef(null);
@@ -390,17 +390,23 @@ function MarkdownArticle({ slug, onTOC }) {
       onTOC(items);
     }
 
-    // Scroll to in-page anchor if present after slug
-    const m = location.hash.match(/^#\/[a-z0-9-]+#(.+)$/);
-    if (m) {
-      const target = root.querySelector("#" + CSS.escape(m[1]));
-      if (target) {
-        setTimeout(() => target.scrollIntoView({ block: "start", behavior: "auto" }), 50);
-      }
-    } else {
-      window.scrollTo({ top: 0, behavior: "auto" });
-    }
   }, [html]);
+
+  useEffect(() => {
+    if (!containerRef.current || !html) return;
+    const root = containerRef.current;
+    const routeAnchor = location.hash.match(/^#\/[a-z0-9-]+#(.+)$/);
+    const hashAnchor = location.hash && !location.hash.startsWith("#/") ? location.hash.slice(1) : null;
+    const targetId = heading || (routeAnchor && routeAnchor[1]) || hashAnchor;
+    if (!targetId) {
+      window.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
+    const target = root.querySelector("#" + CSS.escape(targetId));
+    if (target) {
+      setTimeout(() => target.scrollIntoView({ block: "start", behavior: "auto" }), 50);
+    }
+  }, [html, heading]);
 
   if (loading) {
     return React.createElement("div", { className: "article-enter" },

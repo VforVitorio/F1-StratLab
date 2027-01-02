@@ -1,70 +1,72 @@
 # How F1 StratLab is wired
 
-> An end-to-end tour of the codebase: how a single lap-tick travels from the replay engine through the six sub-agents, into the N31 orchestrator and out to the operator surfaces. Use this page as the entry point, then drill into the deeper references below.
+A race replay can turn each eligible lap into one strategy recommendation. Four specialists supply the baseline evidence, two more run when their routing rules and profile allow, and N31 returns the decision.
 
 ## One lap, end to end
 
-The diagram below traces the lifecycle of a single lap. Every component is reified in `src/`, the names match the production modules, so a grep from this page reaches straight into the source.
+In replay, the caller builds the decision inputs from the lap and passes them to the shared `run_lap` engine.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Engine as RaceReplayEngine
     participant State as RaceStateManager
+    participant Caller as Replay caller
     participant Orch as N31 Orchestrator
     participant Subs as Sub-agents (6)
     participant MC as Monte-Carlo sim
     participant LLM as LLM synthesis
     participant UI as Operator surface
 
-    Engine->>State: emit lap_state(driver, lap_n)
-    State->>Orch: snapshot RaceState
-    Orch->>Subs: dispatch parallel queries
+    Engine->>State: request lap_state(driver, lap_n)
+    State-->>Engine: lap_state
+    Engine-->>Caller: yield lap_state
+    Caller->>Orch: run_lap(RaceState, laps_df, lap_state)
+    Orch->>Subs: four baseline queries and routed N28/N30, subject to profile
     Subs-->>Orch: structured outputs
-    Orch->>MC: roll candidate strategies
+    Orch->>MC: score eligible candidates on 500 shared draws
     MC-->>Orch: scored outcomes
-    Orch->>LLM: synthesise recommendation
-    LLM-->>Orch: Decision (ACTION · PACE · RISK · Plan)
-    Orch-->>UI: StrategyRecommendation payload
+    alt Profile and cadence call the model
+        Orch->>LLM: synthesise recommendation
+        LLM-->>Orch: Decision (ACTION · PACE · RISK · Plan)
+    else Deterministic decision or reusable rich synthesis
+        Orch->>Orch: assemble from fresh scores and profile rules
+    end
+    Orch-->>Caller: StrategyRecommendation, agent outputs, timings
+    Caller-->>UI: publish recommendation in the surface's payload
 ```
 
-The same loop runs in three places: the CLI consumes it in batch, the Arcade renders it in the two PITWALL windows, and the web app surfaces it in its strategy and chat tabs.
+The CLI, Arcade and backend race simulation call the shared engine. The web Strategy tab's single-lap request and the chat strategy tool call the standalone N31 adapter. Arcade publishes snapshots to the two PITWALL windows.
 
 ## Where to go next
 
-Six layers, six pages, each linked from the agent graph and from this page.
+- Agent routing, Monte Carlo and synthesis in the [multi-agent system](#/multi-agent).
+- `RaceReplayEngine`, `RaceStateManager` and the `lap_state` schema in the [simulation engine](#/simulation).
+- Input and output types, model artefacts and entry-point signatures in the [agents API reference](#/agents-api).
+- FastAPI request contracts and simulation SSE in the [backend API](#/backend-api).
+- The retired [Streamlit frontend](#/streamlit).
+- Arcade launch instructions and follower windows in the [Arcade quick start](#/arcade-quick-start).
 
-- [Multi-agent system](#/multi-agent): N25-N31 architecture: agents, MoE routing, Monte-Carlo simulation, LLM synthesis.
-- [Simulation engine](#/simulation): `RaceReplayEngine`, `RaceStateManager`, the `lap_state` schema every layer agrees on.
-- [Agents API reference](#/agents-api), per-agent input / output schemas, model artefacts and entry-point signatures.
-- [Backend API](#/backend-api): FastAPI routers, the SSE simulation endpoint, the contract the web app and the Arcade speak.
-- [Streamlit frontend (legacy)](#/streamlit), walkthrough of the retired Streamlit app, kept for historical reference.
-- [Arcade dashboard](#/arcade-quick-start), several independent windows coordinated across two Python processes (pyglet owns the replay and broadcasts; the follower surfaces subscribe from a child process).
-
-> **Looking for a specific file?** The narratives on this site stop at the contract level. For per-file deep-dives, every function in `src/agents/`, every notebook from N06 to N34, every helper in `src/arcade/`, jump to the [F1 StratLab DeepWiki](https://deepwiki.com/VforVitorio/F1-StratLab). It is regenerated on every push to `main`.
+For a file-level index of `src/agents/`, `src/arcade/` and notebooks N06 to N34, see the [F1 StratLab DeepWiki](https://deepwiki.com/VforVitorio/F1-StratLab).
 
 ## Key data contracts
 
-Three structures cross every boundary in the system, and these are the ones that matter most.
-
 ### `lap_state`
 
-The atomic payload the simulation engine emits per driver per lap. It carries the bare-minimum slice of telemetry the agents need: current lap number, compound and tire age, current and previous lap times, absolute sector times, gap to leader and per-rival intervals, in-lap and out-lap flags, the Art. 30.5(m) stint history for our driver and every rival (stops made, compounds used, whether the mandatory two-compound stop is still pending), and the active race-control state. Every downstream agent treats `lap_state` as immutable; mutations happen in the orchestrator's state machine, not inside the agents.
+The replay yields one `lap_state` per selected driver and lap. It carries lap and sector times, tyre compound and age, gap to the leader, signed rival intervals, pit timing flags, weather and session metadata. The driver's `stint_flags` includes stop count and compounds used. The `rival_stop_pending` map records each rival's known or unknown two-compound obligation under Art. 30.5(m). The driver and rival pit-entry flags come from the lap timing rows. Replay callers also track radio and race control for inference.
 
 ### `RaceState`
 
-A thin, per-lap Pydantic model (`src/agents/strategy_orchestrator.py`) that carries the single-driver context N31 needs for one decision: driver code, lap, total laps, position, compound, tyre age, gap/pace deltas versus the car ahead, weather, radio/RCM windows, and the risk-tolerance dial. It is **not** a cumulative session object, there is exactly one `RaceState` class in the codebase, and it holds no stint history, pit log, or field-wide tire roster. The field-wide picture (every driver's stints, pit stops, and current tyre) lives in the `laps_df` DataFrame the orchestrator and agents load once per session, plus the `rivals` list inside each `lap_state` tick, see [Race replay engine](#/simulation) for that schema. The orchestrator builds a fresh `RaceState` per lap so every sub-agent decision is grounded in the same snapshot, regardless of how fast each agent responds.
+The caller builds this per-lap Pydantic model from the selected driver's context. `RaceState` in `src/agents/strategy_orchestrator.py` carries driver, lap, total laps, position, compound, tyre age, gap and pace delta to the car ahead, weather, radio and RCM windows, and risk tolerance. The specialists use the nested `lap_state` and, where needed, the race laps frame for their features. See the [race replay engine](#/simulation).
 
 ### `StrategyRecommendation`
 
-The structured output the orchestrator emits per decision tick (called `StrategyState` on the wire protocol some surfaces consume, but the Pydantic type is `StrategyRecommendation`). Fourteen fields are frozen by schema: the primary `action` plus pit-execution detail (`pit_lap_target`, `compound_next`, `undercut_target`), driver-side instructions (`pace_mode`, `target_lap_time_s`, `risk_posture`), multi-lap planning (`contingencies`, `key_risks`, `expected_stint_end`), and post-hoc grounding attached in code (`scenario_scores`, `regulation_context`) around the LLM's own `reasoning` and `confidence`. See [Agents API reference](#/agents-api) for the full field-by-field table. `StrategyRecommendation` is what the CLI prints, the Arcade renders and the web app chat surfaces.
+The 14-field recommendation carries the `action`, pit instructions (`pit_lap_target`, `compound_next`, `undercut_target`), driver instructions (`pace_mode`, `target_lap_time_s`, `risk_posture`), planning (`contingencies`, `key_risks`, `expected_stint_end`), `reasoning` and `confidence`. The engine attaches `scenario_scores` and `regulation_context` during assembly. Arcade's `StrategyState` is its replay state container for decisions and other events. See the [agents API reference](#/agents-api) for the recommendation schema.
 
 ## How the pieces ship
 
-Three independent release tracks ship the system so that consumers can pick the surface that fits their workflow:
-
-- R1: CLI wheel. `uv tool install` straight from the GitHub release. Headless, batchable, no GPU needed for the inference path.
-- R2: Arcade. The pyglet 2D replay plus its live strategy surfaces. Same wheel, but the `f1-arcade` entry point boots the GUI and spawns the strategy subprocess locally.
-- R3: Backend + web app. The FastAPI server (SSE simulator, MCP tools) plus the React SPA. The docker-compose recipe ships the whole stack; `f1-webapp` launches it.
+- R1 ships the headless CLI as a wheel. Install it from a GitHub release with `uv tool install`. The inference path can run on CPU.
+- R2 ships the pyglet 2D replay in the same wheel. `f1-arcade` starts the GUI, runs strategy in-process and launches the PITWALL companion.
+- R3 pairs FastAPI, including simulation SSE and MCP tools, with the React SPA. The Docker Compose recipe ships the stack and `f1-webapp` launches it.
 
 See [Setup and deployment](#/setup) for the full install matrix per surface and platform.

@@ -6,9 +6,9 @@
 
 [![License](https://img.shields.io/github/license/VforVitorio/F1-StratLab)](LICENSE) [![Python](https://img.shields.io/badge/python-3.11.5%2B%20to%203.12-blue)](https://www.python.org/) [![CI](https://img.shields.io/github/actions/workflow/status/VforVitorio/F1-StratLab/ci.yml?branch=main&label=CI)](https://github.com/VforVitorio/F1-StratLab/actions/workflows/ci.yml) [![Docs](https://img.shields.io/github/actions/workflow/status/VforVitorio/F1-StratLab/docs.yml?branch=main&label=docs)](https://docs.f1stratlab.com/)
 
-[![React](https://img.shields.io/badge/React-19-149eca)](https://react.dev/) [![Vite](https://img.shields.io/badge/Vite-7-646cff)](https://vite.dev/) [![PyTorch](https://img.shields.io/badge/PyTorch-2.0%2B-orange)](https://pytorch.org/) [![FastF1](https://img.shields.io/badge/FastF1-3.1%2B-red)](https://github.com/theOehrly/Fast-F1)
+[![React](https://img.shields.io/badge/React-19-149eca)](https://react.dev/) [![Vite](https://img.shields.io/badge/Vite-8-646cff)](https://vite.dev/) [![PyTorch](https://img.shields.io/badge/PyTorch-2.0%2B-orange)](https://pytorch.org/) [![FastF1](https://img.shields.io/badge/FastF1-3.1%2B-red)](https://github.com/theOehrly/Fast-F1)
 
-F1 StratLab is an open-source multi-agent AI platform for Formula 1 race replay and real-time strategy simulation. Replay a full race lap by lap in an interactive 2D interface and watch six specialised agents and an orchestrator work out an explainable strategy for every lap, covering tire wear, lap time, race situation, pit windows, team radio, and FIA regulations.
+F1 StratLab is an open-source multi-agent AI platform for Formula 1 race replay and strategy decision support. Replay a full race lap by lap in an interactive 2D interface and watch six specialist agents and an orchestrator evaluate each eligible lap, covering tire wear, lap time, race situation, pit windows, team radio, and FIA regulations.
 
 **Documentation: [https://docs.f1stratlab.com/](https://docs.f1stratlab.com/)**
 
@@ -42,13 +42,15 @@ F1 StratLab is an open-source multi-agent AI platform for Formula 1 race replay 
 
 ## What it is
 
+The current release is [v2.7.18](https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.18), published on 30 December 2026.
+
 In Formula 1, strategic decisions must be made within seconds while juggling weather, tire wear, track position, and fuel. **F1 StratLab** packages a multi-agent AI system (six specialised agents coordinated by an orchestrator) plus a 2D race replay and a post-race analytics UI into a single repository. Data comes from FastF1 and OpenF1; models span XGBoost, TCN + MC Dropout, LightGBM, RoBERTa / SetFit / BERT-large, Whisper, and FIA RAG over Qdrant.
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the one-page topology and [`docs/`](docs/) for the deep dives.
 
 ## Features
 
-- Lap-by-lap 2D race replay of a Grand Prix, in real time
+- Lap-by-lap 2D race replay with PITWALL and an optional Windows 3D view
 - Six specialised strategy agents (pace, tire, race situation, pit, radio, regulations) plus a Monte Carlo orchestrator
 - Explainable output: every recommendation exposes each agent's reasoning
 - Team-radio transcription and NLP (Whisper, RoBERTa, SetFit, BERT-large)
@@ -63,7 +65,7 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the one-page topology and [`docs/`]
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | **CLI**                      | `f1-strat` (interactive wizard) · `f1-sim Melbourne VER "Red Bull Racing" --year 2025` (headless)                                                      | Headless Rich-based live inference panel for a single race. `f1-strat` opens an arrow-key menu (GP, driver, provider, head-to-head); `f1-sim` is the scripted form. |
 | **Arcade** (primary live UI) | `f1-arcade --viewer --year 2025 --round 3 --driver VER --team "Red Bull Racing" --driver2 LEC --strategy` | Three windows off one stream: the 2D race replay plus PITWALL DATA and PITWALL AGENTS. No backend required. |
-| **Web app** (post-race)    | `f1-webapp` (wraps `docker compose up`)                                                               | React SPA (Vite + TypeScript + Tailwind + ECharts): telemetry dashboard, 60fps driver comparison, ML model lab, multi-agent pit-wall strategy, race analysis, and a streaming AI chat that renders tool results inline. Backed by FastAPI. |
+| **Web app** (post-race)    | `f1-webapp` (wraps `docker compose up` for local or API providers and runs natively for the ChatGPT plan)                                                               | React SPA (Vite + TypeScript + Tailwind + ECharts): telemetry dashboard, 60fps driver comparison, ML model lab, multi-agent pit-wall strategy, race analysis, and a streaming AI chat that renders tool results inline. Backed by FastAPI. |
 
 ### What the Arcade opens
 
@@ -112,7 +114,9 @@ The other two surfaces:
 
 ## How to run
 
-**CLI**: install from a source checkout with the Pillow compatibility override, then launch the interactive wizard (banner + arrow-key pickers):
+Source installs use `uv` on Windows, Linux and macOS. See the [platform prerequisites](INSTALL.md#prerequisites) for graphics, Node.js and the platform-specific ML wheels. The lock covers macOS 14+ on Apple Silicon. Strategy runs use 2025 race data.
+
+The CLI installs from a source checkout with the Pillow compatibility override. The interactive wizard uses arrow keys to select the race, driver and provider.
 
 ```bash
 git clone --recurse-submodules https://github.com/VforVitorio/F1-StratLab.git
@@ -123,11 +127,11 @@ f1-strat
 
 Use [`f1-strat --doctor`](INSTALL.md#check-the-installation) to check local prerequisites without downloading models. For a scripted run use `f1-sim <gp_name> <driver> <team> --year <yyyy> --no-llm`.
 
-**Arcade**: build the PITWALL UI bundle from a source checkout before installing `f1-arcade`; the bundle is not committed. Follow the Arcade steps in [INSTALL.md](INSTALL.md), then run `f1-arcade`.
+For a source install with Arcade follower windows, build PITWALL before the `uv tool install` step. Release wheels already include the bundle. Follow the Arcade steps in [INSTALL.md](INSTALL.md) for a source build.
 
 ### Use your ChatGPT plan
 
-Connect an eligible account without an API key. After [installing the project and building PITWALL](INSTALL.md), run `uv run --locked f1-chatgpt` from the checkout. Select your account or **Continue with ChatGPT**. Pick a model and reasoning level for chat and specialists. Answer **Y** to choose separate settings for the orchestrator, or **N** to reuse both.
+After [installation](INSTALL.md), run `uv run --locked f1-chatgpt` from the checkout to connect an eligible account in the browser. Choose a saved account or **Continue with ChatGPT**, then pick a model and reasoning level for chat and specialists. Answer **Y** to configure the orchestrator separately or **N** to share those settings. Source installs with Arcade followers need the built PITWALL bundle. Release wheels include it.
 
 For example, use GPT-6 Luna `low` for specialists and Luna `high` for the orchestrator if your account lists them. Check [usage limits](https://chatgpt.com/settings/usage) before starting a race. Connected apps can use extra credits if you allow them.
 
@@ -161,7 +165,7 @@ cp .env.example .env          # choose F1_LLM_PROVIDER for chat
 docker compose up
 ```
 
-Requires Python `>=3.11.5,<3.13`. Choose `chatgpt`, `lmstudio` or `openai` explicitly for LLM runs. Only `openai` requires `OPENAI_API_KEY`. See [installation and data setup](INSTALL.md).
+Requires Python `>=3.11.5,<3.13`. Choose `chatgpt` for a connected plan, `lmstudio` for a local model or `openai` with `OPENAI_API_KEY` for separately billed API requests. Use `--no-llm` for deterministic strategy or data browsing. See [installation and data setup](INSTALL.md). In Telemetry, **Home → Set up session** saves the race selection and **Help** opens six Bahrain 2025 examples without a model request.
 
 ## Project layout
 
