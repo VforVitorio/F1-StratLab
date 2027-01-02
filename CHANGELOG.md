@@ -11,6 +11,24 @@ above v1.1.0 was seeded retroactively from the GitHub Releases history.
 
 <!-- next-version-placeholder -->
 
+## [2.7.19](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.18...v2.7.19) (2027-01-02)
+
+### Race strategy checks
+
+CI now runs 18 Monte Carlo regression cases even when trained model weights are unavailable. Eleven cover strategy scoring and seven cover position projection. The tests use fixed specialist outputs and the production scorer. The default 500 shared draws and race decisions are unchanged.
+
+### Documentation
+
+- Links to sections now open the requested heading after the page loads. The [strategy guide](https://docs.f1stratlab.com/multi-agent/) explains when each specialist runs and how the orchestrator scores pit options.
+- The [installation guide](https://docs.f1stratlab.com/getting-started/) distinguishes the release wheel with bundled PITWALL assets from a source build. The web app still requires a checkout with Telemetry.
+- Both roadmaps retain the criteria for revisiting pit timing, model costs and 2026 season support.
+
+### Maintenance
+
+PITWALL development tools and the OSV scanning workflows were updated. The full dependency scan still flags PyArrow and Bleach. This patch leaves the Python runtime dependencies unchanged.
+
+[Full comparison](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.18...v2.7.19)
+
 ## [2.7.18](https://github.com/VforVitorio/F1-StratLab/compare/v2.7.17...v2.7.18) (2026-12-30)
 
 ### What's new

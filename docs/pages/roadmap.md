@@ -570,6 +570,19 @@
   </div>
 </li>
 
+<li class="rl-item">
+  <div class="rl-dot done"></div>
+  <div class="rl-card">
+    <div class="rl-header">
+      <span class="rl-version"><span class="sr-only">Version: </span>v2.7.19</span>
+      <span class="rl-date"><span class="sr-only">Date: </span>2027-01-02</span>
+      <span class="rl-badge done-badge"><span class="sr-only">Status: </span>Shipped</span>
+    </div>
+    <p class="rl-title">Strategy regression checks and documentation links</p>
+    <p class="rl-summary">CI runs 18 Monte Carlo regression cases without local model weights. Documentation links open the requested section. See the <a href="https://github.com/VforVitorio/F1-StratLab/releases/tag/v2.7.19" target="_blank" rel="noopener noreferrer">release notes</a>.</p>
+  </div>
+</li>
+
 </ul>
 
 <p class="rl-section-label">Planned milestones</p>

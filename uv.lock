@@ -892,7 +892,7 @@ wheels = [
 
 [[package]]
 name = "f1-strat-manager"
-version = "2.7.18"
+version = "2.7.19"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
