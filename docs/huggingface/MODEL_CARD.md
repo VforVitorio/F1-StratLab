@@ -16,10 +16,11 @@ tags:
 
 # F1 StratLab Strategy Models
 
-The machine learning models behind F1 StratLab, an open-source multi-agent system for
-Formula 1 race strategy. Six LangGraph sub-agents and a ReAct orchestrator call these
-models to produce pit-stop recommendations, tire-degradation forecasts, overtake and
-undercut probabilities, and answers grounded in the FIA regulations.
+The machine-learning models used by F1 StratLab's six specialist agents and Python N31
+orchestrator. During historical race replay, the shared engine routes conditional analysis
+and scores eligible actions with 500 shared Monte Carlo draws. The selected profile determines
+whether an LLM synthesizes the final recommendation. Some standalone specialist adapters use
+LangGraph ReAct.
 
 Links:
 

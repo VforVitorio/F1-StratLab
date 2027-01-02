@@ -1,8 +1,8 @@
 # Welcome to F1 StratLab
 
-> Open-source multi-agent system that fuses seven machine-learning models, six LangGraph sub-agents and one strategy orchestrator into a single Formula 1 strategy recommender. Shipped under Apache-2.0.
+> Open-source Formula 1 race-replay system. Six specialist agents provide evidence to an orchestrator that compares eligible strategy actions and returns a recommendation. Shipped under Apache-2.0.
 
-This is the canonical technical reference for the F1 StratLab codebase. It is hand-curated and complements two sibling resources: the public landing at [f1stratlab.com](https://f1stratlab.com/) tells the project story for non-technical visitors, and the auto-generated [DeepWiki](https://deepwiki.com/VforVitorio/F1-StratLab) gives a notebook-per-notebook tour of the source tree. The pages here focus on the narratives those two cannot: **how the layers connect, why the contracts look the way they do, and what to do when something breaks**.
+Start with the [installation guide](#/getting-started) or use the [architecture map](#/architecture) to trace a strategy decision. The [project site](https://f1stratlab.com/) introduces the product. A separately hosted [DeepWiki](https://deepwiki.com/VforVitorio/F1-StratLab) offers another view of the repository.
 
 ## The system at a glance
 
@@ -29,13 +29,13 @@ graph TD
         M7[Circuit clusters · N03]
     end
 
-    subgraph Agents["LangGraph sub-agents · 6"]
+    subgraph Agents["Specialist agents · 6"]
         A1[Pace · N25]
         A2[Tire · N26]
         A3[Race Situation · N27]
         A4[Pit Strategy · N28]
         A5[Radio · N29]
-        A6[RAG]
+        A6[RAG · N30]
     end
 
     ORCH[N31 Strategy Orchestrator]
@@ -56,11 +56,11 @@ graph TD
     ORCH -->|recommendation| STR
 ```
 
-Three layers carry the system from raw telemetry to a strategy call: a machine-learning core, a multi-agent reasoning layer, and three operator surfaces. Each layer lives behind a documented contract, so any one can be swapped without disturbing the others.
+Replay data feeds the per-lap state. The orchestrator routes specialist work, scores eligible actions with Monte Carlo, and returns recommendations to the CLI, Arcade, or web API.
 
 ## What lives where
 
-The narratives on this site stop at the contract level. For per-file deep-dives, every function in `src/agents/`, every notebook from N06 to N34, every helper in `src/arcade/`, jump to the [F1 StratLab DeepWiki](https://deepwiki.com/VforVitorio/F1-StratLab). It is regenerated on every push to `main`.
+The narratives on this site stop at the contract level. For per-file source browsing, use the separately hosted [F1 StratLab DeepWiki](https://deepwiki.com/VforVitorio/F1-StratLab). Its availability and update timing are external to this repository.
 
 ## Project status
 
@@ -70,6 +70,6 @@ The narratives on this site stop at the contract level. For per-file deep-dives,
 | Arcade three-window MVP | v1.0.0 | shipped |
 | Benchmark suite (Chapter 5) | v1.1.0 | shipped |
 | Release automation (`release-please`) | v1.1.0 | shipped |
-| Current release | v__DOCS_VERSION__ | shipped |
+| Current release | [v__DOCS_VERSION__](https://github.com/VforVitorio/F1-StratLab/releases/latest) | shipped |
 
 F1 StratLab was defended as a Final Degree Project in June 2026, graded 10/10 with Distinction (Matricula de Honor) and unanimously recommended by the tribunal for publication as a research article. Development continues past the defence: the React front-end migration is complete (v2.0.0, the React web app replaced Streamlit as the post-race UI) alongside ongoing correctness hardening across the multi-agent pipeline. See the [project changelog](https://github.com/VforVitorio/F1-StratLab/blob/main/CHANGELOG.md) for the full history.

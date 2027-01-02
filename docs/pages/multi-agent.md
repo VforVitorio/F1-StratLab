@@ -1,10 +1,10 @@
 # Multi-Agent Strategy Architecture (N25-N31)
 
-**The F1 StratLab multi-agent system is a LangGraph pipeline of six sub-agents (N25-N30) and one orchestrator (N31) that turns a per-lap `lap_state` into a typed `StrategyRecommendation`**, fusing ML model inference, Monte Carlo simulation and LLM synthesis across three layers.
+Six specialists (N25-N30) supply evidence to the strategy orchestrator (N31). The system takes a per-lap `lap_state` and returns a typed `StrategyRecommendation`.
 
 ## Purpose
 
-The multi-agent system replaces the legacy Experta rule engine (`base_agent.py`, `strategy_agent.py`) with a LangGraph-based pipeline that combines ML model inference, Monte Carlo simulation, and LLM-driven synthesis to produce race strategy recommendations.
+The pipeline combines model inference, deterministic routing and Monte Carlo scoring. The replay profile determines when a language model explains specialist results or synthesizes the final decision. Some standalone specialist adapters use LangGraph ReAct.
 
 ## System overview
 
@@ -31,41 +31,61 @@ graph TD
 
     N26 -->|warning_level == PIT_SOON| N28
     N29 -->|PROBLEM or WARNING alert| N28
-    N27 -->|SC probability above configured threshold| N30
-    N29 -->|WARNING intent, or an RCM RED_FLAG / TIME_PENALTY| N30
+    N27 -->|SC probability above 0.30 by default| N30
+    N29 -->|WARNING intent or RCM RED_FLAG / TIME_PENALTY alert| N30
     N28 -->|always when N28 active| N30
-    N27 -->|sc_currently_active, overrides every threshold| N28
-    N27 -->|sc_currently_active, overrides every threshold| N30
+    N27 -->|sc_currently_active routes regardless of thresholds| N28
+    N27 -->|sc_currently_active routes regardless of thresholds| N30
 
     subgraph "Layer 2: Monte Carlo simulation"
-        MC[500 shared draws x 4 candidates<br/>N26 cliff / N27 SC / N28 pit and undercut<br/>N25 pace_i draw retained for RNG order, not scored<br/>STAY_OUT / PIT_NOW / UNDERCUT / OVERCUT<br/>score = alpha * E + 1-alpha * P10]
+        MC["500 shared draws across up to 4 eligible candidates<br/>N26 cliff / N27 SC / N28 pit and undercut or priors<br/>N25 pace_i draw retained for RNG order, not scored<br/>STAY_OUT / PIT_NOW / UNDERCUT / OVERCUT<br/>score = alpha * E + (1-alpha) * P10"]
     end
 
-    subgraph "Layer 3: LLM synthesis"
-        LLM[ChatOpenAI.with_structured_output<br/>_LLMSynthesis, 12 fields]
+    subgraph "Layer 3: synthesis"
+        LLM[Provider client with_structured_output<br/>_LLMSynthesis, 12 fields]
+        DET[Deterministic synthesis on offline and quiet fast laps]
+        REUSE[Still-valid prior rich synthesis, Arcade opt-in]
     end
 
     N25 -->|pace_i draw only, not scored| MC
     N26 -->|cliff distribution| MC
     N27 -->|SC distribution| MC
     N28 -->|pit and undercut distributions| MC
-    MC --> LLM
+    MC -->|when profile and cadence call the model| LLM
+    MC -->|Monte Carlo winner and guardrails| DET
+    MC -->|fresh scores with reusable synthesis| REUSE
     N29 --> LLM
     N30 --> LLM
     LLM -->|N31 adds MC scores + N30 context| REC[StrategyRecommendation, 14 fields]
+    DET -->|N31 adds MC scores + available N30 context| REC
+    REUSE -->|N31 adds current MC scores + N30 context| REC
 ```
 
-**Routing rules (text equivalent of the diagram above):**
+Each evaluated lap runs N25 Pace, N26 Tire, N27 Race Situation and N29 Radio.
+The standalone RSM adapter runs N25 and N27 together, then N26 and N29 in
+sequence. The shared online engine uses that schedule by default.
+`F1_STRAT_PARALLEL_AGENTS=1` enables four-way scheduling in `fast`. In
+`rich`, that opt-in applies to `chatgpt` and standard `openai`. LM Studio
+and custom OpenAI endpoints keep the pairwise schedule in `rich`. A lap
+that initializes the radio models also keeps the pairwise schedule.
 
-- The orchestrator always runs the four always-on agents: N25 Pace, N26 Tire, N27 Race Situation and N29 Radio.
-- In the RSM `*_from_state` adapter, N25 and N27 run in parallel; N26 and N29 run sequentially. N25 receives `lap_state`; N27 receives a copy enriched with RCM events plus `laps_df`; N26 and N29 receive `lap_state` plus `laps_df`. The Pydantic `RaceState` is N31 context, not a substitute for these adapter arguments.
-- N28 Pit Strategy activates when N26 reports `warning_level == PIT_SOON`, when N29 raises a PROBLEM or WARNING alert, or when N27 reports an active SC or VSC.
-- N30 RAG activates when N27's SC probability exceeds its configured threshold, when N29 reports a qualifying warning or RCM penalty, when N28 is active, or under an active SC or VSC.
-- Monte Carlo scores four candidates (STAY_OUT, PIT_NOW, UNDERCUT, OVERCUT) on 500 shared draws. N26 cliff, N27 SC and N28 pit/undercut samples enter the payoff. N25's pace sample is retained for the seeded RNG sequence but is not scored. The formula is `score = α·E[S] + (1−α)·P10[S]`. With finite rival gaps, `S` is terminal positions gained plus a small margin-weighted tie-break. Without usable gaps, the legacy path converts `time_delta / POS_GAP_S` into position-equivalent units (`POS_GAP_S = 1.5 s/position`), not seconds or absolute positions. See [What the Monte Carlo actually scores](#/multi-agent) below.
+N28 routes on `warning_level == PIT_SOON`, a PROBLEM or WARNING radio alert,
+or an active SC or VSC. N30 routes whenever N28 does, when N27's
+`sc_prob_3lap` exceeds `CFG.sc_prob_threshold` (0.30 by default), or when
+N29 delivers a WARNING intent, RED_FLAG or TIME_PENALTY alert. N29 treats both
+RCM events as safety flags and forwards them as alerts. In `no-llm`, N31
+reports the routing flags and skips N28 and N30 execution.
+
+The Monte Carlo uses 500 shared draws for eligible candidates from STAY_OUT,
+PIT_NOW, UNDERCUT and OVERCUT. N26 cliff, N27 neutralisation and N28 pit and
+undercut inputs inform the payoff. The N25 pace draw preserves the seeded RNG
+sequence. See [What the Monte Carlo actually scores](#/multi-agent#what-the-monte-carlo-actually-scores).
 
 ## Three-window arcade
 
-Since Phase 3.5 Proceso B (April 2026), the `python -m src.arcade.main ... --strategy` launcher runs several windows driven by one shared telemetry stream. The two follower windows were a PySide6 pair until it was retired; they are the PITWALL pair now, documented in [PITWALL windows](#/pitwall). The layout is:
+`python -m src.arcade.main ... --strategy` runs the replay and its strategy
+engine in the Arcade process. The two [PITWALL windows](#/pitwall) follow a
+shared telemetry stream from a single child process.
 
 ```mermaid
 graph LR
@@ -89,12 +109,17 @@ graph LR
     STREAM -->|TCP broadcast ~10 Hz| HOST
 ```
 
-Four properties are load-bearing:
+`RaceStateManager` supplies the lap snapshot. `TelemetryStreamServer` in
+`src/arcade/stream.py` publishes the merged arcade
+and strategy snapshot. Arcade starts both follower windows with one
+`subprocess.Popen`. The child `PitwallHost` owns one `ArcadeStreamClient`. DATA polls
+`get_tick()` and AGENTS polls `get_agents_view()`, which reads through
+`get_tick()` independently. A payload can arrive between polls, so the
+windows can show different sequence numbers. Closing one leaves the other
+subscribed.
 
-1. **The arcade owns the `TelemetryStreamServer`.** `src/arcade/stream.py` exposes the merged arcade + strategy snapshot; every other window is a subscriber, never the source of truth.
-2. **One subprocess hosts both windows.** The arcade spawns a single `subprocess.Popen`. Two windows in one process is cheaper than two, and it is what lets them share a single stream reader.
-3. **The two windows share one stream client, not a synchronized poll.** `PitwallHost` owns a single `ArcadeStreamClient`. DATA calls `get_tick()` and AGENTS calls `get_agents_view()`, which reads through `get_tick()` independently. A new payload can arrive between those polls, so their sequence numbers can differ. Closing one window only decrements a count; it does not blind the other.
-4. **Arcade runs the strategy pipeline in-process.** `src/arcade/strategy_pipeline.py` delegates to the shared engine (`src/strategy/inference/engine.py::run_lap`), so the arcade does not depend on the FastAPI backend at runtime and does not carry its own copy of the orchestrator. It used to; that copy drifted and crashed (#166), which is why the engine exists.
+`src/arcade/strategy_pipeline.py` delegates to the shared engine
+(`src/strategy/inference/engine.py::run_lap`) in the Arcade process.
 
 See [Arcade strategy pipeline](#/arcade-strategy-pipeline) for the shared engine and its profiles, and [PITWALL windows](#/pitwall) for the follower architecture.
 
@@ -104,25 +129,26 @@ See [Arcade strategy pipeline](#/arcade-strategy-pipeline) for the shared engine
 
 Wraps the N06 XGBoost delta-lap-time model. Returns predicted lap time, delta signals against previous lap and session median, and bootstrap confidence intervals (N=200 draws with 2% Gaussian noise on continuous features).
 
-- Model: XGBoost fitted on 2023-2024 lap data, with **2025 held out**. This line used to read "2023-2025", which folded the test season into the training set: the feature manifest's own row counts are 22,106 train and 23,256 validation, exactly the 2023 and 2024 featured parquets, and every operating bound below is measured on those two seasons for the same reason.
+- Model training and validation use 2023-2024 featured laps. The feature manifest lists 22,106 training rows and 23,256 validation rows. The 2025 season is held out.
 - Output: `PaceOutput` (lap_time_pred, delta_vs_prev, delta_vs_median, ci_p10, ci_p90)
-- Circuit feature: `mean_sector_speed` is a property of the track, one value per GP, looked up from the featured parquet. A bug substituted the speed trap reading on every call through the `RaceStateManager` path instead; see the operating-envelope section under N28 for how that surfaced.
-- No LLM step: unlike its tire/pit/race-situation siblings below, pace calls the XGBoost model directly: `reasoning` is a deterministic f-string, not LLM output. Pace is the one always-on agent with no qualitative judgment to make (no `warning_level`/`action`/`threat_level` category alongside its numbers), so a `pace_agent.py` once carried a complete but never-wired LangGraph ReAct scaffold; it was formally retired in #781 after the #778/#779/#780 archaeology and decision. See [agents-api.md](#/agents-api) for the full record.
+- `mean_sector_speed` comes from a circuit-level lookup keyed by GP. See the operating-envelope section under N28.
+- N25 invokes XGBoost directly and formats `reasoning` from the model output. See the [agents API reference](#/agents-api).
 
 ### N26: Tire Agent (`tire_agent.py`)
 
-Wraps per-compound TireDegTCN models (N09/N10) with MC Dropout inference. Answers: how many laps remain before the degradation cliff?
+N26 estimates the laps remaining before the degradation cliff with the per-compound TireDegTCN models (N09/N10).
 
-- Model: Causal TCN per compound + Platt calibration
+- Model: causal TCN per compound with per-compound dropout calibration
 - Output: `TireOutput` (laps_to_cliff_p10/p50/p90, warning_level, deg_rate)
-- Warning levels: OK, MONITOR, PIT_SOON (derived from `laps_to_cliff_p10` against circuit-cluster-aware thresholds; there is no CRITICAL level)
+- Warning levels are OK, MONITOR and PIT_SOON. N26 derives them from `laps_to_cliff_p10` and circuit-cluster thresholds.
 
-The replay engine still samples 50 dropout predictions. On supported CPU
-models it generates the masks in the original sample order and processes
-the 50 inputs together. Other models use the scalar path. Both tyre tools
-share identical stint features only within the current evaluation. The
-fresh-tyre reference keeps its separate history. These 50 samples estimate
-tyre uncertainty. The strategy simulation separately uses 500 draws per lap.
+N26 uses 50 dropout predictions by default when the tyre model can evaluate
+the stint. On supported CPU models the replay path generates masks in sample
+order and evaluates the 50 together. Other cases use the scalar sampler when
+dropout is available. The two tyre tools can reuse identical stint features
+within one evaluation, while the fresh-tyre reference keeps its own history.
+N26 estimates tyre uncertainty from these samples. N31's separate 500-draw
+simulation uses the resulting cliff percentiles.
 
 ### N27: Race Situation Agent (`race_situation_agent.py`)
 
@@ -133,25 +159,44 @@ Combines N12 (overtake probability via LightGBM) and N14 (safety car probability
 
 #### RCM Safety Car override
 
-The N14 LightGBM was trained to predict a *future* SC, not to recognise one already deployed. To close that gap, N27 inspects the lap's `rcm_events` (forwarded by the orchestrator from `RadioPipelineRunner`) and, when any event matches `SAFETY_CAR_DEPLOYED` or `VIRTUAL_SAFETY_CAR_DEPLOYED`, forces `sc_prob_3lap = 1.0`, sets `sc_currently_active = True`, and elevates `threat_level` to `HIGH`. Release events (`SAFETY_CAR_ENDING`, `SAFETY_CAR_IN_PIT_LANE`, `VIRTUAL_SAFETY_CAR_ENDING`) take priority in the same window so the override clears as soon as the neutralisation ends. The override is logged in the `reasoning` field with an `[RCM OVERRIDE: ...]` prefix so the audit trail survives the chat / arcade summary path.
+N14 forecasts a future Safety Car. N27 uses the lap's `rcm_events` to identify
+an active deployment. `SAFETY_CAR_DEPLOYED` or
+`VIRTUAL_SAFETY_CAR_DEPLOYED` sets `sc_prob_3lap = 1.0`,
+`sc_currently_active = True` and `threat_level = HIGH`. Release events
+take priority over deployment. `VIRTUAL_SAFETY_CAR_ENDING` clears the
+override on the announcement lap. `SAFETY_CAR_ENDING` and
+`SAFETY_CAR_IN_PIT_LANE` keep that lap neutralised. N27 includes an
+`[RCM OVERRIDE: ...]` notice in `reasoning` on active laps.
 
-`sc_currently_active` is deliberately a single back-compat flag: true under **either** a full Safety Car (Art. 55) or a Virtual Safety Car (Art. 56). A second field, `vsc_active`, records whether the specific neutralisation is a VSC, a full SC and a VSC differ in the pit-time saving they offer, so the Monte Carlo and the N28 prompt need to tell them apart (#471), which the single flag could not. `sc_active` (a derived property, not stored) is true only for a full SC: `sc_currently_active and not vsc_active`.
+`sc_currently_active` covers both a full Safety Car (Art. 55) and a Virtual
+Safety Car (Art. 56). `vsc_active` tells N28 and Monte Carlo which kind is
+out, since the pit-time savings differ (#471). The derived `sc_active`
+property identifies a full SC with `sc_currently_active and not vsc_active`.
 
 ### N28: Pit Strategy Agent (`pit_strategy_agent.py`)
 
-Wraps N15 (physical pit stop duration P05/P50/P95 via HistGBT) and N16 (undercut success probability via LightGBM). Recommends when to pit, what compound to fit, and whether to undercut.
+N28 uses N15 for physical stop duration (P05/P50/P95 via HistGBT) and N16
+for undercut success probability (LightGBM). It also recommends a compound
+and supplies a pit assessment to N31.
 
 - Models: HistGBT quantile pit duration + LightGBM undercut
 - Output: `PitStrategyOutput` (action, compound_recommendation, stop_duration_p05/p50/p95, undercut_prob, sc_reactive)
-- Activation: conditional, runs when tire_warning is PIT_SOON, radio flags PROBLEM/WARNING, **or N27 reports `sc_currently_active = True`** (the RCM-override path)
+- Routing activates it on PIT_SOON, a PROBLEM or WARNING alert, or `sc_currently_active = True`.
+
+In the shared replay engine, N28 calculates its action and applies guardrails
+in Python. A viable undercut can produce UNDERCUT in green-flag running.
+Otherwise a cliff P50 of 3 laps or less can produce PIT_NOW. The late-stop
+guard checks the P10 cliff estimate. In `rich`, the specialist can add an
+explanation to that result. The standalone N28 adapter has its own ReAct path.
+N31 uses N28's simulated-stop inputs and chooses the final lap action.
 
 #### Honoring an active Safety Car
 
-**A rail encodes what the regulation makes certain. It never encodes a strategy opinion.** Facts are forced; the stop/stay call stays with the model, which is the only layer that sees the state the decision depends on.
-
-When `sc_currently_active = True`, N28's prompt swaps the "SC probability" line for an explicit `SC STATUS: SAFETY CAR DEPLOYED RIGHT NOW` banner and waives the `MINIMUM STINT LENGTH` constraint: a stop under an SC is far cheaper, because the field is delta-limited and queued, so the *relative* loss shrinks. That makes pitting cheaper. It does not make it correct, and nothing forces it.
-
-What is forced are the rules:
+An active SC or VSC changes the pit calculation and waives the deterministic
+opening-lap and minimum-stint bounds. The standalone N28 prompt names the deployment, for example
+`SC STATUS: SAFETY CAR DEPLOYED RIGHT NOW`. A full SC reduces the relative
+cost of a stop as the field queues at reduced speed. A VSC has a smaller
+pit-time saving. N31 still weighs the cost of giving up track position.
 
 | Fact | Regulation | Value | Where |
 |---|---|---|---|
@@ -160,34 +205,41 @@ What is forced are the rules:
 | DRS unavailable | **Art. 22.1(c)** | `drs_window = 0` | N27, feature build |
 | No green-flag lap-time target | **Art. 55.7** | `target_lap_time_s = None` | final assembly |
 
-`overtake_prob = 0` is not an approximation. N12 models a *racing* overtake; of the eight exceptions in Art. 55.8, only "a car slows with an obvious problem" yields a real position gain, and N12 has no feature for it. Every input it does use is regulation-corrupted: DRS is off, the gap compresses toward ten car lengths (55.7/55.10), and `pace_delta` collapses to the FIA ECU delta. Under an SC the model is not imprecise, it is **inapplicable**.
-
-`target_lap_time_s` is the subtle one. It is grounded in N06's **green-flag** pace, and Art. 55.7 requires drivers to stay **above** the FIA ECU minimum time: shipping it instructs the driver to earn a penalty. The real delta cannot be sourced, so the field has no valid value. `None` is forced by **absence of a source**, which is the test that separates a fact from an opinion.
+N12 models racing overtakes. Its inputs describe green-flag pace and DRS,
+while SC rules restrict overtaking and compress gaps toward ten car lengths
+(Art. 55.7/55.10). The model has no feature for exceptions such as a car
+slowing with an obvious problem. N06 also estimates green-flag pace. The
+telemetry lacks the FIA ECU minimum time needed for a valid neutralised
+lap-time target, so assembly returns `None`.
 
 ##### Why the old rail was removed
 
-This page used to document a rail that flipped any `STAY_OUT` to `PIT_NOW` under an SC, "replicating the McLaren Catar 2025 V7 fix". That is one race generalised into a universal law, and Art. 55.17 makes it provably wrong: if the SC is still out at the start of the last lap, the race **finishes behind it with no overtaking**, so track position surrendered to a late stop is unrecoverable by regulation. The pipeline could emit `action=PIT_NOW` carrying the reason *"too late to pit"*, because the rail overrode a correct guard-rail that already knew this.
-
-It also silenced the computation built to weigh it: with an SC deployed `sc_prob_3lap` is 1.0, so **every** Monte Carlo draw already receives the full `SC_PIT_BONUS`. A `STAY_OUT` argmax under those conditions *is* the model saying the cheap stop was outweighed.
-
-Staying out under an SC is right whenever a stop has already been made, the car leads a pack that must stop anyway, pitting now would rejoin into traffic, or the race is ending. Boxing is right when a stop is unavoidable regardless, the tyres are near the cliff, or the two-compound rule is unsatisfied and time is short. Not one of those is a rule. All of them are race state the model is given, and a rail sees none of it.
+If the race finishes behind the SC under Art. 55.17, a driver who gives up
+track position to pit has no racing laps to recover it. The scorer considers
+the stop saving, the rivals a car would rejoin among, the remaining tyre
+life and any known mandatory-stop obligation. A deployment makes every
+draw neutralised. The legacy scorer applies `SC_PIT_BONUS` for a full SC
+or the smaller `VSC_PIT_BONUS`. The projection scorer uses that saving
+with its race geometry. Final assembly preserves the synthesis action,
+including `STAY_OUT`.
 
 See `tests/mc/test_sc_regulatory_rails.py`.
 
 ##### The bounds that stayed, and the test they have to pass
 
-Removing that rail did not remove the pit bounds, because they are a different kind of object and are judged differently.
+The deterministic guardrails can turn a pit action into `STAY_OUT`. They
+block stops before lap 5, in the last 3 laps when cliff P10 is at least 2
+laps away, or before the tyre reaches its minimum stint age. An active SC
+or VSC suspends the opening-lap and minimum-stint checks. The closing-lap
+check still applies. The standalone N28 ReAct prompt describes its own
+bounds and exceptions.
 
-| | What it does | What justifies it |
-|---|---|---|
-| **Prescriptive** rail | Makes the strategic decision *for* the model | A regulation, or nothing |
-| **Proscriptive** bound | Forbids an action so a generative model cannot emit nonsense | **Calibration** |
-
-Bounding an LLM's output space is legitimate engineering with or without an FIA article: the bounds exist so nothing can recommend a lap-2 stop because it felt like one. But a bound only earns that description if it sits where real strategy essentially never goes. The rule the project holds them to is explicit: **a bound may veto at most 5% of real green-flag stints**, measured over **1,852 of them across the 70 races of 2023-2025**.
-
-Re-measured on the corrected dataset, **all four bounds now clear that ceiling**: SOFT vetoes 3.4%, MEDIUM 4.6%, HARD 4.9%, and the INTERMEDIATE/WET fallback 4.5%. The bound family that prompted the rule now satisfies it.
-
-Checked against that rule, three of the four minimum-stint bounds were separating *unusual* from *usual* rather than *absurd* from *sane*, and were reset to the largest value that clears the ceiling:
+The minimum-stint calibration uses a ceiling of 5% vetoed green-flag stints.
+The 2026-08-06 report in `documents/eval_reports/stint_lengths.md` counted
+1,852 eligible stints across 70 races from 2023-2025. All four minimum-stint
+thresholds in that report clear the ceiling. The opening and closing lap
+percentages come from the separate 1,900-stop sample documented in
+`src/strategy/inference/guard_rails.py`.
 
 | Bound | Was | Vetoed | Now | Vetoes |
 |---|---|---|---|---|
@@ -198,11 +250,9 @@ Checked against that rule, three of the four minimum-stint bounds were separatin
 | No pit before lap 5 | 5 | 2.21% | unchanged | 2.21% |
 | No pit in the last 3 laps | 3 | 1.37% | unchanged | 1.37% |
 
-The end-of-race bound is the only one that is partly a *fact*: under a Safety Car, Art. 55.17 ends the race behind it if it is still deployed on the final lap, so the position a late stop surrenders is unrecoverable by regulation rather than merely expensive. That article does not reach a green-flag lap, where the bound rests on the stop cost and on the measurement above.
-
-The compounding effect is what made the old values worth changing rather than merely wrong. A stop inside a bound can never be agreed with, so it is excluded from the decision-agreement measurement: the bound was removing its own hardest cases from the evidence about itself.
-
-Measured as a **single-variable comparison**: both columns run on the product's real race state, so only the bounds differ:
+Stops excluded by the bounds are outside the scored sample in the
+decision-agreement evaluation. This comparison uses the same product inputs
+on both sides and varies the bounds alone.
 
 | decision-agreement tier, the retired six-race 2025 subset, 178 eligible stops | old bounds (8 / 12 / 15, wet 10) | shipped bounds (2 / 7 / 8, wet 6) |
 |---|---|---|
@@ -213,56 +263,74 @@ Measured as a **single-variable comparison**: both columns run on the product's 
 | within two laps | 46.3% | **51.5%** |
 | mean signed error | -2.20 laps | -1.97 |
 
-Both columns are the six races the tier sampled when the comparison was made, so the shipped-bounds column is not the system's current rate. On the whole 2025 season, 573 eligible stops, the shipped bounds score 204, exact 18.6%, within one 34.3%, within two 50.0%, mean signed -2.21 laps. `documents/eval_reports/decision_modes.md` is the current artefact. The table survives its own sample because comparing two sets of constants needs both arms measured on one sample, and only the shipped arm was re-run wider.
+The recalibrated bounds admit 12 more scored stops on this sample. Exact
+and within-one agreement fall, while within-two agreement rises and the mean
+signed error moves closer to zero. The full-season evaluation in
+`documents/eval_reports/decision_modes.md` records 573 eligible stops and
+204 scored with the shipped bounds. Agreement is 18.6% exactly, 34.3% within
+one lap and 50.0% within two. Mean signed error is -2.21 laps.
 
-**The recalibration buys sample, not accuracy, and the honest reading is that the twelve stops it admits are harder than the ones already there.** Exact and within-one fall; within-two and the mean error improve. A bound that excludes a case is not scoring it well, it is refusing to be graded on it, so a lower rate over a wider sample is the more informative number, though calling that an accuracy improvement would be the same flattery the bound itself was performing.
+The 2026-08-06 measurements use the product's `RaceState` inputs. An input
+comparison on the same six races (#829) replaced a fixed 2.0 s gap, a fixed
+0.0 s pace delta and a `rainfall` default of `False` that had persisted at
+wet Silverstone. Exact agreement went from 31.3% to 21.2%, within-one from
+47.8% to 37.9% and within-two from 61.2% to 51.5%. Declines went from 78
+stops to 72.
 
-> **The levels above are the 2026-08-06 re-measurement, and everything published before that date is retired.** The old harness built its own `RaceState` instead of the product's, and three of its inputs diverged: the gap to the car ahead was a flat 2.0 s on every lap because the key it read does not exist in the lap state, the pace delta was hardcoded to 0.0, and `rainfall` took the model default `False` through a wet Silverstone. All three feed the overtake model, the prompt, or the Monte Carlo the tier grades. On the identical sample with the real inputs (#829), **exact drops 31.3% to 21.2%, within one 47.8% to 37.9%, within two 61.2% to 51.5%**, and declines fall from 78 stops to 72.
->
-> The table above is deliberately **not** that comparison. It used to read "54 to 66", pairing a pre-#829 number with a post-#829 one, so two variables moved inside the one sentence written to attribute an effect to the bounds. Both of its columns are now measured on the fixed inputs; only the constants differ. The `min_stint` and scored counts happen to be identical either way (17 and 54 under the old bounds, with or without the input fix), which is why the arithmetic half of the old claim survived, but that was luck, not the argument.
->
-> Read them as the deterministic `profile="no-llm"` output: Monte Carlo plus guardrails. This profile skips N28, N30 and LLM synthesis. The rich profile has the LLM write 12 of 14 recommendation fields, so these results do not measure the full rich pipeline.
-
-`documents/eval_reports/stint_lengths.md` regenerates these shares from the live constants on every run, so the report always grades what is actually shipping rather than what was shipping when it was written.
+These are deterministic `profile="no-llm"` evaluations of Monte Carlo
+and guardrails. The rich path can use N28 and N30 evidence and uses the
+12-field synthesis schema for the 14-field recommendation.
 
 ##### Operating envelopes: knowing when a model is answering outside what it learned
 
-A separate contract, and a quieter one. None of the models refuse out-of-range input; they answer with the same confidence whether the call falls inside what they were trained on or not. N26's tire TCN did exactly that for two years.
+An `OperatingEnvelope` (`src/strategy/inference/envelope.py`) labels
+features outside the model's training range. The check leaves the input
+vector and prediction intact and reports missing features separately.
 
-An `OperatingEnvelope` (`src/strategy/inference/envelope.py`) names the input range a model's answer is actually valid over, and **labels only**: checking a feature vector never clips, alters or refuses a prediction, it only tells the call site whether to trust the one it already has. A feature that is absent is tracked as *unknown* rather than compared, because *unknown* must never collapse into a number a real reading could also take.
+- N15 declares the 50-lap tyre-life ceiling. Its feature builder also clips tyre life before prediction.
+- N06 declares eleven ranges measured on its training seasons. The envelope flags out-of-range values for inspection.
 
-Two are declared today:
+The N06 check exposed a substitution in `mean_sector_speed`. Without a
+circuit value, the agent used `prev_speed_st`, a speed-trap reading.
+The two inputs averaged 256.8 and 303.0 km/h, respectively, in the
+comparison. N06 now looks up the circuit value and treats unresolved
+circuits as missing.
 
-- N15 (pit duration) declares the 50-lap tyre-life ceiling it was trained under. The clip that keeps it inside that range is unchanged; what the envelope adds is that hitting it stops being silent.
-- N06 (lap time) declares eleven feature ranges measured from its own training seasons. It has no clip at all, so the label is the entire mechanism.
-
-The envelope earns its keep by what it surfaced rather than by what it prevents. Wiring it to N06 exposed that `mean_sector_speed` was carrying the **speed trap** on every real call, because the agent substituted `prev_speed_st` whenever no mean sector speed was supplied and nothing ever supplied one. Those are different physical quantities, 256.8 against 303.0 km/h on average, and the model had been reading the wrong one throughout. The value is a property of the circuit and was on disk all along; it is now looked up per GP, and a circuit that does not resolve reaches the model as missing rather than as a substituted reading.
-
-N04 removes race lap 1 before N06 training. N06 then drops rows without `LapTime_Delta` or `Prev_LapTime`, which removes the first retained lap of each stint. `PaceAgent.run_from_state()` still predicts on race lap 1 and stint openers; when `Prev_LapTime` is missing, it substitutes `MISSING_PREV_LAP_TIME_S` (90.0 seconds). N06 has no training examples for those lap states.
+N04 removes race lap 1 before N06 training. N06 then drops rows without
+`LapTime_Delta` or `Prev_LapTime`, which removes the first retained lap
+of each stint. `PaceAgent.run_from_state()` can still predict on those
+out-of-training states. It uses `MISSING_PREV_LAP_TIME_S` (90.0 seconds)
+when the previous lap time is missing.
 
 ### N29: Radio Agent (`radio_agent.py`)
 
-Two-stream NLP pipeline. Driver radio goes through RoBERTa-base sentiment, SetFit intent classification, and BERT-large NER. Race Control Messages go through a deterministic rule-based parser. Alerts are built deterministically from NLP is_alert flags, the LLM cannot miss or hallucinate alerts.
+N29 classifies the sentiment, intent and named entities in driver radio.
+A rule-based parser classifies race-control messages. Radio alerts come
+from eligible PROBLEM or WARNING messages, and race-control alerts come
+from the parser's configured event flags. The explanation is a separate
+output.
 
-- Models: RoBERTa-base, SetFit, BERT-large-conll03 (radio); rule parser (RCM)
+- Radio models are RoBERTa-base, SetFit and BERT-large-conll03.
 - Output: `RadioOutput` (radio_events, rcm_events, alerts, corrections)
 
 ### N30: RAG Agent (`rag_agent.py`)
 
-Answers regulation questions by retrieving relevant FIA Sporting Regulation passages from a local Qdrant vector store (built by `scripts/build_rag_index.py`), using BGE-M3 embeddings and a LangGraph ReAct agent.
+N30 retrieves FIA Sporting Regulation passages from a local Qdrant index
+built by `scripts/build_rag_index.py` with BGE-M3 embeddings. Its
+`RegulationContext` carries the answer, articles and source chunks.
 
-- Retriever: Qdrant + BGE-M3 embeddings
-- Output: `RegulationContext` (answer, articles, chunks)
-- Activation: conditional, runs when N27's SC probability exceeds the configured threshold, N29 reports a qualifying WARNING or RCM penalty, N28 is active, or N27 reports `sc_currently_active = True`.
-- Season scope: applies when a year is supplied. An empty scoped search retries unscoped; a missing year starts unscoped.
+The shared replay engine queries for the race season and keeps only passages
+from that year. In `rich`, it can summarize them in one model call. In
+`fast`, it formats the passages directly. The standalone LangGraph ReAct
+adapter can retry an empty scoped search without a year filter.
 
 ### N31: Strategy Orchestrator (`strategy_orchestrator.py`)
 
-Three-layer pipeline:
-
-1. **MoE Routing**: deterministic if-else rules decide which conditional agents (N28, N30) to activate based on always-on agent outputs.
-2. **Monte Carlo Simulation**: scores four strategy candidates on 500 shared draws. N26 cliff, N27 SC and N28 pit/undercut draws enter the payoff. N25 pace is sampled to preserve RNG order but does not enter the payoff. The score is `alpha * E[S] + (1-alpha) * P10[S]`. With finite rival gaps, `S` is terminal positions gained plus a small margin-weighted tie-break. Otherwise, the legacy fallback uses `time_delta / POS_GAP_S` in position-equivalent units (`POS_GAP_S = 1.5 s/position`).
-3. **LLM Synthesis**: `with_structured_output` validates the 12-field `_LLMSynthesis`; N31 attaches `scenario_scores` and `regulation_context` to produce the final 14-field `StrategyRecommendation`.
+N31 routes N28 and N30 from the always-on outputs and runs the Monte Carlo
+scorer. When the profile calls for model synthesis, the client uses
+`with_structured_output` to validate the 12-field `_LLMSynthesis`. N31 attaches
+`scenario_scores` and `regulation_context` to produce the 14-field
+`StrategyRecommendation`.
 
 - Output: `StrategyRecommendation` (action, reasoning, confidence, scenario_scores, contingencies)
 - Action values: STAY_OUT, PIT_NOW, UNDERCUT, OVERCUT, ALERT
@@ -279,18 +347,19 @@ graph TD
     GATE -->|no| LEG[legacy path<br/>seconds / 1.5, unchanged<br/>pinned by the strategy goldens]
     GATE -->|yes| STATES[RivalState per car<br/>gap_s, is_pitting, stop_pending]
 
-    subgraph draws["Per-draw samples, n=500, seed 42"]
-        D1[cliff_s from N26]
-        D2[sc_s from N27]
-        D3[pit_s from N28 / N15]
-        D4[ucut_s from N28 / N16]
+    subgraph draws["Shared samples, n=500 by default, seed 42"]
+        D0[pace_s from N25<br/>drawn first to preserve RNG order]
+        D1[cliff_s from N26 percentiles]
+        D2[sc_s from N27 probability]
+        D3[pit_s from N28 / N15 or duration prior]
+        D4[ucut_s from N28 / N16 or probability prior]
     end
 
     subgraph tables["data/mc_measured_v1.json"]
         T1[undercut_band 4.91 s]
         T2[neutralisation_rate per circuit<br/>floored: an observed zero means<br/>never seen, not impossible]
         T3[clean_air per circuit]
-        T4[racing laps under SC 2.61]
+        T4[racing laps by regime<br/>full SC mean 2.61]
     end
 
     STATES --> ELIG{eligibility}
@@ -303,8 +372,8 @@ graph TD
     T2 --> CFG
     T3 --> CFG
     T4 --> CFG
-    CFG --> GC[racing config<br/>clean air and SC option value live here]
-    CFG --> NC[neutralised config<br/>both terms zero: the field runs to a delta]
+    CFG --> GC[racing config<br/>clean air and in-window SC waiting gain]
+    CFG --> NC[neutralised config<br/>clean air and in-window waiting gain zero<br/>the field runs to a delta]
 
     D1 --> PROJ
     D3 --> PROJ
@@ -314,39 +383,75 @@ graph TD
 
     D2 -->|selects which config each draw uses| PROJ
     PROJ --> PAY[payoff<br/>positions plus a clipped margin tie-break]
-    PAY --> LIAB[terminal_liability<br/>only for candidates that do NOT stop:<br/>the deferred mandatory stop, discounted by q_f]
+    PAY --> LIAB[terminal_liability<br/>when candidate defers a known mandatory stop<br/>discounted by future-neutralisation probability q_f]
     D4 -->|"only on racing draws, Art. 55.8"| PAY
 
-    LIAB --> SCORE["score = alpha·E + 1-alpha·P10"]
+    LIAB --> SCORE["score = alpha·E + (1-alpha)·P10"]
     UC --> SCORE
     OC --> SCORE
     SCORE --> ARG[best_mc_candidate<br/>argmax over scoreable candidates only]
     NULL --> ARG
     LEG --> ARG
-    ARG --> OUT[scenario_scores into the LLM prompt]
+    ARG --> OUT[scenario_scores attached to all recommendations<br/>also sent to N31 when it calls the model]
 ```
 
-Four things in that graph are the whole redesign. Eligibility can return **no number at all** rather than a sentinel. The measured tables enter as *configuration*, not as constants in the code. Each draw picks a racing or a neutralised config, which is what makes the Art. 55.17 endgame arithmetic rather than a rule. And the terminal liability applies only to the candidates that do not stop, because a deferred obligation is a cost only while it is still owed.
+Eligibility determines which candidates have a score. Measured tables set
+the projection configuration, and the neutralisation draw selects between
+racing and neutralised projections. The terminal liability applies to
+STAY_OUT when a mandatory stop is known to be pending.
 
-The layer used to score in generic seconds divided by a flat 1.5 s/position, over a sampled state that contained **no cars at all**. That constant cannot be right in both regimes: measured across 70 races, the median gap between consecutive cars is **2.23 s while racing and 1.48 s under a Safety Car**, so a single figure was a bunched-field number applied to green-flag racing. And losing 20 s costs zero positions with a 25 s cushion behind but three positions with cars at +2 / +8 / +15 s, a difference only a model that knows *which cars are where* can see.
+The projection uses a five-lap window capped by race distance. Within it,
+payoff is terminal positions gained plus a clipped margin tie-break. With
+no finite rival interval, the legacy scorer converts
+`time_delta / POS_GAP_S` to position-equivalent units
+(`POS_GAP_S = 1.5 s/position`). In both paths the score is
+`score = α·E[S] + (1−α)·P10[S]`.
 
-Scoring now runs on a per-rival gap projection (`src/agents/position_projection.py`). Each candidate moves every gap by the difference between what a rival loses and what we lose; a gap crossing zero is a car changing sides, so counting the cars projected ahead gives the position directly. Three behaviours that used to need special cases now fall out of that arithmetic:
+The replay's rival `is_pitting` flag comes from that lap's recorded
+`PitInTime`. It can make an ahead rival eligible for an overcut. The
+driver's `is_in_lap` and `is_out_lap` come from `PitInTime` and
+`PitOutTime`, respectively. These timing observations are distinct from
+N28's pit assessment and from the known or unknown
+`mandatory_stop_pending` and `rival_stop_pending` values. The PIT EXIT
+readout reuses the scoring run's projected pit-loss samples.
 
-- Rejoining into traffic is automatic, every rival within our pit loss behind us is a place lost, counted by name.
-- The mandatory-stop cancellation (Art. 30.5(m) (2024-25 numbering; it was 30.5(n) in 2023)) happens only when the rival stops too. Where the old model argued in a comment that the pit-lane traversal cancels, the projection charges it per car and lets it cancel when it actually does.
-- The Art. 55.17 endgame, a race finishing behind the Safety Car, emerges from the measured racing-lap count dropping to zero: fresh tyres have nothing left to pay themselves back over, so staying out wins on the numbers. This is the case a deleted guard-rail used to force, and it now needs no rail.
+Across 70 races, the measured median gap between consecutive cars was
+2.23 s while racing and 1.48 s under a Safety Car. A 20 s stop loss can
+cost zero places with a 25 s cushion or three with cars at +2, +8 and
++15 s. The per-rival calculation in `src/agents/position_projection.py`
+updates each gap with the difference between the two cars' simulated losses.
+Each gap crossing zero changes the projected position by one.
 
-A **terminal liability** replaces the flat Safety Car bonus with option value: a still-owed stop costs the cars it will release behind us, discounted by the measured probability that a later neutralisation covers it cheaply.
+The projection charges lane traversal and stop time per car. That lets some
+of the loss cancel when a rival also serves a stop. A still-owed two-compound
+stop under Art. 30.5(m) (30.5(n) in 2023) is a terminal liability for staying
+out, discounted by the chance of a future neutralisation. When the racing
+window falls to zero, fresh tyres have no racing laps to earn back the cost
+of a stop. That covers the projection case in which the race finishes
+behind the SC under Art. 55.17.
 
-Candidates carry **explicit eligibility**. An undercut with no live rival inside the measured band, or an overcut with nobody in the pit lane, is returned as `eligible: false` with a `score` of `null`, never a number it did not earn. Every constant the layer reads is measured and committed in `data/mc_measured_v1.json`, regenerated by `scripts/measure_mc_tables.py`.
+An undercut needs a live rival ahead within the measured band who has yet
+to enter the pits. An overcut needs an ahead rival with a recorded pit
+entry. Ineligible candidates carry `eligible: false` and `score: null`.
+The projection reads measured inputs such as traversal and neutralisation
+rates from `data/mc_measured_v1.json`. To regenerate the tables, use
+`scripts/measure_mc_tables.py`. The scorer also has assumptions, including
+the five-lap window, a fallback fresh-tyre gain of 0.25 s/lap, and a
+triangular physical-stop prior of 2.2/2.8/3.8 s with a separate 0.5
+undercut probability prior when those N28 inputs are missing.
 
-**Where the overcut works, and why.** Inside one window an overcut takes the same stop and pays the same pit lane as PIT_NOW, so it forfeits exactly one lap of fresh rubber. What it buys instead is a lap of **clean air**, and whether that is a good trade is a property of the circuit rather than of the strategy.
+Within the projection window, an overcut delays PIT_NOW by one lap. It
+has one less lap on fresh tyres, and it may gain a lap of clear track
+or catch a neutralisation before the stop. The clean-air measurement
+uses 479 cases where a follower was within two seconds of a driver
+who then pitted. The measured gain was +0.77 s/lap at Suzuka, +0.65 at
+Monaco and +0.63 at Silverstone. It was −0.015 at Monza and −0.285 at
+Spielberg, where losing the tow can cost lap time. Melbourne illustrates
+the waiting term with a clean-air estimate of +0.008 s/lap and a larger
+expected gain from the chance of a neutralisation.
 
-Both sides are measured. A fresh set is worth 0.25 s/lap; clean air is measured per circuit over 479 cases where a car sat within two seconds of, and directly behind, a driver who then pitted, **+0.77 s/lap at Suzuka, +0.65 at Monaco, +0.63 at Silverstone**, down to **−0.015 at Monza and −0.285 at Spielberg**, where losing the car ahead costs a slipstream worth more than the clear track. The ordering is high-downforce circuits first and slipstream circuits last, and nothing in the measurement knows what downforce is.
-
-Clean air is one of two reasons to hold a car out. The other is **option value**: one more lap before the stop is one more lap of exposure to a neutralisation that would make that stop cheap, worth the circuit's measured onset hazard times what a neutralised stop saves. **Melbourne** separates the two cleanly, its clean-air gain is +0.008 s, effectively nothing, but Albert Park throws more neutralisations per lap than any circuit in the sample, so an overcut pays there on Safety Car odds alone.
-
-Together the two terms decide it against the 0.25 s/lap the delay costs:
+The table gives the clean-air and waiting terms in seconds for the example
+window. The full scorer also accounts for tyre costs and relative positions.
 
 | circuit | clean air | waiting | total |
 |---|---|---|---|
@@ -356,15 +461,15 @@ Together the two terms decide it against the 0.25 s/lap the delay costs:
 | Monza | −0.015 | +0.143 | +0.13 |
 | Spielberg | −0.285 | +0.161 | −0.12 |
 
-The invariant tests assert both directions, comparing the overcut against the same stop taken now: it must out-score a plain stop at Suzuka and at Melbourne, and must lose to one at Monza.
-
-Dirty air is priced at the moment the car ahead boxes and not continuously, so running a whole window stuck in traffic is still under-penalised. That one is named in the module docstring rather than hidden here.
+The scorer tests compare OVERCUT against PIT_NOW in fixed scenarios. The
+overcut scores higher at Suzuka and Melbourne and lower at Monza in those
+cases. Clear track is priced for the lap that the car ahead boxes. The
+projection does not accumulate a dirty-air penalty across the window.
 
 ## RSM adapter pattern
 
-Every agent exposes two entry points: one that expects populated module globals from a FastF1 session, and an RSM adapter that works straight from a parquet frame because it builds `SESSION_META` itself and then calls the same core logic.
-
-**They are not uniform.** The shapes below come from `inspect.signature`, and three of them differ from what the pattern would suggest:
+The standalone APIs support session-backed inference and replay input.
+The RSM adapters take the nested `lap_state` and the laps frame where needed.
 
 ```python
 run_pace_agent_from_state(lap_state)  # no laps_df, unlike every other adapter
@@ -377,13 +482,17 @@ run_rag_agent_from_state(lap_state, laps_df=None)
 run_strategy_orchestrator_from_state(race_state, laps_df, lap_state=None)
 ```
 
-That last argument is the one worth remembering: without `lap_state` the orchestrator never sees the rival gaps, so Monte Carlo uses the time-based fallback converted into position-equivalent units instead of scoring positions gained from projected rival gaps. See [agents-api.md](#/agents-api) for the full per-agent reference.
+The standalone orchestrator can build a minimal state when called without
+`lap_state`. That state has no rival intervals, so Monte Carlo uses
+the time-based fallback in position-equivalent units. See the [agents API reference](#/agents-api).
 
 ## Decision memory: three surfaces, not five
 
-The Layer 3 prompt is stateless: consecutive laps are 99% identical text, so the orchestrator re-argues the same case in fresh prose every lap and never reuses a plan it made. `DecisionMemory` (`src/strategy/inference/decision_memory.py`) fixes that by echoing this race's own previous calls back into the prompt: the last action and how long it has been held, recent `pit_lap_target` values, and the contingencies declared last lap.
-
-It lives in the **caller**, not the engine, because `run_lap` is pure per lap and a test depends on that. Each surface that owns a race owns one accumulator, the same shape and lifetime as `RaceControlStateTracker`.
+A replay can pass `DecisionMemory`
+(`src/strategy/inference/decision_memory.py`) to N31. The memory block
+includes the last action and its duration, recent `pit_lap_target` values
+and previous contingencies. The replay caller owns the race history.
+The engine also keeps cadence state in that object when the profile uses it.
 
 | Surface | Decision memory | Why |
 |---|---|---|
@@ -393,37 +502,52 @@ It lives in the **caller**, not the engine, because `run_lap` is pure per lap an
 | `/recommend` | **no** | stateless per request |
 | MCP `strategy` tool, and the webapp Strategy tab | **no** | stateless per request |
 
-The bottom two rows are a **declared limitation, not a gap to close**. Neither has a race-scoped object to accumulate on, so any memory they carried would be either empty or filled from something request-scoped that resembles a race and is not. `tests/engine/test_memory_scope_is_deliberate.py` fails if that asymmetry is ever "harmonised" away.
+The two request-scoped paths have no race loop.
+`tests/engine/test_memory_scope_is_deliberate.py` checks that only race
+surfaces carry the memory block.
 
-Measured effect, on a client that honours `temperature=0`: under a Safety Car at Lusail 2025 lap 42, the orchestrator acted on a contingency it had itself declared one lap earlier on **8 of 8** runs, against **0 of 8** without the block (Fisher p=0.000155). Over a full race the echo cuts distinct contingency triggers from ~27 to 5.
-
-Stated precisely, because the two halves of that are easy to blur: on an **ordinary green-flag lap** the block does not change the call (`action` differed on 0 of 41 laps across a whole race), it changes whether consecutive laps are the same plan. On the lap where a **contingency the model itself declared actually fires**, it does change the call, and that is the entire point. Memory is not a nudge applied to every lap; it is a plan the model can still be holding when the trigger arrives.
-
-One consequence worth knowing before debugging a call: **the effect does not show up in `reasoning`.** In the Safety Car runs, none of the eight memory recommendations mentioned the prior plan, yet all eight flipped the call. To understand why a recommendation changed, read the memory block, not the prose.
+In a recorded test with a client that honoured `temperature=0`, N31 acted
+on a prior contingency under the Safety Car on Lusail 2025 lap 42 in 8 of 8
+runs with the memory block and 0 of 8 without it (Fisher p=0.000155).
+Over a full race the count of distinct contingency triggers fell from
+about 27 to 5. On the 41 green-flag laps compared, actions differed on 0
+laps. The eight changed decisions did not mention the prior plan in their
+`reasoning`. The memory block shows which plan N31 received.
 
 ## LLM configuration
 
-| Layer | Model | Environment variable | Provider |
-|---|---|---|---|
-| Sub-agents N26-N30 | gpt-4.1-mini | `F1_LLM_MODEL_AGENTS` | OpenAI or LM Studio |
-| Orchestrator N31 | gpt-5.4-mini | `F1_LLM_MODEL_ORCHESTRATOR` | OpenAI or LM Studio |
+Choose the provider separately from the inference profile. An explicit
+launch choice takes precedence over `F1_LLM_PROVIDER`. Offline inference
+skips provider resolution. In the backend, a simulation request can assert
+the configured process provider. A different provider requires restarting
+the backend with that setting. For the local plan route use
+`F1_LLM_PROVIDER=chatgpt` or the explicit launch option.
 
-N30 (rag) shares the sub-agent model. N25 (pace) is not in this table because it never calls an LLM. See the "No LLM step" note under [N25: Pace Agent](#/multi-agent#n25-pace-agent-paceagentpy) above.
+| Provider | Client path | Model selection |
+|---|---|---|
+| `openai` | OpenAI API client | `F1_LLM_MODEL_AGENTS` defaults to `gpt-4.1-mini` for specialists. `F1_LLM_MODEL_ORCHESTRATOR` defaults to `gpt-5.4-mini`. |
+| `lmstudio` | OpenAI-compatible client pointed at LM Studio | Same model settings. Set model names that your local server serves. |
+| `chatgpt` | Local plan client | Select a model and reasoning effort with `f1-chatgpt`. N31 inherits the specialist settings unless you set separate ones. The web launcher supports this mode on loopback. |
 
-The table lists API and LM Studio defaults. With `F1_LLM_PROVIDER=chatgpt`, run `f1-chatgpt` to select the model and reasoning effort for specialists and chat. N31 inherits both unless you select a separate model or effort. Model availability comes from your account. With `rich`, active specialists can explain results before N31 synthesizes the recommendation. With `fast`, only N31 calls the model on events or at intervals. The provider does not change the default 500 Monte Carlo draws. See [setup](#/setup).
+N25 calls XGBoost directly. See [N25: Pace Agent](#/multi-agent#n25-pace-agent-paceagentpy).
+The inference profile controls when the selected provider is used.
+`rich` can explain specialist results and synthesize the recommendation.
+`fast` calls only N31 at its event or interval cadence. `no-llm` uses
+local models and deterministic synthesis. Provider and profile selection
+leave the default of 500 shared strategy draws in place. See [setup](#/setup)
+and the [shared engine profiles](#/arcade-strategy-pipeline#profiles).
 
 ## Data flow
 
 ```
+Replay (CLI / Arcade / backend simulation):
 data/raw/2025/<GP>/laps.parquet
-       |
-  RaceReplayEngine --> RaceStateManager.get_lap_state()
-       |
-  lap_state dict --> Strategy Orchestrator
-       |
-  StrategyRecommendation --> FastAPI /api/v1/strategy/recommend
-       |
-  JSON response --> web app Strategy tab
+  -> RaceReplayEngine -> RaceStateManager.get_lap_state()
+  -> lap_state dict + caller RaceState + laps_df
+  -> run_lap -> StrategyRecommendation -> caller's output
+Single-lap web Strategy request:
+web app Strategy tab -> FastAPI /api/v1/strategy/recommend
+  -> run_strategy_orchestrator_from_state -> StrategyRecommendation -> JSON response
 ```
 
 ## References

@@ -132,14 +132,15 @@ Run once to pre-populate the data cache on first launch:
 python -c "from src.f1_strat_manager.data_cache import ensure_setup; ensure_setup(show_progress=True)"
 ```
 
-Seven entry points after install (`pyproject.toml::[project.scripts]`):
+Eight entry points after install (`pyproject.toml::[project.scripts]`):
 
 | Command | What it runs |
 |---|---|
 | `f1-strat` | Interactive CLI wizard with parent preflight and a provider-bound simulation worker |
 | `f1-sim` | Headless CLI via `scripts.f1_sim:main` with a Rich live panel |
 | `f1-arcade --strategy` | 2D replay + the two PITWALL windows (AGENTS and DATA) |
-| `f1-webapp` | Post-race web app (wraps `docker compose up`: FastAPI backend + React SPA) |
+| `f1-webapp` | Web app launcher from a source checkout. Docker Compose serves local/API modes and browsing. The ChatGPT plan uses the native loopback server. |
+| `f1-chatgpt` | Connects an eligible account and selects ChatGPT models for specialists and orchestrator |
 | `f1-eval` | Regenerates the model evaluation reports (`registry`, `calibration`, `hygiene`, `nlp`, `models`, `projection`, `alert-llm` subcommands) under `documents/eval_reports/` |
 | `f1-pitwall` | Opens both PITWALL windows for an Arcade process that is already running |
 | `f1-prefetch` | Prepares selected race rounds for replay; cached rounds are skipped unless `--force` is used |

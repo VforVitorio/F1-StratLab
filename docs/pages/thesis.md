@@ -1,6 +1,6 @@
 # Thesis results
 
-**This page reports the headline benchmark results for F1 StratLab, the accuracy and latency of its seven ML models and six sub-agents**, as referenced in chapter 5 of the TFG thesis. Every figure is regenerated automatically from the notebooks under `notebooks/agents/`, so it always tracks the latest model artefacts.
+Chapter 5 of the TFG thesis reports accuracy and latency for F1 StratLab's seven ML models and six sub-agents. The figures below come from the published evaluation runs and the cited regenerations. Notebooks under `notebooks/agents/` and the evaluation commands below reproduce the corresponding measurements when the required artefacts are available.
 
 ## Threshold sweeps
 
@@ -69,7 +69,7 @@ uv run jupyter nbconvert --execute --inplace notebooks/agents/N33_thresholds_and
 uv run f1-eval rag
 ```
 
-Both notebooks emit CSV and Markdown tables alongside their PNGs:
+The notebook writes CSV and Markdown tables alongside the plots. The CLI writes Markdown and JSON reports.
 
 - Sweeps: `data/eval/threshold_sweep_{overtake,sc,undercut}.{csv,md}`
 - MC Dropout: `data/eval/mc_dropout_coverage.{csv,md}`
@@ -91,6 +91,6 @@ Both notebooks emit CSV and Markdown tables alongside their PNGs:
 | MC Dropout (C2) | calibrated 80% coverage | **0.840** | `data/eval/mc_dropout_coverage.{csv,md}` |
 | Position projection | within one place, 552 real stops (2025 only) | **86.1%** | `documents/eval_reports/projection.{md,json}` |
 
-All numbers reproducible with the commands above.
-
-**Note on the NLP pipeline figure.** The thesis and IEEE report publish **47.8 ms mean / 59.4 ms P95** for `run_pipeline` (the original N24 benchmark run). The **42.1 ms** figure in the table above comes from re-running the same benchmark on the current hardware and environment, as this page's figures are regenerated automatically rather than pinned to the publication. Both numbers are valid measurements of the same pipeline; the difference is measurement lineage (published vs. regenerated), not a correction.
+The thesis and IEEE report publish 47.8 ms mean and 59.4 ms P95 for
+`run_pipeline` from the original N24 benchmark. The 42.1 ms mean in the table
+comes from a later run of the same benchmark.

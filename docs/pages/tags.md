@@ -26,12 +26,13 @@ Tags that appear on a single page are listed under **Other** at the end.
 
 | Tag | Pages |
 |---|---|
-| `arcade` | [Arcade quick start](#/arcade-quick-start), [Dashboard architecture](#/arcade-dashboard), [Strategy pipeline](#/arcade-strategy-pipeline) |
-| `pyside6` | [Arcade quick start](#/arcade-quick-start), [Dashboard architecture](#/arcade-dashboard) |
-| `frontend` | [Web app](#/webapp), [Driver colors](#/driver-colors), [Streamlit frontend](#/streamlit) (legacy) |
-| `ui` | [Web app](#/webapp), [Dashboard architecture](#/arcade-dashboard), [Streamlit frontend](#/streamlit) (legacy) |
+| `arcade` | [Arcade quick start](#/arcade-quick-start), [Dashboard architecture](#/arcade-dashboard), [PITWALL](#/pitwall), [Strategy pipeline](#/arcade-strategy-pipeline) |
+| `pitwall` | [Arcade quick start](#/arcade-quick-start) |
+| `pyside6` | [Dashboard architecture](#/arcade-dashboard) (legacy) |
+| `frontend` | [Web app](#/webapp), [PITWALL](#/pitwall), [Driver colors](#/driver-colors), [Streamlit frontend](#/streamlit) (legacy) |
+| `ui` | [Web app](#/webapp), [PITWALL](#/pitwall), [Dashboard architecture](#/arcade-dashboard), [Streamlit frontend](#/streamlit) (legacy) |
 | `api` | [Agents API reference](#/agents-api), [Backend API](#/backend-api) |
-| `telemetry` | [Race replay engine](#/simulation), [Backend API](#/backend-api), [Web app](#/webapp), [Dashboard architecture](#/arcade-dashboard), [Streamlit frontend](#/streamlit) (legacy) |
+| `telemetry` | [Race replay engine](#/simulation), [Backend API](#/backend-api), [Web app](#/webapp), [PITWALL](#/pitwall), [Dashboard architecture](#/arcade-dashboard), [Streamlit frontend](#/streamlit) (legacy) |
 | `chat` | [Backend API](#/backend-api), [Web app](#/webapp), [Streamlit frontend](#/streamlit) (legacy) |
 | `voice` | [Streamlit frontend](#/streamlit) (legacy, the voice surface was retired in v2) |
 | `mcp` | [Backend API](#/backend-api), [Web app](#/webapp) |
@@ -43,11 +44,12 @@ Tags that appear on a single page are listed under **Other** at the end.
 | `install` | [Getting started](#/getting-started), [Arcade quick start](#/arcade-quick-start), [Setup & deployment](#/setup) |
 | `docker` | [Setup & deployment](#/setup) |
 | `cli` | [Getting started](#/getting-started) |
-| `uv` | [Getting started](#/getting-started), [Setup & deployment](#/setup), [CI/CD pipeline](#/ci-cd) |
-| `dev` | [Development overview](#/development), [Docs maintenance](#/docs-maintenance), [CI/CD pipeline](#/ci-cd) |
+| `uv` | [Getting started](#/getting-started), [Setup & deployment](#/setup), [CI/CD pipeline](#/ci-cd), [Testing](#/testing) |
+| `dev` | [Development overview](#/development), [Docs maintenance](#/docs-maintenance), [CI/CD pipeline](#/ci-cd), [Testing](#/testing) |
 | `git` | [Development overview](#/development), [CI/CD pipeline](#/ci-cd) |
 | `release` | [Development overview](#/development), [CI/CD pipeline](#/ci-cd), [Roadmap](#/roadmap) |
-| `github-actions` | [Docs maintenance](#/docs-maintenance), [CI/CD pipeline](#/ci-cd) |
+| `github-actions` | [Docs maintenance](#/docs-maintenance), [CI/CD pipeline](#/ci-cd), [Testing](#/testing) |
+| `testing` | [Testing](#/testing) |
 
 ## Data
 
@@ -65,3 +67,4 @@ Tags that appear on a single page are listed under **Other** at the end.
 | `fastapi` | [Backend API](#/backend-api) |
 | `evaluation` | [Thesis results](#/thesis) |
 | `engine` | [Strategy pipeline](#/arcade-strategy-pipeline) |
+| `legacy` | [Dashboard architecture](#/arcade-dashboard), [Streamlit frontend](#/streamlit) |

@@ -1,6 +1,6 @@
 # Arcade Dashboard Architecture (legacy)
 
-> **Retired surface.** The PySide6 dashboard was replaced by [PITWALL](#/pitwall) and `src/arcade/dashboard/` was removed from the repo, along with the `PySide6` and `pyqtgraph` dependencies. It survives in git history, and the window's rendered output survives as committed screenshots under `documents/dev_docs/migration/pitwall/`, which is the baseline the port was checked against. This page is kept as historical reference; **the paths below no longer exist on `dev`**.
+> **Retired surface.** [PITWALL](#/pitwall) replaced the PySide6 dashboard. The retired `src/arcade/dashboard/` package and its `PySide6` and `pyqtgraph` dependencies remain in Git history. The migration screenshots are under `documents/dev_docs/migration/pitwall/`.
 >
 > Two modules did NOT die with it. `agent_formatters.py` and `reasoning_lines.py` moved to `src/pitwall/`, because PITWALL's AGENTS window renders by calling them - which is what makes the port 1:1 by construction rather than by inspection.
 

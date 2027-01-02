@@ -1,8 +1,6 @@
 # CI/CD pipeline
 
-Single source of truth for how F1 StratLab is built, tested, released and deployed. Reading it once explains how a commit becomes a published release and the live docs site.
-
-The pipeline is split across ten GitHub Actions workflows, a release-please bot for versioning, Dependabot for dependency hygiene, and a few repository-level toggles that make everything work. The pull-request gate is deliberately small and fast; the scheduled workflows carry the expensive and external checks.
+Nine GitHub Actions workflows validate changes, publish releases and deploy the documentation. Release Please manages versions and Dependabot proposes dependency updates. Scheduled workflows run the more expensive tests and external checks.
 
 ## Branching strategy
 
@@ -12,7 +10,6 @@ Three long-lived branches, in increasing order of stability. Every change branch
 graph TD
     A[feature branch: feat/ fix/ docs/] -->|PR| D[dev]
     D -->|PR| M[main]
-    H[chore/* or fix/* hotfix] -->|PR| M
     M -->|push trigger| RP[release-please branch]
     RP -->|merge release PR| M
     M -->|docs.yml deploy| GP[gh-pages]
@@ -20,18 +17,18 @@ graph TD
 
 | Branch | Purpose | Who pushes |
 |---|---|---|
-| `main` | Production / release branch | Merge commits from PRs only (from `dev`, or a hotfix branch) |
+| `main` | Production / release branch | Promotion PRs from `dev` and Release Please PRs |
 | `dev` | Integration branch | Merge commits from `feat/`/`fix/`/`docs/` PRs |
 | `test` | Personal day-to-day branch | Direct commits; not part of the automated PR promotion chain |
 | `legacy_version` | Historical snapshot | Nobody. Frozen |
 | `gh-pages` | Published output of the `docs.yml` React SPA deploy | The `docs.yml` workflow |
 | `release-please--...` | Auto-managed by the release-please bot | The release-please GitHub Action |
 
-The default flow is `feature branch → dev → main`. Hotfixes go via a `chore/...` or `fix/...` branch straight to `main`. See [CONTRIBUTING.md](https://github.com/VforVitorio/F1-StratLab/blob/main/CONTRIBUTING.md) for the canonical statement of this rule.
+The contribution flow is `feature branch → dev → main`. Merge short-lived `chore/...` and `fix/...` branches into `dev`, then promote through a separate PR. See [CONTRIBUTING.md](https://github.com/VforVitorio/F1-StratLab/blob/main/CONTRIBUTING.md).
 
 ## CI workflows
 
-Nine workflows live under `.github/workflows/`. They run independently, on different triggers, and have different blast radii. The three below do the heavy lifting; the rest are listed after them.
+The workflow files live under `.github/workflows/`.
 
 | Workflow | What it is for |
 |---|---|
@@ -121,7 +118,7 @@ Code-scanning workflows also scan pushes and pull requests to those branches.
 Triggered on push to `main` and by manual dispatch with an existing release tag. Four jobs:
 
 1. **release-please**, runs `googleapis/release-please-action@v5` with the built-in `GITHUB_TOKEN` (not a PAT: `main` carries no required status checks on the release PR, so a PAT buys nothing here). Reads commits since the last tag and, if any commit uses a bumpable prefix (`feat:`, `fix:`, `feat!:`), opens or updates a `chore(main): release X.Y.Z` PR on the bot branch. When that PR is merged, the same job creates the tag and the GitHub Release.
-2. **publish-wheel**, gated by `if: needs.release-please.outputs.release_created == 'true'`. Checks out with `submodules: recursive` (so `src/telemetry`, the FastAPI backend, is baked into the wheel, which a prior release shipped without), runs `uv build` to produce a wheel and an sdist, then **smoke-tests the wheel** before uploading: installs it with `--no-deps` into a scratch venv and asserts all five console scripts (`f1-strat`, `f1-sim`, `f1-arcade`, `f1-webapp`, `f1-eval`) resolve and their backing modules shipped. Only then does `gh release upload` attach the wheel and sdist.
+2. **publish-wheel**, gated by `if: needs.release-please.outputs.release_created == 'true'`. It checks out with `submodules: recursive`, runs `uv build` to produce a wheel and an sdist, then **smoke-tests the wheel** before uploading. After syncing the locked runtime, it reinstalls the wheel into that job environment with `--no-deps --force-reinstall`. The check confirms five selected entry points exist (`f1-strat`, `f1-sim`, `f1-arcade`, `f1-webapp`, `f1-eval`) and runs `f1-strat --version` and `f1-sim --help`. The wheel declares eight entry points, so this check does not invoke `f1-chatgpt`, `f1-prefetch` or `f1-pitwall`. A separate check verifies bundled files and PITWALL assets. Only then does `gh release upload` attach the wheel and sdist.
 3. **prepare-release-lock** verifies the current Release Please PR and rebuilds `uv.lock` for the bumped package version.
 4. **publish-release-lock** rechecks the PR identity and head before pushing the regenerated lockfile. There is no PR-template validation dispatch job.
 
@@ -146,9 +143,9 @@ jobs:
 
 ### `.github/workflows/docs.yml`
 
-Triggered on push to `main` only when one of the following paths changes: `docs/**`, `scripts/prerender_docs.mjs`, or the workflow file itself.
+Triggered on push to `main` when `docs/**`, `scripts/prerender_docs.mjs`, `scripts/test_docs_routes.mjs`, `.release-please-manifest.json`, `pyproject.toml`, or the workflow file changes.
 
-A single job stages `docs/` into `_site/`, installs `marked` via `npm install`, then runs `node scripts/prerender_docs.mjs docs _site` to render each `docs/pages/*.md` into a crawlable `/<slug>/index.html` and generate `sitemap.xml`, `llms-full.txt`, and `404.html`. After injecting the release version from `pyproject.toml` (replacing the `__DOCS_VERSION__` placeholder), it publishes `_site` to the `gh-pages` branch via `peaceiris/actions-gh-pages@v4`.
+A single job stages `docs/` into `_site/`, installs `marked` via `npm install`, then runs `node scripts/prerender_docs.mjs docs _site` to render each `docs/pages/*.md` into a crawlable `/<slug>/index.html` and generate `sitemap.xml`, `llms-full.txt`, and `404.html`. It fills the site's release-version marker from `pyproject.toml` before publishing `_site` to the `gh-pages` branch via `peaceiris/actions-gh-pages@v4`.
 
 Concurrency is scoped to `docs-${{ github.ref }}` with `cancel-in-progress: true`, so two consecutive pushes to `main` will not stack two deploys.
 
